@@ -1,0 +1,10 @@
+# Private working docs (explicitly promote vetted docs into docs/)
+docs-private/
+
+# Build artifacts
+target/
+.lake/
+pkg/
+pkg-web/
+.ruff_cache/
+.DS_Store
