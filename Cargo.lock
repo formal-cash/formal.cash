@@ -3,6 +3,13 @@
 version = 4
 
 [[package]]
+name = "fc-air"
+version = "0.1.0"
+dependencies = [
+ "fc-boundary",
+]
+
+[[package]]
 name = "fc-boundary"
 version = "0.1.0"
 
@@ -16,6 +23,10 @@ dependencies = [
 [[package]]
 name = "fc-sim"
 version = "0.1.0"
+dependencies = [
+ "fc-air",
+ "fc-boundary",
+]
 
 [[package]]
 name = "fc-zcash"

@@ -108,6 +108,8 @@ def main() -> None:
             "fc-sim",
             "--",
             "fuzz",
+            "--iters",
+            "100000",
         )
     elif args.tier == "prove":
         print(
