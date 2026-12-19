@@ -1,0 +1,9 @@
+name = "formal-cash"
+defaultTargets = ["FormalCash", "Tests"]
+
+[[lean_lib]]
+name = "FormalCash"
+
+[[lean_lib]]
+name = "Tests"
+moreLeanArgs = ["-DwarningAsError=true"]

@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/fc-boundary",
+    "crates/fc-csv",
+    "crates/fc-sim",
+]
+
+[profile.iteration]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = false
+
+[profile.dev-fast]
+inherits = "dev"
+opt-level = 0
+debug = 1
+incremental = true
+
+[profile.dev-fast.package."*"]
+opt-level = 3
