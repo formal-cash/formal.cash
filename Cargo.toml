@@ -4,6 +4,7 @@ members = [
     "crates/fc-boundary",
     "crates/fc-csv",
     "crates/fc-sim",
+    "crates/fc-zcash",
 ]
 
 [profile.iteration]

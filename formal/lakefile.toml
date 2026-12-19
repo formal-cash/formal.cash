@@ -8,3 +8,8 @@ moreLeanArgs = ["-DwarningAsError=true"]
 [[lean_lib]]
 name = "Tests"
 moreLeanArgs = ["-DwarningAsError=true"]
+
+[[lean_exe]]
+name = "vectors"
+root = "FormalCash.Spec.Vectors"
+moreLeanArgs = ["-DwarningAsError=true"]

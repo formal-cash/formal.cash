@@ -66,7 +66,26 @@ def main() -> None:
         run("cargo", "test", "--profile", profile, "--workspace", "--lib", "--bins")
     elif args.tier == "formal":
         lake = resolve_lake()
-        run(lake, "build", "FormalCash", "Tests.AxiomAudit", cwd=ROOT / "formal")
+        run(lake, "build", "FormalCash", "Tests.AxiomAudit", "vectors", cwd=ROOT / "formal")
+        proc = subprocess.run(
+            [lake, "--quiet", "exe", "vectors"],
+            cwd=ROOT / "formal",
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        fixture_path = ROOT / "fixtures" / "lean_vectors.txt"
+        expected = fixture_path.read_text(encoding="utf-8")
+        if proc.stdout != expected:
+            sys.stderr.write(
+                "[formal] ERROR: `lake exe vectors` output drifted from fixtures/lean_vectors.txt!\n"
+            )
+            sys.exit(1)
+        print(
+            f"[formal] Verified `lake exe vectors` matches fixtures/lean_vectors.txt "
+            f"({len(expected.splitlines())} lines)."
+        )
     elif args.tier == "sim":
         run(
             "cargo",
@@ -96,10 +115,7 @@ def main() -> None:
             "Plonky3 + WHIR proving via fc-pcd will be enabled in Phase 4."
         )
     elif args.tier == "zcash":
-        print(
-            f"[zcash] Placeholder (profile={profile}): "
-            "Zcash NU8 Bonsai v7 integration via fc-zcash will be enabled in Phase 2."
-        )
+        run("cargo", "test", "--profile", profile, "-p", "fc-zcash")
 
 
 if __name__ == "__main__":
