@@ -3,6 +3,7 @@ defaultTargets = ["FormalCash", "Tests"]
 
 [[lean_lib]]
 name = "FormalCash"
+moreLeanArgs = ["-DwarningAsError=true"]
 
 [[lean_lib]]
 name = "Tests"
