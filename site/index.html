@@ -123,7 +123,7 @@
             </svg>
           </div>
           <div class="flow-step-title">Seal on Zcash</div>
-          <div class="flow-step-desc">Only 32 opaque bytes touch Zcash — proving the single-use seal is spent once, with zero amounts or names on-chain.</div>
+          <div class="flow-step-desc">Packs 8 KoalaBear limbs into one opaque 32B Zcash NU8 <code>OP_RETURN</code> — zero SHA-256 in-circuit, zero amounts on-chain. Confirmed live on NU8 block <code>4,766,028</code> (<code>250 B</code> tx).</div>
         </div>
 
         <!-- Step 2: Hand Off Off-Chain -->
@@ -151,7 +151,7 @@
             </svg>
           </div>
           <div class="flow-step-title">Hand Off Off-Chain</div>
-          <div class="flow-step-desc">The colored bearer note and 120-bit WHIR proof travel directly from Alice to Bob (encrypted with X-Wing).</div>
+          <div class="flow-step-desc">The colored note and 120-bit hash-based WHIR proof travel directly to Bob via IETF X-Wing (<code>X25519 + ML-KEM-768</code>), with Keccak Duplex AEAD self-backup.</div>
         </div>
 
         <!-- Step 3: Verify Locally -->
@@ -179,41 +179,7 @@
             </svg>
           </div>
           <div class="flow-step-title">Verify Locally</div>
-          <div class="flow-step-desc">Bob checks that the 32B Zcash anchor matches the proof and satisfies all Lean-verified conservation &amp; policy rules.</div>
-        </div>
-      </div>
-
-      <div class="spec-list">
-        <div class="spec-row">
-          <div class="spec-idx">01 · L1 Anchor</div>
-          <div class="spec-name">32-byte Zcash NU8 OP_RETURN</div>
-          <div class="spec-desc">
-            8 KoalaBear limbs packed directly into 32 bytes — zero SHA-256 in-circuit. Confirmed live on NU8 testnet block <code>4,766,028</code> (<code>250 B</code> tx).
-          </div>
-        </div>
-
-        <div class="spec-row">
-          <div class="spec-idx">02 · Post-Quantum</div>
-          <div class="spec-name">120-bit Hash-Based WHIR</div>
-          <div class="spec-desc">
-            KoalaBear Poseidon2-16 STARKs with zero elliptic-curve or lattice assumptions in soundness; 3.25–6.16 ms native verify, ~12 ms in WASM.
-          </div>
-        </div>
-
-        <div class="spec-row">
-          <div class="spec-idx">03 · Formal Kernel</div>
-          <div class="spec-name">33 Lean 4 Theorems + nanoda_lib</div>
-          <div class="spec-desc">
-            Caps, conservation, vesting, HTLCs, and boundary codecs proved with zero <code>sorry</code> and re-checked by an independent Rust kernel.
-          </div>
-        </div>
-
-        <div class="spec-row">
-          <div class="spec-idx">04 · Off-Chain Privacy</div>
-          <div class="spec-name">X-Wing + Keccak Duplex AEAD</div>
-          <div class="spec-desc">
-            Pure hash-based Keccak Duplex AEAD for self-backup and IETF X-Wing (<code>X25519 + ML-KEM-768</code>) for wallet-to-wallet delivery.
-          </div>
+          <div class="flow-step-desc">Bob checks L1 match + 33 Lean 4 theorems (zero <code>sorry</code>, <code>nanoda_lib</code> kernel) locally in 3.4 ms native or ~12 ms in browser WASM.</div>
         </div>
       </div>
     </section>
