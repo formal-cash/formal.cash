@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" />
-  <link rel="stylesheet" href="./css/style.css?v=4" />
+  <link rel="stylesheet" href="./css/style.css?v=5" />
 </head>
 <body>
   <header class="site-header">
@@ -180,6 +180,72 @@
           </div>
           <div class="flow-step-title">Verify Locally</div>
           <div class="flow-step-desc">Bob checks L1 match + 33 Lean 4 theorems (zero <code>sorry</code>, <code>nanoda_lib</code> kernel) locally in 3.4 ms native or ~12 ms in browser WASM.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4-Stage Programmability Section -->
+    <section class="spec-section">
+      <div class="spec-header">
+        <h2 class="section-title">Programmability in Four Stages</h2>
+        <span class="eyebrow">From Fixed-Cap Notes to Proof-Carrying Code</span>
+      </div>
+
+      <div class="tier-grid">
+        <div class="tier-card">
+          <div class="tier-head">
+            <span>Stage 01 · Core Bearer Notes</span>
+            <span class="tier-status live">Live</span>
+          </div>
+          <div class="tier-title">Capped Issuance, Splits &amp; Burns</div>
+          <div class="tier-desc">
+            Deterministic supply caps, rolling <code>MintSeal</code> nonces, exact 64-bit conservation, and provable burns enforced by <code>MintAir</code> and <code>TransferAir</code>.
+          </div>
+          <div class="tier-uses">
+            <b>Use cases:</b> Private stablecoins (<code>ƒBLACK</code>), tokenized T-bills (<code>ƒTBILL</code>), and redeemable gold or reserve notes (<code>ƒGOLD</code>).
+          </div>
+        </div>
+
+        <div class="tier-card">
+          <div class="tier-head">
+            <span>Stage 02 · Parameterized Covenants</span>
+            <span class="tier-status live">Live</span>
+          </div>
+          <div class="tier-title">Vesting, HTLCs &amp; PQ Multisig</div>
+          <div class="tier-desc">
+            Formally verified policy templates in <code>PolicyAir</code> — linear vesting cliffs with multi-input anti-drain, Poseidon2 hash-timelocks, and stateless PQ <code>k-of-n</code> multisig.
+          </div>
+          <div class="tier-uses">
+            <b>Use cases:</b> Team &amp; investor token grants (<code>ƒEQTY</code>), post-quantum atomic swaps (<code>ƒBTC</code>), corporate treasury sign-offs, and escrow.
+          </div>
+        </div>
+
+        <div class="tier-card is-roadmap">
+          <div class="tier-head">
+            <span>Stage 03 · Composable Circuits</span>
+            <span class="tier-status roadmap">Roadmap</span>
+          </div>
+          <div class="tier-title">Custom Policies via PrimeIR</div>
+          <div class="tier-desc">
+            User-authored policy predicates compiled into KoalaBear <code>PrimeIR</code> arithmetic constraints — reusing the same 32B Zcash seal and 120-bit WHIR prover without touching L1.
+          </div>
+          <div class="tier-uses">
+            <b>Use cases:</b> Clawbackable institutional bonds (<code>ƒBOND</code>), transfer allowlists, private limit orders, and scheduled dividend payouts.
+          </div>
+        </div>
+
+        <div class="tier-card is-roadmap">
+          <div class="tier-head">
+            <span>Stage 04 · Proof-Carrying Code</span>
+            <span class="tier-status roadmap">Roadmap</span>
+          </div>
+          <div class="tier-title">Kernel-Verified Custom Policies</div>
+          <div class="tier-desc">
+            Every custom policy ships with a Lean 4 safety certificate (conservation, no-drain) that recipient wallets verify in <code>nanoda_lib</code> before accepting a note.
+          </div>
+          <div class="tier-uses">
+            <b>Use cases:</b> Autonomous private DeFi vaults, cross-institution settlement rules, and zero-trust programmable bearer instruments.
+          </div>
         </div>
       </div>
     </section>

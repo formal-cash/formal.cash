@@ -512,6 +512,87 @@ button { font: inherit; cursor: pointer; }
   animation: flowCheckPulse 1.8s ease-in-out infinite;
 }
 
+/* 4-Stage Programmability Grid */
+.tier-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.tier-card {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-top: 2px solid var(--ink);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tier-card.is-roadmap {
+  border-top-color: var(--border-strong);
+  background: #ffffff;
+}
+
+.tier-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.tier-status {
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.tier-status.live {
+  background: var(--ok-bg);
+  border-color: var(--ok-border);
+  color: var(--ok);
+}
+
+.tier-status.roadmap {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  color: var(--ink-muted);
+}
+
+.tier-title {
+  font-weight: 650;
+  font-size: 15px;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
+.tier-desc {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-body);
+}
+
+.tier-uses {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border-strong);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--ink-muted);
+}
+
+.tier-uses b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
 /* Ruled Specification List (Notion-editorial table) */
 .spec-section {
   padding: 48px 0;
@@ -1070,7 +1151,7 @@ button { font: inherit; cursor: pointer; }
 
 /* Responsive */
 @media (max-width: 720px) {
-  .hero-section, .paper-layout, .three-col, .two-col, .flow-strip {
+  .hero-section, .paper-layout, .three-col, .two-col, .flow-strip, .tier-grid {
     grid-template-columns: 1fr;
     gap: 18px;
   }
