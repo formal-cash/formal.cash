@@ -349,7 +349,7 @@ impl BlockId {
     }
 }
 
-/// Decoded summary of a `CompactBlock` returned by `CompactTxStreamer/GetBlock`.
+/// Decoded summary of a `CompactBlock` returned by `CompactTxStreamer/GetBlock` / `GetBlockRange`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CompactBlockSummary {
     pub height: u64,
@@ -357,6 +357,8 @@ pub struct CompactBlockSummary {
     pub prev_hash: Vec<u8>,
     pub time: u32,
     pub vtx_count: usize,
+    pub sapling_output_count: usize,
+    pub orchard_action_count: usize,
     pub tx_hashes: Vec<Vec<u8>>,
 }
 
@@ -375,12 +377,17 @@ impl CompactBlockSummary {
                     let mut sub_cur = 0;
                     let mut tx_hash = Vec::new();
                     while let Some((tx_field, tx_val)) = next_proto_field(sub, &mut sub_cur)? {
-                        if let (2, ProtoField::Bytes(h)) = (tx_field, tx_val) {
-                            tx_hash = h.to_vec();
-                        } else if tx_field == 2 {
-                            return Err(LightdError::ProtobufDecode(
-                                "unexpected wire type for CompactTx.hash".into(),
-                            ));
+                        match (tx_field, tx_val) {
+                            (2, ProtoField::Bytes(h)) => tx_hash = h.to_vec(),
+                            (2, _) => {
+                                return Err(LightdError::ProtobufDecode(
+                                    "unexpected wire type for CompactTx.hash".into(),
+                                ));
+                            }
+                            (5, ProtoField::Bytes(_)) => blk.sapling_output_count += 1,
+                            // Standard `CompactTx.actions` is field 6; Zakura NU8 uses field 9.
+                            (6 | 9, ProtoField::Bytes(_)) => blk.orchard_action_count += 1,
+                            _ => {}
                         }
                     }
                     if !tx_hash.is_empty() {
@@ -610,7 +617,7 @@ impl LightwalletdClient {
         Self::new(url)
     }
 
-    fn unary_rpc(&self, method: &str, request_proto: &[u8]) -> Result<Vec<u8>, LightdError> {
+    fn raw_grpc_rpc(&self, method: &str, request_proto: &[u8]) -> Result<Vec<u8>, LightdError> {
         let request_frame = encode_grpc_frame(request_proto)?;
         let url = format!(
             "{}/cash.z.wallet.sdk.rpc.CompactTxStreamer/{}",
@@ -676,8 +683,47 @@ impl LightwalletdClient {
         }
 
         check_http_and_grpc_headers(&raw_headers)?;
-        let resp_proto = decode_grpc_frame(&output.stdout)?;
+        Ok(output.stdout)
+    }
+
+    fn unary_rpc(&self, method: &str, request_proto: &[u8]) -> Result<Vec<u8>, LightdError> {
+        let raw = self.raw_grpc_rpc(method, request_proto)?;
+        let resp_proto = decode_grpc_frame(&raw)?;
         Ok(resp_proto.to_vec())
+    }
+
+    fn server_streaming_rpc(
+        &self,
+        method: &str,
+        request_proto: &[u8],
+    ) -> Result<Vec<Vec<u8>>, LightdError> {
+        let raw = self.raw_grpc_rpc(method, request_proto)?;
+        let mut msgs = Vec::new();
+        let mut pos = 0usize;
+        while pos < raw.len() {
+            if pos + 5 > raw.len() {
+                return Err(LightdError::InvalidGrpcFrame(
+                    "truncated streaming gRPC frame header".into(),
+                ));
+            }
+            if raw[pos] != 0 {
+                return Err(LightdError::InvalidGrpcFrame(format!(
+                    "unsupported compressed streaming gRPC frame flag {}",
+                    raw[pos]
+                )));
+            }
+            let len = u32::from_be_bytes([raw[pos + 1], raw[pos + 2], raw[pos + 3], raw[pos + 4]])
+                as usize;
+            pos += 5;
+            if pos + len > raw.len() {
+                return Err(LightdError::InvalidGrpcFrame(
+                    "truncated streaming gRPC frame payload".into(),
+                ));
+            }
+            msgs.push(raw[pos..pos + len].to_vec());
+            pos += len;
+        }
+        Ok(msgs)
     }
 
     /// `CompactTxStreamer/GetLightdInfo(Empty) -> LightdInfo`
@@ -701,6 +747,36 @@ impl LightwalletdClient {
         .encode_proto();
         let resp = self.unary_rpc("GetBlock", &req)?;
         CompactBlockSummary::decode_proto(&resp)
+    }
+
+    /// `CompactTxStreamer/GetBlockRange(BlockRange) -> stream CompactBlock`
+    pub fn get_block_range(
+        &self,
+        start_height: u64,
+        end_height: u64,
+    ) -> Result<Vec<CompactBlockSummary>, LightdError> {
+        if end_height < start_height {
+            return Ok(Vec::new());
+        }
+        let start_b = BlockId {
+            height: start_height,
+            hash: Vec::new(),
+        }
+        .encode_proto();
+        let end_b = BlockId {
+            height: end_height,
+            hash: Vec::new(),
+        }
+        .encode_proto();
+        let mut req = Vec::new();
+        encode_bytes_field(&mut req, 1, &start_b);
+        encode_bytes_field(&mut req, 2, &end_b);
+        let frames = self.server_streaming_rpc("GetBlockRange", &req)?;
+        let mut blocks = Vec::with_capacity(frames.len());
+        for frame in frames {
+            blocks.push(CompactBlockSummary::decode_proto(&frame)?);
+        }
+        Ok(blocks)
     }
 
     /// `CompactTxStreamer/GetTaddressBalance(AddressList) -> Balance`
@@ -1074,23 +1150,36 @@ mod tests {
             observed_tip
         );
 
-        // 5. Scan latest.height - 5..=latest.height (and up to 50 blocks back if those 6 compact blocks
-        // had no shielded vtx) to fetch a real live testnet transaction via GetTransaction.
+        // 5. Stream the latest 6 compact blocks via GetBlockRange and fetch a real live testnet tx.
+        let range_start = latest.height.saturating_sub(5);
+        let streamed_blocks = client
+            .get_block_range(range_start, latest.height)
+            .expect("live GetBlockRange must succeed");
+        assert_eq!(
+            streamed_blocks.len(),
+            (latest.height - range_start + 1) as usize
+        );
+        let total_orchard: usize = streamed_blocks.iter().map(|b| b.orchard_action_count).sum();
+        let total_sapling: usize = streamed_blocks.iter().map(|b| b.sapling_output_count).sum();
+        println!(
+            "[live-zcash] GetBlockRange {}..={}: {} blocks, orchard_actions={}, sapling_outputs={}",
+            range_start,
+            latest.height,
+            streamed_blocks.len(),
+            total_orchard,
+            total_sapling,
+        );
+
         let mut candidate_tx: Option<(u64, [u8; 32])> = None;
-        let scan_floor = latest.height.saturating_sub(50);
-        for h in (scan_floor..=latest.height).rev() {
-            let blk = if h == tip_block.height {
-                tip_block.clone()
-            } else {
-                client.get_block(h).expect("live GetBlock during tx scan")
-            };
+        for blk in streamed_blocks.iter().rev() {
             if let Some(first_hash) = blk.tx_hashes.iter().find(|th| th.len() == 32) {
                 let mut txid_le = [0u8; 32];
                 txid_le.copy_from_slice(first_hash);
-                candidate_tx = Some((h, txid_le));
+                candidate_tx = Some((blk.height, txid_le));
                 break;
             }
         }
+        let scan_floor = range_start;
 
         if let Some((blk_h, txid_le)) = candidate_tx {
             let raw_tx = client
