@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Demo — Alice → Bob → Carol | formal_cash</title>
-  <meta name="description" content="Interactive in-browser WebAssembly demo: issue a colored bearer note to Alice, send to Bob, lock with Vesting or HTLC for Carol, fold an 8-hop DAG, and test byte-level tamper rejection." />
+  <title>Demo — ƒRED, ƒBLUE, ƒPINK Wallets | formal_cash</title>
+  <meta name="description" content="Interactive in-browser WebAssembly demo: 3 issuers minting ƒRED, ƒBLUE, and ƒPINK bearer notes into Alice, Bob, and Carol's wallets with live 120-bit WHIR verification." />
   <link rel="icon" type="image/svg+xml" href="../assets/brand/favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -27,84 +27,107 @@
   </header>
 
   <main class="container demo-shell">
+    <!-- Top Header + Global Controls -->
     <div class="demo-top">
       <div>
-        <div class="eyebrow">Real 120-bit WHIR Verification in WebAssembly</div>
-        <h1 style="font-size:clamp(26px,3.6vw,34px);font-weight:650;letter-spacing:-0.03em;margin:4px 0 0">
-          Issue &amp; Send: Alice → Bob → Carol
+        <div class="eyebrow">Interactive Sandbox · Real 120-bit WHIR WASM Verifier</div>
+        <h1 style="font-size:clamp(24px,3.4vw,32px);font-weight:650;letter-spacing:-0.03em;margin:4px 0 4px">
+          Issue Colored Notes &amp; Pass Between Wallets
         </h1>
+        <p style="font-size:13.5px;color:var(--ink-muted);margin:0">
+          Mint <b>ƒRED</b>, <b>ƒBLUE</b>, or <b>ƒPINK</b> from the 3 issuers, send notes between <b>Alice</b>, <b>Bob</b>, and <b>Carol</b>, and compare what Zcash L1 sees vs. what wallets verify off-chain.
+        </p>
       </div>
 
-      <div class="step-tabs" id="step-tabs" role="tablist" aria-label="Demo steps"></div>
+      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px">
+        <div class="height-bar">
+          <span>Zcash Height:</span>
+          <b id="chain-height">490</b>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-mine-block" style="padding:3px 8px">+10 Blocks</button>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-run-story">Run Sample Story</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-reset">Reset</button>
+      </div>
     </div>
 
-    <div class="demo-grid">
-      <!-- Left Column: Off-Chain Wallets + Asset Color -->
-      <div style="display:flex;flex-direction:column;gap:20px">
+    <!-- Global Status Toast / Feedback -->
+    <div id="demo-banner" style="display:none"></div>
+
+    <!-- SECTION 1: 3 ISSUERS -->
+    <section>
+      <div class="demo-section-head">
         <div>
-          <div class="eyebrow" style="margin-bottom:8px">Local Wallets (Off-Chain State)</div>
-          <div class="ledger-table" id="ledger-table"></div>
-          <p style="font-size:12.5px;color:var(--ink-muted);margin:10px 2px 0">
-            Balances stay strictly private on each wallet. Zcash L1 records only the 32-byte commitment seal.
+          <div class="eyebrow">Step 1 · Issuers (MintAir)</div>
+          <h2 style="font-size:17px;font-weight:650;margin:2px 0 0">Three Independent Asset Issuers</h2>
+        </div>
+        <span class="mono" style="font-size:11.5px;color:var(--ink-muted)">Each issuer enforces a hard supply cap in MintAir</span>
+      </div>
+      <div class="three-col" id="issuers-grid"></div>
+    </section>
+
+    <!-- SECTION 2: 3 PERSONS & WALLETS -->
+    <section>
+      <div class="demo-section-head">
+        <div>
+          <div class="eyebrow">Step 2 · Off-Chain Wallets (TransferAir &amp; PolicyAir)</div>
+          <h2 style="font-size:17px;font-weight:650;margin:2px 0 0">Alice, Bob &amp; Carol</h2>
+        </div>
+        <span class="mono" style="font-size:11.5px;color:var(--ink-muted)">Click Send, Burn, or Inspect on any bearer note</span>
+      </div>
+      <div class="three-col" id="wallets-grid"></div>
+    </section>
+
+    <!-- SECTION 3: DUAL VIEW — WHAT ZCASH L1 SEES VS WHAT WALLETS VERIFY -->
+    <section>
+      <div class="demo-section-head">
+        <div>
+          <div class="eyebrow">Step 3 · Client-Side Validation (The Core Idea)</div>
+          <h2 style="font-size:17px;font-weight:650;margin:2px 0 0">Public Zcash L1 Feed vs. Private Off-Chain Proof</h2>
+        </div>
+        <span class="mono" style="font-size:11.5px;color:var(--ink-muted)" id="wasm-status-pill">fc_wasm_verifier.opt.wasm · loading…</span>
+      </div>
+
+      <div class="two-col">
+        <!-- Left: What Zcash L1 Sees -->
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <div class="eyebrow">What Zcash L1 Sees (Public — 32 Bytes Only)</div>
+          <div class="feed-list" id="l1-feed"></div>
+          <p style="font-size:12px;color:var(--ink-muted);margin:0">
+            Notice that Zcash never sees <code>ƒRED</code>, <code>ƒBLUE</code>, <code>ƒPINK</code>, amounts, or who sent to whom — only an opaque 32-byte Poseidon2 <code>OP_RETURN</code>.
           </p>
         </div>
 
-        <div class="callout" style="padding:14px 16px">
-          <div class="eyebrow" style="margin-bottom:8px">Asset Color (Colored Coins)</div>
-          <div class="swatches" id="demo-swatches"></div>
-          <div class="mono" style="font-size:11.5px;color:var(--ink-muted);margin-top:8px" id="demo-asset-meta"></div>
-        </div>
+        <!-- Right: Selected Note Off-Chain WASM Proof Inspector -->
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <div class="eyebrow">What the Recipient Verifies Locally (Off-Chain WASM)</div>
+          <div class="note-desk" style="padding:16px">
+            <div class="bearer-note" id="inspector-card" style="padding:18px">
+              <div class="note-top">
+                <div class="note-brand">
+                  <div id="insp-mark"></div>
+                  <div>
+                    <div class="note-series" id="insp-title">SELECT A NOTE OR TX</div>
+                    <div class="note-serial" id="insp-sub">Click any bearer note or L1 anchor</div>
+                  </div>
+                </div>
+                <span class="note-status" id="insp-badge">READY</span>
+              </div>
 
-        <div class="callout" style="padding:14px 16px">
-          <div class="eyebrow" style="margin-bottom:4px">Runtime Engine</div>
-          <div class="mono" style="font-size:11.5px;color:var(--ink-body)" id="wasm-runtime-info">
-            fc_wasm_verifier.opt.wasm · initializing…
-          </div>
-        </div>
-      </div>
+              <div class="kv-box" id="insp-kv" style="margin-top:12px"></div>
+              <div class="callout-err" id="insp-err" style="display:none;margin-top:10px"></div>
 
-      <!-- Right Column: Active Bearer Note + Live WASM Verification + Tamper Controls -->
-      <div class="note-desk" style="display:flex;flex-direction:column;gap:16px">
-        <div class="bearer-note" id="demo-note-card">
-          <div class="note-top">
-            <div class="note-brand">
-              <div id="demo-note-mark"></div>
-              <div>
-                <div class="note-series" id="demo-note-circuit">MINTAIR · ISSUANCE</div>
-                <div class="note-serial" id="demo-note-actors">Issuer → Alice</div>
+              <div class="note-verify-bar">
+                <button type="button" class="btn btn-danger btn-sm" id="insp-tamper-btn">Tamper 1 Byte</button>
+                <div style="display:flex;gap:6px">
+                  <button type="button" class="btn btn-secondary btn-sm" id="insp-fold-btn">Verify 8-Hop Fold</button>
+                  <button type="button" class="btn btn-primary btn-sm" id="insp-reverify-btn">Re-Verify in WASM</button>
+                </div>
               </div>
             </div>
-            <span class="note-status" id="demo-badge">VERIFYING…</span>
-          </div>
-
-          <div class="note-denom">
-            <div class="note-amount" id="demo-note-amount">ƒ 1,000,000</div>
-            <div class="note-color-label" id="demo-note-mode">Single-Hop Proof</div>
-          </div>
-
-          <p style="font-size:13px;color:var(--ink-body);margin:0 0 14px" id="demo-note-desc"></p>
-
-          <!-- Optional Policy Switcher on Step 3 -->
-          <div id="policy-toggle-row" style="display:none;gap:8px;margin-bottom:14px;align-items:center">
-            <span class="eyebrow">Policy:</span>
-            <button type="button" class="btn btn-sm" id="pol-vesting">Linear Vesting</button>
-            <button type="button" class="btn btn-sm" id="pol-htlc">Poseidon2 HTLC</button>
-          </div>
-
-          <div class="kv-box" id="demo-kv-box"></div>
-
-          <div class="callout-err" id="demo-tamper-banner" style="display:none;margin-top:12px"></div>
-
-          <div class="note-verify-bar">
-            <button type="button" class="btn btn-danger btn-sm" id="demo-tamper-btn">Tamper 1 Byte</button>
-            <div style="display:flex;gap:8px">
-              <button type="button" class="btn btn-secondary btn-sm" id="demo-reverify-btn">Re-Verify</button>
-              <button type="button" class="btn btn-primary btn-sm" id="demo-next-btn">Next Step →</button>
-            </div>
           </div>
         </div>
       </div>
-    </div>
+    </section>
   </main>
 
   <footer class="site-footer">
