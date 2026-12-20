@@ -71,3 +71,35 @@ async function handleVerifyClick() {
 
 renderHeroNote();
 document.getElementById("hero-verify-btn").addEventListener("click", handleVerifyClick);
+
+// 3-Step Animated Strip ("01 Seal -> 02 Hand Off -> 03 Verify")
+const flowSteps = Array.from(document.querySelectorAll("#flow-strip .flow-step"));
+let activeFlowStep = 0;
+let flowPaused = false;
+
+function setFlowStep(idx) {
+  activeFlowStep = idx;
+  flowSteps.forEach((el, i) => el.classList.toggle("active", i === idx));
+}
+
+flowSteps.forEach((el, i) => {
+  el.addEventListener("click", () => {
+    flowPaused = true;
+    setFlowStep(i);
+  });
+  el.addEventListener("mouseenter", () => {
+    flowPaused = true;
+    setFlowStep(i);
+  });
+  el.addEventListener("mouseleave", () => {
+    flowPaused = false;
+  });
+});
+
+if (flowSteps.length > 0) {
+  setInterval(() => {
+    if (!flowPaused) {
+      setFlowStep((activeFlowStep + 1) % flowSteps.length);
+    }
+  }, 3200);
+}

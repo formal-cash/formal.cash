@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" />
-  <link rel="stylesheet" href="./css/style.css?v=3" />
+  <link rel="stylesheet" href="./css/style.css?v=4" />
 </head>
 <body>
   <header class="site-header">
@@ -94,7 +94,93 @@
     <section class="spec-section">
       <div class="spec-header">
         <h2 class="section-title">How a Bearer Note Works</h2>
-        <span class="eyebrow">Client-Side Validated · Zero Global Bloat</span>
+        <span class="eyebrow">01 Seal → 02 Hand Off → 03 Verify</span>
+      </div>
+
+      <!-- 3-Step Animated Architectural Strip -->
+      <div class="flow-strip" id="flow-strip">
+        <!-- Step 1: Seal on Zcash -->
+        <div class="flow-step active" data-step="0" tabindex="0">
+          <div class="flow-step-head">
+            <span>01 · Seal</span>
+            <span>Public L1</span>
+          </div>
+          <div class="flow-stage">
+            <svg width="210" height="64" viewBox="0 0 210 64" fill="none" aria-hidden="true">
+              <!-- Zcash blocks -->
+              <rect x="14" y="24" width="38" height="24" stroke="#C7C5BE" stroke-width="1.2" fill="#FFFFFF"/>
+              <rect x="64" y="24" width="38" height="24" stroke="#C7C5BE" stroke-width="1.2" fill="#FFFFFF"/>
+              <line x1="52" y1="36" x2="64" y2="36" stroke="#C7C5BE" stroke-width="1.2"/>
+              <line x1="102" y1="36" x2="114" y2="36" stroke="#111111" stroke-width="1.2"/>
+              <!-- Active block receiving 32B seal -->
+              <rect x="114" y="20" width="82" height="32" stroke="var(--asset-accent)" stroke-width="1.6" fill="#FFFFFF"/>
+              <g class="anim-stamp">
+                <rect x="122" y="26" width="66" height="20" fill="var(--asset-accent)"/>
+                <text x="155" y="39.5" text-anchor="middle" fill="#FFFFFF" font-family="IBM Plex Mono, monospace" font-size="9.5" font-weight="600">32B OPRET</text>
+              </g>
+              <text x="33" y="39" text-anchor="middle" fill="#9B9A95" font-family="IBM Plex Mono, monospace" font-size="8.5">#490</text>
+              <text x="83" y="39" text-anchor="middle" fill="#9B9A95" font-family="IBM Plex Mono, monospace" font-size="8.5">#491</text>
+            </svg>
+          </div>
+          <div class="flow-step-title">Seal on Zcash</div>
+          <div class="flow-step-desc">Only 32 opaque bytes touch Zcash — proving the single-use seal is spent once, with zero amounts or names on-chain.</div>
+        </div>
+
+        <!-- Step 2: Hand Off Off-Chain -->
+        <div class="flow-step" data-step="1" tabindex="0">
+          <div class="flow-step-head">
+            <span>02 · Hand Off</span>
+            <span>Private P2P</span>
+          </div>
+          <div class="flow-stage">
+            <svg width="210" height="64" viewBox="0 0 210 64" fill="none" aria-hidden="true">
+              <!-- Alice & Bob nodes -->
+              <rect x="12" y="18" width="44" height="28" stroke="#111111" stroke-width="1.3" fill="#FFFFFF"/>
+              <text x="34" y="35" text-anchor="middle" fill="#111111" font-family="IBM Plex Mono, monospace" font-size="9.5" font-weight="600">ALICE</text>
+              <rect x="154" y="18" width="44" height="28" stroke="#111111" stroke-width="1.3" fill="#FFFFFF"/>
+              <text x="176" y="35" text-anchor="middle" fill="#111111" font-family="IBM Plex Mono, monospace" font-size="9.5" font-weight="600">BOB</text>
+              <!-- Encrypted P2P line -->
+              <line x1="56" y1="32" x2="154" y2="32" stroke="#B7B5AE" stroke-width="1.3" stroke-dasharray="3 3"/>
+              <!-- Moving Bearer Note packet -->
+              <g class="anim-slide">
+                <rect x="78" y="19" width="54" height="26" fill="#FFFFFF" stroke="var(--asset-accent)" stroke-width="1.6"/>
+                <rect x="78" y="19" width="4" height="26" fill="var(--asset-accent)"/>
+                <text x="107" y="31" text-anchor="middle" fill="var(--asset-accent)" font-family="IBM Plex Mono, monospace" font-size="8.5" font-weight="600">ƒ NOTE</text>
+                <text x="107" y="40" text-anchor="middle" fill="#6B6A66" font-family="IBM Plex Mono, monospace" font-size="7.5">+ WHIR</text>
+              </g>
+            </svg>
+          </div>
+          <div class="flow-step-title">Hand Off Off-Chain</div>
+          <div class="flow-step-desc">The colored bearer note and 120-bit WHIR proof travel directly from Alice to Bob (encrypted with X-Wing).</div>
+        </div>
+
+        <!-- Step 3: Verify Locally -->
+        <div class="flow-step" data-step="2" tabindex="0">
+          <div class="flow-step-head">
+            <span>03 · Verify</span>
+            <span>Local 12 ms</span>
+          </div>
+          <div class="flow-stage">
+            <svg width="210" height="64" viewBox="0 0 210 64" fill="none" aria-hidden="true">
+              <!-- Two inputs converging into Bob's verifier -->
+              <rect x="12" y="10" width="52" height="18" stroke="#111111" stroke-width="1.2" fill="#FFFFFF"/>
+              <text x="38" y="22" text-anchor="middle" fill="#111111" font-family="IBM Plex Mono, monospace" font-size="8">32B L1</text>
+              <rect x="12" y="36" width="52" height="18" stroke="var(--asset-accent)" stroke-width="1.2" fill="#FFFFFF"/>
+              <text x="38" y="48" text-anchor="middle" fill="var(--asset-accent)" font-family="IBM Plex Mono, monospace" font-size="8">WHIR</text>
+              <!-- Lines into gate -->
+              <path d="M64 19H84V28H96" stroke="#111111" stroke-width="1.2"/>
+              <path d="M64 45H84V36H96" stroke="var(--asset-accent)" stroke-width="1.2"/>
+              <!-- Verifier Box -->
+              <rect x="96" y="14" width="102" height="36" stroke="#15803D" stroke-width="1.6" fill="#F0FDF4"/>
+              <g class="anim-check">
+                <text x="147" y="30" text-anchor="middle" fill="#15803D" font-family="IBM Plex Mono, monospace" font-size="9.5" font-weight="600">✓ VALID</text>
+                <text x="147" y="42" text-anchor="middle" fill="#37352F" font-family="IBM Plex Mono, monospace" font-size="7.5">12 ms · 33 Lean</text>
+              </g>
+            </svg>
+          </div>
+          <div class="flow-step-title">Verify Locally</div>
+          <div class="flow-step-desc">Bob checks that the 32B Zcash anchor matches the proof and satisfies all Lean-verified conservation &amp; policy rules.</div>
+        </div>
       </div>
 
       <div class="spec-list">
@@ -159,6 +245,6 @@
     </div>
   </footer>
 
-  <script type="module" src="./js/landing.js?v=2"></script>
+  <script type="module" src="./js/landing.js?v=3"></script>
 </body>
 </html>

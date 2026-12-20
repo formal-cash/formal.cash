@@ -409,6 +409,109 @@ button { font: inherit; cursor: pointer; }
   box-shadow: 0 0 0 2px #ffffff, 0 0 0 3.5px var(--ink);
 }
 
+/* 3-Step Animated Strip ("How a Bearer Note Works") */
+.flow-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 28px;
+}
+
+.flow-step {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-top: 2px solid var(--border);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  cursor: pointer;
+  transition: border-color 180ms ease, background 180ms ease;
+}
+
+.flow-step:hover {
+  background: #ffffff;
+  border-color: var(--border-strong);
+}
+
+.flow-step.active {
+  background: #ffffff;
+  border-color: var(--border-strong);
+  border-top-color: var(--asset-accent);
+}
+
+.flow-step-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.flow-step.active .flow-step-head {
+  color: var(--asset-accent);
+  font-weight: 600;
+}
+
+.flow-stage {
+  height: 86px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background-image:
+    linear-gradient(rgba(17, 17, 17, 0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(17, 17, 17, 0.025) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+.flow-step-title {
+  font-weight: 650;
+  font-size: 14px;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
+.flow-step-desc {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-body);
+}
+
+@keyframes flowPulseRight {
+  0% { transform: translateX(-22px); opacity: 0; }
+  20% { opacity: 1; }
+  80% { opacity: 1; }
+  100% { transform: translateX(22px); opacity: 0; }
+}
+
+@keyframes flowStamp {
+  0%, 100% { transform: translateY(-4px); opacity: 0.65; }
+  45%, 65% { transform: translateY(0); opacity: 1; }
+}
+
+@keyframes flowCheckPulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+.flow-step.active .anim-slide {
+  animation: flowPulseRight 2.2s ease-in-out infinite;
+}
+
+.flow-step.active .anim-stamp {
+  animation: flowStamp 2.2s ease-in-out infinite;
+}
+
+.flow-step.active .anim-check {
+  animation: flowCheckPulse 1.8s ease-in-out infinite;
+}
+
 /* Ruled Specification List (Notion-editorial table) */
 .spec-section {
   padding: 48px 0;
@@ -967,7 +1070,7 @@ button { font: inherit; cursor: pointer; }
 
 /* Responsive */
 @media (max-width: 720px) {
-  .hero-section, .paper-layout, .three-col, .two-col {
+  .hero-section, .paper-layout, .three-col, .two-col, .flow-strip {
     grid-template-columns: 1fr;
     gap: 18px;
   }
