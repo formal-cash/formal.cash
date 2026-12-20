@@ -7,6 +7,13 @@
 
 #![forbid(unsafe_code)]
 
+pub mod lightwalletd;
+
+pub use lightwalletd::{
+    BlockId, CompactBlockSummary, DEFAULT_TESTNET_LIGHTWALLETD_ENDPOINT, LightdError, LightdInfo,
+    LightwalletdClient, RawTransaction, SendResponse,
+};
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use fc_boundary::{

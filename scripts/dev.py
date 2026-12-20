@@ -50,6 +50,11 @@ def main() -> None:
         action="store_true",
         help="Allow Cargo to fetch network dependencies (unused when offline/zero-dep)",
     )
+    parser.add_argument(
+        "--live",
+        action="store_true",
+        help="Run live network integration tests (e.g. Zcash testnet lightwalletd gRPC for `zcash` tier)",
+    )
     args = parser.parse_args()
 
     profile = args.profile or DEFAULT_PROFILES[args.tier]
@@ -341,6 +346,18 @@ def main() -> None:
         print("[audit-lean] ALL LEAN TRACKER CHECKS GREEN (33 headline theorems verified by Lean 4 + nanoda_lib, plus 4-AIR PrimeAirReplay).")
     elif args.tier == "zcash":
         run("cargo", "test", "--profile", profile, "-p", "fc-zcash")
+        if args.live:
+            run(
+                "cargo",
+                "test",
+                "--profile",
+                profile,
+                "-p",
+                "fc-zcash",
+                "--",
+                "--ignored",
+                "--nocapture",
+            )
 
 
 if __name__ == "__main__":
