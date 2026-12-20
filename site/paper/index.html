@@ -76,6 +76,10 @@
               <td>Zcash NU8 testnet block <code>4,766,028</code> · tx <code>cb160de7…5e23</code> · <b>250 B</b> wire tx · 32 B <code>OP_RETURN</code></td>
             </tr>
             <tr>
+              <th>iPhone 16e (A18)</th>
+              <td><b>38.8 ms</b> <code>TransferAir</code> prove · <b>3.22 ms</b> verify · <b>36.9 MB</b> RAM (<code>phys_footprint</code>, <code>libfc_wallet.a</code>)</td>
+            </tr>
+            <tr>
               <th>Browser WASM</th>
               <td><b>234.04 KB</b> gz verifier (<b>12.01 ms</b> <code>TransferAir</code>, <b>13.62 ms</b> 8-hop DAG) · <b>1.1 MB</b> full prover+verifier live in <code>/demo</code></td>
             </tr>
@@ -294,6 +298,60 @@
             <td>—</td>
             <td>234 KB gz (1.1 MB w/ prover)</td>
             <td>12.01 / 13.62 ms</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>Real-Device Mobile Benchmarks — iPhone 16e (Apple A18, iOS 26.5.2)</h3>
+      <p>
+        Measured directly on physical <b>iPhone 16e</b> (<code>iPhone17,5</code>, A18 6-core) via <code>tools/ios-bench/FormalCashBench</code> statically linked against <code>aarch64-apple-ios/release/libfc_wallet.a</code> (RAM measured via iOS <code>task_vm_info.phys_footprint</code>, Apple's Jetsam metric):
+      </p>
+
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Circuit (iPhone 16e, ≥120b PQ)</th>
+            <th>Prove (mean / min)</th>
+            <th>Peak RAM</th>
+            <th>Proof Size</th>
+            <th>Verify</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>MintAir</code> (512 × 99)</td>
+            <td>64.1 / 38.3 ms</td>
+            <td>28.5 MB</td>
+            <td>326.5 KB</td>
+            <td>2.90 ms</td>
+          </tr>
+          <tr>
+            <td><code>TransferAir</code> (512 × 156)</td>
+            <td><b>38.8 / 26.4 ms</b></td>
+            <td><b>36.9 MB</b></td>
+            <td>372.9 KB</td>
+            <td><b>3.22 ms</b></td>
+          </tr>
+          <tr>
+            <td><code>PolicyAir</code> (1024 × 362)</td>
+            <td>163.6 / 107.6 ms</td>
+            <td>99.8 MB</td>
+            <td>654.8 KB</td>
+            <td>5.74 ms</td>
+          </tr>
+          <tr>
+            <td><code>FoldAir</code> 2-hop / 8-hop DAG</td>
+            <td>313.1 / 1,457.1 ms</td>
+            <td>100.9 MB</td>
+            <td>432.3 KB</td>
+            <td>3.95 / 4.26 ms</td>
+          </tr>
+          <tr>
+            <td>In-Circuit <code>Plonky3-recursion</code> (exp)</td>
+            <td>523.8 ms (1c PQ100) / 1,153.3 ms (2c PQ120)</td>
+            <td>172.7 / 179.6 MB</td>
+            <td>32k / 65k rows</td>
+            <td>6.73 / 7.11 ms</td>
           </tr>
         </tbody>
       </table>
