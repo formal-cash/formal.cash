@@ -5,10 +5,10 @@ const WASM_URL = "../assets/wasm/fc_wasm_verifier.opt.wasm";
 
 const ASSETS = [
   {
-    id: "red",
-    ticker: "ƒRED",
-    issuerName: "Red Treasury",
-    hex: "#C81E1E",
+    id: "black",
+    ticker: "ƒBLACK",
+    issuerName: "Black Reserve",
+    hex: "#111111",
     cap: 100,
   },
   {
@@ -77,7 +77,7 @@ const PROOF_CATALOG = {
 let chainHeight = 490;
 let nextNoteId = 1;
 let nextTxId = 1;
-let mintedByAsset = { red: 0, blue: 0, pink: 0 };
+let mintedByAsset = { black: 0, blue: 0, pink: 0 };
 let notes = [];
 let l1Feed = [];
 let openSendNoteId = null;
@@ -89,7 +89,7 @@ let lastVerifyResult = null;
 
 // Per-issuer clickable selections
 const issuerForm = {
-  red: { recipient: "Alice", amount: 10 },
+  black: { recipient: "Alice", amount: 10 },
   blue: { recipient: "Bob", amount: 10 },
   pink: { recipient: "Carol", amount: 10 },
 };
@@ -328,12 +328,12 @@ async function burnNote(noteId) {
 
 async function runSampleStory() {
   resetState(false);
-  await issueAsset("red", "Alice", 10);
+  await issueAsset("black", "Alice", 10);
   await issueAsset("blue", "Bob", 10);
   await issueAsset("pink", "Carol", 10);
-  const aliceRed = notes.find((n) => n.owner === "Alice" && n.assetId === "red");
-  if (aliceRed) {
-    await sendNote(aliceRed.id, "Bob", 5, "transfer");
+  const aliceBlack = notes.find((n) => n.owner === "Alice" && n.assetId === "black");
+  if (aliceBlack) {
+    await sendNote(aliceBlack.id, "Bob", 5, "transfer");
   }
   const bobBlue = notes.find((n) => n.owner === "Bob" && n.assetId === "blue");
   if (bobBlue) {
@@ -341,7 +341,7 @@ async function runSampleStory() {
   }
   showBanner(
     "ok",
-    `<b>Sample Story Complete:</b> 10 ƒRED → Alice, 10 ƒBLUE → Bob, 10 ƒPINK → Carol. Alice sent 5 ƒRED to Bob (keeping 5 change); Bob locked 5 ƒBLUE in a Vesting note for Carol. Try sending Carol's locked ƒBLUE before vs. after <b>+10 Blocks</b>.`
+    `<b>Sample Story Complete:</b> 10 ƒBLACK → Alice, 10 ƒBLUE → Bob, 10 ƒPINK → Carol. Alice sent 5 ƒBLACK to Bob (keeping 5 change); Bob locked 5 ƒBLUE in a Vesting note for Carol. Try sending Carol's locked ƒBLUE before vs. after <b>+10 Blocks</b>.`
   );
   renderAll();
 }
@@ -350,7 +350,7 @@ function resetState(seedInitial = true) {
   chainHeight = 490;
   nextNoteId = 1;
   nextTxId = 1;
-  mintedByAsset = { red: 0, blue: 0, pink: 0 };
+  mintedByAsset = { black: 0, blue: 0, pink: 0 };
   notes = [];
   l1Feed = [];
   openSendNoteId = null;
@@ -360,7 +360,7 @@ function resetState(seedInitial = true) {
   lastVerifyResult = null;
   clearAllFeedback();
   if (seedInitial) {
-    issueAsset("red", "Alice", 10);
+    issueAsset("black", "Alice", 10);
   } else {
     renderAll();
   }
@@ -445,7 +445,7 @@ function renderWallets() {
 
   for (const person of PEOPLE) {
     const pNotes = notes.filter((n) => n.owner === person);
-    const totals = { red: 0, blue: 0, pink: 0 };
+    const totals = { black: 0, blue: 0, pink: 0 };
     for (const n of pNotes) totals[n.assetId] += n.amount;
 
     const col = document.createElement("div");
@@ -471,7 +471,7 @@ function renderWallets() {
 
     const notesWrap = col.querySelector(".wallet-notes");
     if (pNotes.length === 0) {
-      notesWrap.innerHTML = `<div class="empty-wallet">Issue ƒRED, ƒBLUE, or ƒPINK to ${person} above, or send from another wallet.</div>`;
+      notesWrap.innerHTML = `<div class="empty-wallet">Issue ƒBLACK, ƒBLUE, or ƒPINK to ${person} above, or send from another wallet.</div>`;
     } else {
       for (const n of pNotes) {
         const asset = assetById(n.assetId);
@@ -758,5 +758,5 @@ document.getElementById("insp-reverify-btn").addEventListener("click", async () 
   renderInspector();
 });
 
-// Boot with an initial 10 ƒRED note in Alice's wallet
+// Boot with an initial 10 ƒBLACK note in Alice's wallet
 resetState(true);

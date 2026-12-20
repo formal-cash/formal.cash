@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Demo — ƒRED, ƒBLUE, ƒPINK Wallets | formal_cash</title>
-  <meta name="description" content="Interactive in-browser WebAssembly demo: 3 issuers minting ƒRED, ƒBLUE, and ƒPINK bearer notes into Alice, Bob, and Carol's wallets with live 120-bit WHIR verification." />
+  <title>Demo — ƒBLACK, ƒBLUE, ƒPINK Wallets | formal_cash</title>
+  <meta name="description" content="Interactive in-browser WebAssembly demo: 3 issuers minting ƒBLACK, ƒBLUE, and ƒPINK bearer notes into Alice, Bob, and Carol's wallets with live 120-bit WHIR verification." />
   <link rel="icon" type="image/svg+xml" href="../assets/brand/favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -35,7 +35,7 @@
           Issue Colored Notes &amp; Pass Between Wallets
         </h1>
         <p style="font-size:13.5px;color:var(--ink-muted);margin:0">
-          Mint <b>ƒRED</b>, <b>ƒBLUE</b>, or <b>ƒPINK</b> from the 3 issuers, send notes between <b>Alice</b>, <b>Bob</b>, and <b>Carol</b>, and compare what Zcash L1 sees vs. what wallets verify off-chain.
+          Mint <b>ƒBLACK</b>, <b>ƒBLUE</b>, or <b>ƒPINK</b> from the 3 issuers, send notes between <b>Alice</b>, <b>Bob</b>, and <b>Carol</b>, and compare what Zcash L1 sees vs. what wallets verify off-chain.
         </p>
       </div>
 
@@ -99,7 +99,7 @@
           <div class="eyebrow">What Zcash L1 Sees (Public — 32 Bytes Only)</div>
           <div class="feed-list" id="l1-feed"></div>
           <p style="font-size:12px;color:var(--ink-muted);margin:0">
-            Notice that Zcash never sees <code>ƒRED</code>, <code>ƒBLUE</code>, <code>ƒPINK</code>, amounts, or who sent to whom — only an opaque 32-byte Poseidon2 <code>OP_RETURN</code>.
+            Notice that Zcash never sees <code>ƒBLACK</code>, <code>ƒBLUE</code>, <code>ƒPINK</code>, amounts, or who sent to whom — only an opaque 32-byte Poseidon2 <code>OP_RETURN</code>.
           </p>
         </div>
 
@@ -148,6 +148,6 @@
     </div>
   </footer>
 
-  <script type="module" src="../js/demo.js?v=4"></script>
+  <script type="module" src="../js/demo.js?v=5"></script>
 </body>
 </html>
