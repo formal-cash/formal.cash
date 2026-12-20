@@ -1,33 +1,22 @@
 import { fourierMarkSvg } from "../js/brand.js";
-import { fetchProofBytes, flipByteCopy, loadWasmVerifier } from "../js/wasm-verifier.js";
+import { fetchProofBytes, flipByteCopy } from "../js/wasm-verifier.js";
 
-const WASM_URL = "../assets/wasm/fc_wasm_verifier.opt.wasm";
+const WASM_URL = new URL("../assets/wasm/fc_wasm_verifier.opt.wasm?v=2", import.meta.url).href;
+const WORKER_URL = new URL("../js/prover-worker.js?v=1", import.meta.url).href;
+
+// Feature flag: real live in-browser 120-bit WHIR proving is ON by default.
+// Can be toggled in the UI or via `?realProve=0` / `?realProve=1`.
+const urlParams = new URLSearchParams(window.location.search);
+let realProveFlag = urlParams.get("realProve") !== "0";
 
 const ASSETS = [
-  {
-    id: "black",
-    ticker: "ƒBLACK",
-    issuerName: "Black Reserve",
-    hex: "#111111",
-    cap: 100,
-  },
-  {
-    id: "blue",
-    ticker: "ƒBLUE",
-    issuerName: "Blue Cash",
-    hex: "#1D4ED8",
-    cap: 100,
-  },
-  {
-    id: "pink",
-    ticker: "ƒPINK",
-    issuerName: "Pink Equity",
-    hex: "#DB2777",
-    cap: 100,
-  },
+  { id: "black", tag: 1, ticker: "ƒBLACK", issuerName: "Black Reserve", hex: "#111111", cap: 100 },
+  { id: "blue", tag: 2, ticker: "ƒBLUE", issuerName: "Blue Cash", hex: "#1D4ED8", cap: 100 },
+  { id: "pink", tag: 3, ticker: "ƒPINK", issuerName: "Pink Equity", hex: "#DB2777", cap: 100 },
 ];
 
 const PEOPLE = ["Alice", "Bob", "Carol"];
+const PERSON_TAG = { Alice: 1, Bob: 2, Carol: 3 };
 const ISSUE_AMOUNTS = [1, 5, 10, 50];
 
 const PROOF_CATALOG = {
@@ -73,13 +62,54 @@ const PROOF_CATALOG = {
   },
 };
 
+// Dedicated Web Worker client for non-blocking WASM proving & verifying
+let worker = null;
+let workerReqId = 1;
+const pendingWorkerReqs = new Map();
+
+function getWorker() {
+  if (!worker) {
+    worker = new Worker(WORKER_URL);
+    worker.onmessage = (ev) => {
+      const msg = ev.data;
+      const entry = pendingWorkerReqs.get(msg.id);
+      if (!entry) return;
+      pendingWorkerReqs.delete(msg.id);
+      if (msg.wasmBytesLen) {
+        const pill = document.getElementById("wasm-status-pill");
+        if (pill) {
+          pill.textContent = `fc_wasm_verifier.opt.wasm · ${(msg.wasmBytesLen / 1024).toFixed(1)} KB · ${realProveFlag ? "Real WASM Prover ON" : "Fast Pre-Baked"}`;
+        }
+      }
+      if (msg.ok) entry.resolve(msg);
+      else entry.reject(new Error(msg.error || "WASM worker error"));
+    };
+    worker.onerror = (err) => {
+      for (const entry of pendingWorkerReqs.values()) {
+        entry.reject(new Error(err.message || "Worker crashed"));
+      }
+      pendingWorkerReqs.clear();
+    };
+  }
+  return worker;
+}
+
+function callWorker(cmd, params = {}) {
+  return new Promise((resolve, reject) => {
+    const id = workerReqId++;
+    pendingWorkerReqs.set(id, { resolve, reject });
+    getWorker().postMessage({ id, cmd, wasmUrl: WASM_URL, params });
+  });
+}
+
 // Interactive Sandbox State
 let chainHeight = 490;
 let nextNoteId = 1;
 let nextTxId = 1;
+let isBusy = false;
 let mintedByAsset = { black: 0, blue: 0, pink: 0 };
 let notes = [];
-let l1Feed = [];
+let l1Feed = []; // { txId, height, opret, proofKind, summary, assetId, bytes, bundleBytes, proveMs, realProved }
 let openSendNoteId = null;
 let sendForm = { to: "Bob", amount: 5, mode: "transfer" };
 let selectedTxId = null;
@@ -87,7 +117,6 @@ let inspectorTampered = false;
 let inspectorOverrideFold = false;
 let lastVerifyResult = null;
 
-// Per-issuer clickable selections
 const issuerForm = {
   black: { recipient: "Alice", amount: 10 },
   blue: { recipient: "Bob", amount: 10 },
@@ -102,13 +131,15 @@ function fmt(n) {
   return Number(n).toLocaleString("en-US");
 }
 
+// Auto-dismissing contextual notifications
 const feedbackTimers = new Map();
 
-function setFeedback(elId, kind, message) {
+function setFeedback(elId, kind, message, sticky = false) {
   const el = document.getElementById(elId);
   if (!el) return;
   if (feedbackTimers.has(elId)) {
     clearTimeout(feedbackTimers.get(elId));
+    feedbackTimers.delete(elId);
   }
   el.style.display = "block";
   el.className = kind === "err" ? "callout-err" : "callout";
@@ -116,26 +147,25 @@ function setFeedback(elId, kind, message) {
   el.style.fontSize = "12.5px";
   el.innerHTML = message;
 
-  const ttlMs = kind === "err" ? 6500 : 4500;
-  const tid = setTimeout(() => {
-    el.style.display = "none";
-    feedbackTimers.delete(elId);
-  }, ttlMs);
-  feedbackTimers.set(elId, tid);
+  if (!sticky) {
+    const ttlMs = kind === "err" ? 6500 : 4500;
+    const tid = setTimeout(() => {
+      el.style.display = "none";
+      feedbackTimers.delete(elId);
+    }, ttlMs);
+    feedbackTimers.set(elId, tid);
+  }
 }
 
-function showBanner(kind, message) {
-  setFeedback("demo-banner", kind, message);
+function showBanner(kind, message, sticky = false) {
+  setFeedback("demo-banner", kind, message, sticky);
 }
-
-function showIssuerFeedback(kind, message) {
-  setFeedback("issuer-feedback", kind, message);
+function showIssuerFeedback(kind, message, sticky = false) {
+  setFeedback("issuer-feedback", kind, message, sticky);
 }
-
-function showWalletFeedback(kind, message) {
-  setFeedback("wallet-feedback", kind, message);
+function showWalletFeedback(kind, message, sticky = false) {
+  setFeedback("wallet-feedback", kind, message, sticky);
 }
-
 function clearFeedback(elId) {
   if (feedbackTimers.has(elId)) {
     clearTimeout(feedbackTimers.get(elId));
@@ -144,30 +174,110 @@ function clearFeedback(elId) {
   const el = document.getElementById(elId);
   if (el) el.style.display = "none";
 }
-
 function clearAllFeedback() {
   clearFeedback("demo-banner");
   clearFeedback("issuer-feedback");
   clearFeedback("wallet-feedback");
 }
 
-async function verifyProofKindInWasm(proofKind, tamper = false) {
-  const meta = PROOF_CATALOG[proofKind];
-  const [verifier, rawBytes] = await Promise.all([
-    loadWasmVerifier(WASM_URL),
-    fetchProofBytes(meta.url),
-  ]);
-  const pill = document.getElementById("wasm-status-pill");
-  pill.textContent = `fc_wasm_verifier.opt.wasm · ${(verifier.wasmBytes / 1024).toFixed(1)} KB raw · ready`;
-
-  const buf = tamper ? flipByteCopy(rawBytes, meta.tamperOffset) : rawBytes;
-  const res = meta.isFolded
-    ? verifier.verifyFoldedBundle(buf)
-    : verifier.verifyBundle(buf);
-  return { ...res, bytes: buf.length, meta };
+async function verifyBundleInWorker(bundleBytes, isFolded, tamperOffset = null) {
+  const buf = tamperOffset != null ? flipByteCopy(bundleBytes, tamperOffset) : bundleBytes;
+  const res = await callWorker("verify", { bundle: buf, isFolded });
+  return { ok: res.ok && res.code === 1, code: res.code, ms: res.ms, bytes: buf.length };
 }
 
-async function issueAsset(assetId, recipient, amount) {
+async function proveOrLoadMint(asset, oldTotal, mintAmount, nonce, recipient) {
+  if (realProveFlag) {
+    const res = await callWorker("prove_mint", {
+      assetTag: asset.tag,
+      cap: asset.cap,
+      oldTotal,
+      mintAmount,
+      nonce,
+      recipientTag: PERSON_TAG[recipient] || 1,
+    });
+    return {
+      bundleBytes: res.bundle,
+      opret: res.opret,
+      proveMs: res.proveMs,
+      verifyRes: { ok: res.verifyOk, code: res.code, ms: res.verifyMs, bytes: res.bundle.length },
+      realProved: true,
+    };
+  }
+  const raw = await fetchProofBytes(PROOF_CATALOG.mint.url);
+  const v = await verifyBundleInWorker(raw, false);
+  return {
+    bundleBytes: raw,
+    opret: PROOF_CATALOG.mint.opret,
+    proveMs: null,
+    verifyRes: v,
+    realProved: false,
+  };
+}
+
+async function proveOrLoadTransfer(asset, inAmount, outAmount, changeAmount, nonce, sender, recipient) {
+  if (realProveFlag) {
+    const res = await callWorker("prove_transfer", {
+      assetTag: asset.tag,
+      inAmount,
+      outAmount,
+      changeAmount,
+      nonce,
+      senderTag: PERSON_TAG[sender] || 1,
+      recipientTag: PERSON_TAG[recipient] || 2,
+    });
+    return {
+      bundleBytes: res.bundle,
+      opret: res.opret,
+      proveMs: res.proveMs,
+      verifyRes: { ok: res.verifyOk, code: res.code, ms: res.verifyMs, bytes: res.bundle.length },
+      realProved: true,
+    };
+  }
+  const raw = await fetchProofBytes(PROOF_CATALOG.transfer.url);
+  const v = await verifyBundleInWorker(raw, false);
+  return {
+    bundleBytes: raw,
+    opret: PROOF_CATALOG.transfer.opret,
+    proveMs: null,
+    verifyRes: v,
+    realProved: false,
+  };
+}
+
+async function proveOrLoadPolicy(asset, modeName, amount, blockHeight, cliffOrTimeout, nonce, recipient) {
+  if (realProveFlag) {
+    const res = await callWorker("prove_policy", {
+      assetTag: asset.tag,
+      mode: modeName === "vesting" ? 0 : 1,
+      amount,
+      blockHeight,
+      cliffOrTimeout,
+      nonce,
+      recipientTag: PERSON_TAG[recipient] || 3,
+    });
+    return {
+      bundleBytes: res.bundle,
+      opret: res.opret,
+      proveMs: res.proveMs,
+      verifyRes: { ok: res.verifyOk, code: res.code, ms: res.verifyMs, bytes: res.bundle.length },
+      realProved: true,
+    };
+  }
+  const meta = PROOF_CATALOG[modeName];
+  const raw = await fetchProofBytes(meta.url);
+  const v = await verifyBundleInWorker(raw, false);
+  return {
+    bundleBytes: raw,
+    opret: meta.opret,
+    proveMs: null,
+    verifyRes: v,
+    realProved: false,
+  };
+}
+
+async function issueAsset(assetId, recipient, amount, { silent = false } = {}) {
+  if (isBusy) return;
   clearFeedback("issuer-feedback");
   const asset = assetById(assetId);
   const amt = Math.floor(Number(amount));
@@ -181,43 +291,65 @@ async function issueAsset(assetId, recipient, amount) {
     return;
   }
 
-  const res = await verifyProofKindInWasm("mint", false);
-  chainHeight += 1;
-  mintedByAsset[assetId] += amt;
-  const txId = nextTxId++;
-  notes.unshift({
-    id: nextNoteId++,
-    assetId,
-    owner: recipient,
-    amount: amt,
-    policy: "none",
-    cliffHeight: 0,
-    timeoutHeight: 0,
-    proofKind: "mint",
-    txId,
-  });
-  l1Feed.unshift({
-    txId,
-    height: chainHeight,
-    opret: PROOF_CATALOG.mint.opret,
-    proofKind: "mint",
-    assetId,
-    bytes: 250,
-    summary: `Issued ${fmt(amt)} ${asset.ticker} → ${recipient}`,
-  });
+  isBusy = true;
+  if (realProveFlag && !silent) {
+    showIssuerFeedback("ok", `<b>Proving real <code>MintAir</code> 120-bit WHIR proof in WASM…</b> (${fmt(amt)} ${asset.ticker} → ${recipient})`, true);
+  }
 
-  selectedTxId = txId;
-  inspectorTampered = false;
-  inspectorOverrideFold = false;
-  lastVerifyResult = res;
-  showIssuerFeedback(
-    "ok",
-    `<b>Issued ${fmt(amt)} ${asset.ticker} to ${recipient}</b> — verified real <code>MintAir</code> 120-bit WHIR proof in <b>${res.ms.toFixed(2)} ms</b> (WASM). Only 32 bytes posted to Zcash block #${chainHeight}.`
-  );
-  renderAll();
+  try {
+    const txId = nextTxId++;
+    const proved = await proveOrLoadMint(asset, mintedByAsset[assetId], amt, txId, recipient);
+    chainHeight += 1;
+    mintedByAsset[assetId] += amt;
+
+    notes.unshift({
+      id: nextNoteId++,
+      assetId,
+      owner: recipient,
+      amount: amt,
+      policy: "none",
+      cliffHeight: 0,
+      timeoutHeight: 0,
+      proofKind: "mint",
+      txId,
+    });
+    l1Feed.unshift({
+      txId,
+      height: chainHeight,
+      opret: proved.opret,
+      proofKind: "mint",
+      assetId,
+      bytes: 250,
+      bundleBytes: proved.bundleBytes,
+      proveMs: proved.proveMs,
+      realProved: proved.realProved,
+      summary: `Issued ${fmt(amt)} ${asset.ticker} → ${recipient}`,
+    });
+
+    selectedTxId = txId;
+    inspectorTampered = false;
+    inspectorOverrideFold = false;
+    lastVerifyResult = proved.verifyRes;
+
+    if (!silent) {
+      const timing = proved.realProved
+        ? `proved in <b>${proved.proveMs.toFixed(0)} ms</b> &amp; verified in <b>${proved.verifyRes.ms.toFixed(1)} ms</b> (real WASM)`
+        : `verified pre-baked proof in <b>${proved.verifyRes.ms.toFixed(1)} ms</b> (WASM)`;
+      showIssuerFeedback(
+        "ok",
+        `<b>Issued ${fmt(amt)} ${asset.ticker} to ${recipient}</b> — <code>MintAir</code> ${timing}. Unique 32B OP_RETURN <code>${proved.opret.slice(0, 12)}…</code> posted to block #${chainHeight}.`
+      );
+    }
+  } catch (err) {
+    showIssuerFeedback("err", `<b>MintAir Prover Error:</b> ${err instanceof Error ? err.message : String(err)}`);
+  } finally {
+    isBusy = false;
+    renderAll();
+  }
 }
 
-async function sendNote(noteId, recipient, amount, mode) {
+async function sendNote(noteId, recipient, amount, mode, { silent = false } = {}) {
+  if (isBusy) return;
   clearFeedback("wallet-feedback");
   const idx = notes.findIndex((n) => n.id === noteId);
   if (idx === -1) return;
@@ -236,128 +368,127 @@ async function sendNote(noteId, recipient, amount, mode) {
   if (recipient === note.owner || !Number.isFinite(amt) || amt <= 0) return;
 
   const proofKind = mode === "vesting" ? "vesting" : mode === "htlc" ? "htlc" : "transfer";
-  const res = await verifyProofKindInWasm(proofKind, false);
-  chainHeight += 1;
-  const txId = nextTxId++;
-
-  notes.splice(idx, 1);
-
   const change = note.amount - amt;
-  if (change > 0) {
+  const nextHeight = chainHeight + 1;
+  const cliff = nextHeight + 20;
+  const timeout = nextHeight + 30;
+
+  isBusy = true;
+  if (realProveFlag && !silent) {
+    showWalletFeedback(
+      "ok",
+      `<b>Proving real <code>${PROOF_CATALOG[proofKind].circuit}</code> 120-bit WHIR proof in WASM…</b> (${note.owner} → ${recipient})`,
+      true
+    );
+  }
+
+  try {
+    const txId = nextTxId++;
+    const proved =
+      proofKind === "transfer"
+        ? await proveOrLoadTransfer(asset, note.amount, amt, change, txId, note.owner, recipient)
+        : await proveOrLoadPolicy(
+            asset,
+            proofKind,
+            amt,
+            nextHeight,
+            proofKind === "vesting" ? cliff : timeout,
+            txId,
+            recipient
+          );
+
+    chainHeight = nextHeight;
+    notes.splice(idx, 1);
+
+    if (change > 0) {
+      notes.unshift({
+        id: nextNoteId++,
+        assetId: note.assetId,
+        owner: note.owner,
+        amount: change,
+        policy: "none",
+        cliffHeight: 0,
+        timeoutHeight: 0,
+        proofKind,
+        txId,
+      });
+    }
+
     notes.unshift({
       id: nextNoteId++,
       assetId: note.assetId,
-      owner: note.owner,
-      amount: change,
-      policy: "none",
-      cliffHeight: 0,
-      timeoutHeight: 0,
+      owner: recipient,
+      amount: amt,
+      policy: mode === "vesting" ? "vesting" : mode === "htlc" ? "htlc" : "none",
+      cliffHeight: mode === "vesting" ? cliff : 0,
+      timeoutHeight: mode === "htlc" ? timeout : 0,
       proofKind,
       txId,
     });
+
+    const modeLabel =
+      mode === "vesting"
+        ? `Vesting (cliff h=${cliff})`
+        : mode === "htlc"
+          ? `HTLC (timeout h=${timeout})`
+          : "Shielded Pay";
+
+    l1Feed.unshift({
+      txId,
+      height: chainHeight,
+      opret: proved.opret,
+      proofKind,
+      assetId: note.assetId,
+      bytes: 250,
+      bundleBytes: proved.bundleBytes,
+      proveMs: proved.proveMs,
+      realProved: proved.realProved,
+      summary: `${note.owner} → ${recipient}: ${fmt(amt)} ${asset.ticker} (${modeLabel})${change > 0 ? ` + ${fmt(change)} change` : ""}`,
+    });
+
+    openSendNoteId = null;
+    selectedTxId = txId;
+    inspectorTampered = false;
+    inspectorOverrideFold = false;
+    lastVerifyResult = proved.verifyRes;
+
+    if (!silent) {
+      const timing = proved.realProved
+        ? `proved in <b>${proved.proveMs.toFixed(0)} ms</b> &amp; verified in <b>${proved.verifyRes.ms.toFixed(1)} ms</b> (real WASM)`
+        : `verified pre-baked proof in <b>${proved.verifyRes.ms.toFixed(1)} ms</b> (WASM)`;
+      showWalletFeedback(
+        "ok",
+        `<b>${note.owner} → ${recipient} (${fmt(amt)} ${asset.ticker}, ${modeLabel})</b> — <code>${PROOF_CATALOG[proofKind].circuit}</code> ${timing}.`
+      );
+    }
+  } catch (err) {
+    showWalletFeedback("err", `<b>Prover Error:</b> ${err instanceof Error ? err.message : String(err)}`);
+  } finally {
+    isBusy = false;
+    renderAll();
   }
-
-  const cliff = chainHeight + 20;
-  const timeout = chainHeight + 30;
-  notes.unshift({
-    id: nextNoteId++,
-    assetId: note.assetId,
-    owner: recipient,
-    amount: amt,
-    policy: mode === "vesting" ? "vesting" : mode === "htlc" ? "htlc" : "none",
-    cliffHeight: mode === "vesting" ? cliff : 0,
-    timeoutHeight: mode === "htlc" ? timeout : 0,
-    proofKind,
-    txId,
-  });
-
-  const modeLabel =
-    mode === "vesting"
-      ? `Vesting (cliff h=${cliff})`
-      : mode === "htlc"
-        ? `HTLC (timeout h=${timeout})`
-        : "Shielded Pay";
-
-  l1Feed.unshift({
-    txId,
-    height: chainHeight,
-    opret: PROOF_CATALOG[proofKind].opret,
-    proofKind,
-    assetId: note.assetId,
-    bytes: 250,
-    summary: `${note.owner} → ${recipient}: ${fmt(amt)} ${asset.ticker} (${modeLabel})${change > 0 ? ` + ${fmt(change)} change` : ""}`,
-  });
-
-  openSendNoteId = null;
-  selectedTxId = txId;
-  inspectorTampered = false;
-  inspectorOverrideFold = false;
-  lastVerifyResult = res;
-  showWalletFeedback(
-    "ok",
-    `<b>${note.owner} → ${recipient} (${fmt(amt)} ${asset.ticker}, ${modeLabel})</b> — verified real <code>${PROOF_CATALOG[proofKind].circuit}</code> in <b>${res.ms.toFixed(2)} ms</b> (WASM).`
-  );
-  renderAll();
-}
-
-async function burnNote(noteId) {
-  clearFeedback("wallet-feedback");
-  const idx = notes.findIndex((n) => n.id === noteId);
-  if (idx === -1) return;
-  const note = notes[idx];
-  const asset = assetById(note.assetId);
-
-  if (note.policy === "vesting" && chainHeight < note.cliffHeight) {
-    showWalletFeedback(
-      "err",
-      `<b>PolicyAir Vesting Cliff Enforced:</b> Cannot burn locked vesting note before block ${note.cliffHeight} (current height: ${chainHeight}).`
-    );
-    return;
-  }
-
-  const res = await verifyProofKindInWasm("transfer", false);
-  chainHeight += 1;
-  const txId = nextTxId++;
-  notes.splice(idx, 1);
-
-  l1Feed.unshift({
-    txId,
-    height: chainHeight,
-    opret: PROOF_CATALOG.transfer.opret,
-    proofKind: "transfer",
-    assetId: note.assetId,
-    bytes: 250,
-    summary: `${note.owner} burned ${fmt(note.amount)} ${asset.ticker}`,
-  });
-
-  openSendNoteId = null;
-  selectedTxId = txId;
-  inspectorTampered = false;
-  inspectorOverrideFold = false;
-  lastVerifyResult = res;
-  showWalletFeedback(
-    "ok",
-    `<b>Burned ${fmt(note.amount)} ${asset.ticker}</b> from ${note.owner}'s wallet (permanently removed from circulation) — verified in <b>${res.ms.toFixed(2)} ms</b> (WASM).`
-  );
-  renderAll();
 }
 
 async function runSampleStory() {
+  if (isBusy) return;
   resetState(false);
-  await issueAsset("black", "Alice", 10);
-  await issueAsset("blue", "Bob", 10);
-  await issueAsset("pink", "Carol", 10);
+  if (realProveFlag) {
+    showBanner("ok", `<b>Running Sample Story with real WASM prover…</b> (generating 5 fresh 120-bit WHIR proofs in browser)`, true);
+  }
+  await issueAsset("black", "Alice", 10, { silent: true });
+  await issueAsset("blue", "Bob", 10, { silent: true });
+  await issueAsset("pink", "Carol", 10, { silent: true });
   const aliceBlack = notes.find((n) => n.owner === "Alice" && n.assetId === "black");
   if (aliceBlack) {
-    await sendNote(aliceBlack.id, "Bob", 5, "transfer");
+    await sendNote(aliceBlack.id, "Bob", 5, "transfer", { silent: true });
   }
   const bobBlue = notes.find((n) => n.owner === "Bob" && n.assetId === "blue");
   if (bobBlue) {
-    await sendNote(bobBlue.id, "Carol", 5, "vesting");
+    await sendNote(bobBlue.id, "Carol", 5, "vesting", { silent: true });
   }
   showBanner(
     "ok",
-    `<b>Sample Story Complete:</b> 10 ƒBLACK → Alice, 10 ƒBLUE → Bob, 10 ƒPINK → Carol. Alice sent 5 ƒBLACK to Bob (keeping 5 change); Bob locked 5 ƒBLUE in a Vesting note for Carol. Try sending Carol's locked ƒBLUE before vs. after <b>+10 Blocks</b>.`
+    `<b>Sample Story Complete${realProveFlag ? " (5 Fresh Real WHIR Proofs Generated in Browser)" : ""}:</b> 10 ƒBLACK → Alice, 10 ƒBLUE → Bob, 10 ƒPINK → Carol. Alice sent 5 ƒBLACK to Bob; Bob locked 5 ƒBLUE in Vesting for Carol.`
   );
   renderAll();
 }
@@ -380,6 +511,13 @@ function resetState(seedInitial = true) {
   } else {
     renderAll();
   }
+}
+
+function renderFlagButton() {
+  const btn = document.getElementById("btn-real-prove-flag");
+  if (!btn) return;
+  btn.className = realProveFlag ? "btn btn-primary btn-sm" : "btn btn-secondary btn-sm";
+  btn.textContent = realProveFlag ? "Prover: Real WASM" : "Prover: Fast Pre-Baked";
 }
 
 function renderIssuers() {
@@ -509,9 +647,8 @@ function renderWallets() {
         const otherPeople = PEOPLE.filter((p) => p !== person);
         const isSendOpen = openSendNoteId === n.id;
 
-        // Build clickable amount presets that fit this note
         const sendAmtOptions = [1, 5, 10].filter((v) => v < n.amount);
-        sendAmtOptions.push(n.amount); // "All"
+        sendAmtOptions.push(n.amount);
         if (isSendOpen) {
           if (!otherPeople.includes(sendForm.to)) sendForm.to = otherPeople[0];
           if (!sendAmtOptions.includes(sendForm.amount)) {
@@ -597,13 +734,13 @@ function renderWallets() {
           inspectorTampered = false;
           inspectorOverrideFold = false;
           const feedItem = l1Feed.find((f) => f.txId === n.txId);
-          if (feedItem) {
-            const res = await verifyProofKindInWasm(feedItem.proofKind, false);
+          if (feedItem && feedItem.bundleBytes) {
+            const res = await verifyBundleInWorker(feedItem.bundleBytes, false);
             lastVerifyResult = res;
             const meta = PROOF_CATALOG[feedItem.proofKind];
             showWalletFeedback(
               res.ok ? "ok" : "err",
-              `<b>Proof Verified for ${person}'s ${fmt(n.amount)} ${asset.ticker} (Note #${n.id})</b> — <code>${meta.circuit}</code> · <b>${res.ms.toFixed(2)} ms</b> (WASM) · 32B OP_RETURN <code>${meta.opret.slice(0, 14)}…${meta.opret.slice(-8)}</code> · Lean: <code>${meta.theorem}</code>`
+              `<b>Proof Verified for ${person}'s ${fmt(n.amount)} ${asset.ticker} (Note #${n.id})</b> — <code>${meta.circuit}</code> · <b>${res.ms.toFixed(1)} ms</b> (WASM) · 32B OP_RETURN <code>${feedItem.opret.slice(0, 14)}…${feedItem.opret.slice(-8)}</code> · Lean: <code>${meta.theorem}</code>`
             );
           }
           renderAll();
@@ -644,7 +781,7 @@ function renderWallets() {
 function renderL1Feed() {
   const feedEl = document.getElementById("l1-feed");
   if (l1Feed.length === 0) {
-    feedEl.innerHTML = `<div class="empty-wallet" style="border:none">No Zcash L1 anchors yet. Issue an asset above.</div>`;
+    feedEl.innerHTML = `<div class="empty-wallet" style="border:none">No Zcash L1 anchors yet. Issue a note above.</div>`;
     return;
   }
   feedEl.innerHTML = "";
@@ -654,16 +791,18 @@ function renderL1Feed() {
     row.innerHTML = `
       <div style="display:flex;justify-content:space-between;color:var(--ink)">
         <b>Block #${item.height} · Tx #${item.txId}</b>
-        <span style="color:var(--ink-muted)">${item.bytes} B · 1 OP_RETURN</span>
+        <span style="color:var(--ink-muted)">${item.bytes} B · 1 OP_RETURN${item.realProved ? " · Live Proved" : ""}</span>
       </div>
-      <div style="color:var(--ink-muted)">OP_RETURN: <span style="color:var(--ink)">${item.opret.slice(0, 24)}…${item.opret.slice(-10)}</span></div>
-      <div style="color:var(--ink-faint)">L1 hides asset color, amount, and Alice/Bob/Carol</div>
+      <div style="color:var(--ink-muted)">OP_RETURN: <span style="color:var(--ink)">${item.opret}</span></div>
+      <div style="color:var(--ink-faint)">L1 hides note color, amount, and Alice/Bob/Carol</div>
     `;
     row.addEventListener("click", async () => {
       selectedTxId = item.txId;
       inspectorTampered = false;
       inspectorOverrideFold = false;
-      lastVerifyResult = await verifyProofKindInWasm(item.proofKind, false);
+      if (item.bundleBytes) {
+        lastVerifyResult = await verifyBundleInWorker(item.bundleBytes, false);
+      }
       renderAll();
     });
     feedEl.appendChild(row);
@@ -684,7 +823,7 @@ function renderInspector() {
   if (!activeItem) {
     markEl.innerHTML = fourierMarkSvg({ size: 28, color: "#111111", style: "solid" });
     titleEl.textContent = "NO PROOF SELECTED";
-    subEl.textContent = "Issue a note above to run live WASM verification.";
+    subEl.textContent = "Issue a note above to run live WASM proving & verification.";
     badgeEl.className = "note-status";
     badgeEl.textContent = "IDLE";
     kvEl.textContent = "Waiting for first transaction…";
@@ -694,6 +833,7 @@ function renderInspector() {
 
   const kind = inspectorOverrideFold ? "fold" : activeItem.proofKind;
   const meta = PROOF_CATALOG[kind];
+  const opret = inspectorOverrideFold ? meta.opret : activeItem.opret;
   const asset = assetById(activeItem.assetId);
   const accent = inspectorTampered ? "#B91C1C" : asset.hex;
 
@@ -703,16 +843,16 @@ function renderInspector() {
   titleEl.textContent = meta.circuit.toUpperCase();
   subEl.textContent = inspectorOverrideFold
     ? "8-Hop Merged DAG → Constant-Size 448 KB Proof"
-    : activeItem.summary;
+    : `${activeItem.summary}${activeItem.realProved ? ` · Proved live in ${activeItem.proveMs.toFixed(0)} ms` : ""}`;
 
   if (lastVerifyResult) {
     if (lastVerifyResult.ok) {
       badgeEl.className = "note-status ok";
-      badgeEl.textContent = `VALID · ${lastVerifyResult.ms.toFixed(2)} ms`;
+      badgeEl.textContent = `VALID · ${lastVerifyResult.ms.toFixed(1)} ms`;
       errEl.style.display = "none";
     } else {
       badgeEl.className = "note-status err";
-      badgeEl.textContent = `REJECTED · ${lastVerifyResult.ms.toFixed(2)} ms`;
+      badgeEl.textContent = `REJECTED · ${lastVerifyResult.ms.toFixed(1)} ms`;
       errEl.style.display = "block";
       errEl.innerHTML = `<b>WASM Verifier Rejected (code ${lastVerifyResult.code}):</b> Flipped 1 byte at offset @${meta.tamperOffset} inside the serialized ${meta.circuit} proof bundle; <code>fc_wasm_verifier.opt.wasm</code> caught the forgery immediately.`;
     }
@@ -721,8 +861,8 @@ function renderInspector() {
   const kb = lastVerifyResult ? `${(lastVerifyResult.bytes / 1024).toFixed(1)} KB` : "—";
   kvEl.innerHTML = `
     <div><span class="kv-label">Off-Chain Note:</span> ${inspectorOverrideFold ? "8-hop merged DAG consignment" : activeItem.summary}</div>
-    <div><span class="kv-label">Proof Bundle:  </span> ${kb} (120-bit KoalaBear WHIR)</div>
-    <div><span class="kv-label">32B OP_RETURN: </span> ${inspectorTampered ? `<span style="color:var(--err)">${meta.opret} [mutated @${meta.tamperOffset}]</span>` : meta.opret}</div>
+    <div><span class="kv-label">Proof Bundle:  </span> ${kb} (120-bit KoalaBear WHIR${activeItem.realProved && !inspectorOverrideFold ? " · generated in your browser" : ""})</div>
+    <div><span class="kv-label">32B OP_RETURN: </span> ${inspectorTampered ? `<span style="color:var(--err)">${opret} [mutated @${meta.tamperOffset}]</span>` : opret}</div>
     <div><span class="kv-label">Lean Theorem:  </span> ${meta.theorem}</div>
   `;
 
@@ -732,6 +872,7 @@ function renderInspector() {
 
 function renderAll() {
   document.getElementById("chain-height").textContent = String(chainHeight);
+  renderFlagButton();
   renderIssuers();
   renderWallets();
   renderL1Feed();
@@ -739,6 +880,21 @@ function renderAll() {
 }
 
 // Global Controls
+document.getElementById("btn-real-prove-flag").addEventListener("click", () => {
+  realProveFlag = !realProveFlag;
+  renderFlagButton();
+  const pill = document.getElementById("wasm-status-pill");
+  if (pill) {
+    pill.textContent = `fc_wasm_verifier.opt.wasm · ${realProveFlag ? "Real WASM Prover ON" : "Fast Pre-Baked"}`;
+  }
+  showBanner(
+    "ok",
+    realProveFlag
+      ? `<b>Real WASM Prover ON:</b> Every Issue &amp; Send now generates a brand-new 120-bit WHIR proof and unique 32B OP_RETURN in your browser.`
+      : `<b>Fast Pre-Baked Mode:</b> Instant verification of pre-generated 120-bit WHIR bundles.`
+  );
+});
+
 document.getElementById("btn-mine-block").addEventListener("click", () => {
   chainHeight += 10;
   clearFeedback("wallet-feedback");
@@ -758,14 +914,23 @@ document.getElementById("insp-tamper-btn").addEventListener("click", async () =>
   if (!activeItem) return;
   inspectorTampered = !inspectorTampered;
   const kind = inspectorOverrideFold ? "fold" : activeItem.proofKind;
-  lastVerifyResult = await verifyProofKindInWasm(kind, inspectorTampered);
+  const meta = PROOF_CATALOG[kind];
+  const bundle = inspectorOverrideFold
+    ? await fetchProofBytes(PROOF_CATALOG.fold.url)
+    : activeItem.bundleBytes;
+  lastVerifyResult = await verifyBundleInWorker(
+    bundle,
+    inspectorOverrideFold,
+    inspectorTampered ? meta.tamperOffset : null
+  );
   renderInspector();
 });
 
 document.getElementById("insp-fold-btn").addEventListener("click", async () => {
   inspectorOverrideFold = true;
   inspectorTampered = false;
-  lastVerifyResult = await verifyProofKindInWasm("fold", false);
+  const foldBytes = await fetchProofBytes(PROOF_CATALOG.fold.url);
+  lastVerifyResult = await verifyBundleInWorker(foldBytes, true);
   renderInspector();
 });
 
@@ -773,9 +938,18 @@ document.getElementById("insp-reverify-btn").addEventListener("click", async () 
   const activeItem = l1Feed.find((f) => f.txId === selectedTxId) || l1Feed[0];
   if (!activeItem) return;
   const kind = inspectorOverrideFold ? "fold" : activeItem.proofKind;
-  lastVerifyResult = await verifyProofKindInWasm(kind, inspectorTampered);
+  const meta = PROOF_CATALOG[kind];
+  const bundle = inspectorOverrideFold
+    ? await fetchProofBytes(PROOF_CATALOG.fold.url)
+    : activeItem.bundleBytes;
+  lastVerifyResult = await verifyBundleInWorker(
+    bundle,
+    inspectorOverrideFold,
+    inspectorTampered ? meta.tamperOffset : null
+  );
   renderInspector();
 });
 
-// Boot with an initial 10 ƒBLACK note in Alice's wallet
+// Boot with an initial real 10 ƒBLACK note proved in browser for Alice
+renderAll();
 resetState(true);

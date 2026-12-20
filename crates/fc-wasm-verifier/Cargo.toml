@@ -7,6 +7,7 @@ edition = "2021"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+fc-air = { path = "../fc-air", default-features = false }
 fc-boundary = { path = "../fc-boundary", default-features = false }
 fc-pcd = { path = "../fc-pcd", default-features = false }
 fc-zcash = { path = "../fc-zcash", default-features = false }

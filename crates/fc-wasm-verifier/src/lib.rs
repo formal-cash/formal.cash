@@ -4,16 +4,24 @@
 //! in browser / light-client WebAssembly environments (`rayon` disabled).
 
 use core::ptr::NonNull;
+use std::cell::RefCell;
 
+use fc_air::{
+    Kb, MintAir, MintWitness, PolicyAir, PolicyModeWitness, PolicyWitness, TransferAir,
+    TransferInputNote, TransferOutputNote, TransferWitness, bytes32_to_digest_lossy,
+    poseidon2_htlc_preimage, poseidon2_seal, u32_to_u16_limbs,
+};
 use fc_boundary::{
-    CoinKind, Hash32, ZcashOutputKind, extract_unique_opret, pack_koala_root, unpack_koala_root,
-    valid_carrier_output,
+    CoinKind, Hash32, ZcashOutpoint, ZcashOutputKind, extract_unique_opret, pack_koala_root,
+    pure_hash, unpack_koala_root, valid_carrier_output,
 };
 use fc_pcd::{
     BundleVerifyError, BundleVerifyReport, FoldedBundleVerifyReport, FoldedPcdBundle, ProofBundle,
-    verify_folded_bundle, verify_proof_bundle,
+    StepKind, prove_bundle_with_carrier, verify_folded_bundle, verify_proof_bundle,
 };
-use fc_zcash::Nu8V7WireTx;
+use fc_zcash::{
+    Nu8V7TxBuilder, Nu8V7WireTx, derive_bonsai_pubkey,
+};
 
 /// Return code: cryptographic proof + Zcash NU8 v7 PQ Bonsai carrier verified (>= 120-bit PQ).
 pub const FC_WASM_VERIFY_OK: i32 = 1;
@@ -194,6 +202,302 @@ pub unsafe extern "C" fn fc_wasm_verify_opret(
     } else {
         FC_WASM_VERIFY_INVALID
     }
+}
+
+// ============================================================================
+// WebAssembly Live Proving Entrypoints (120-bit KoalaBear Poseidon2-16 WHIR)
+// ============================================================================
+
+thread_local! {
+    static LAST_PROVED_BUNDLE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static LAST_PROVED_OPRET: RefCell<[u8; 32]> = const { RefCell::new([0u8; 32]) };
+}
+
+fn demo_hash32(domain: &[u8], tag: u64, sub: u64) -> Hash32 {
+    let mut buf = Vec::with_capacity(domain.len() + 16);
+    buf.extend_from_slice(domain);
+    buf.extend_from_slice(&tag.to_le_bytes());
+    buf.extend_from_slice(&sub.to_le_bytes());
+    pure_hash(&buf)
+}
+
+fn demo_kb8(domain: &[u8], tag: u64, sub: u64) -> [Kb; 8] {
+    bytes32_to_digest_lossy(&demo_hash32(domain, tag, sub))
+}
+
+fn demo_kb4(domain: &[u8], tag: u64, sub: u64) -> [Kb; 4] {
+    let d = demo_kb8(domain, tag, sub);
+    [d[0], d[1], d[2], d[3]]
+}
+
+fn demo_kb3(domain: &[u8], tag: u64, sub: u64) -> [Kb; 3] {
+    let d = demo_kb8(domain, tag, sub);
+    [d[0], d[1], d[2]]
+}
+
+fn build_demo_bonsai_carrier(
+    prevout: ZcashOutpoint,
+    seed: u64,
+    expiry_height: u32,
+    opret_bytes: Hash32,
+) -> Result<Nu8V7WireTx, String> {
+    let sk = demo_hash32(b"fc-demo-bonsai-sk", seed, 1);
+    let next_pk = derive_bonsai_pubkey(&demo_hash32(b"fc-demo-bonsai-sk", seed, 2));
+    Nu8V7TxBuilder::new(expiry_height)
+        .add_bonsai_input(prevout, 500_000, sk)
+        .add_bonsai_carrier_output(395_000, next_pk)
+        .add_opaque_opret(opret_bytes)
+        .build_and_sign()
+        .map(|(tx, _)| tx)
+        .map_err(|e| format!("{e:?}"))
+}
+
+fn store_proved_bundle(bundle: &ProofBundle) -> i32 {
+    let Ok(bytes) = bundle.to_bytes() else {
+        return FC_WASM_ERR_BAD_ARG;
+    };
+    let len = bytes.len() as i32;
+    LAST_PROVED_BUNDLE.with(|slot| *slot.borrow_mut() = bytes);
+    LAST_PROVED_OPRET.with(|slot| *slot.borrow_mut() = bundle.opret_bytes);
+    len
+}
+
+/// Pointer to the most recently proved `ProofBundle` bytes in WASM linear memory.
+#[no_mangle]
+pub extern "C" fn fc_wasm_last_proved_ptr() -> *const u8 {
+    LAST_PROVED_BUNDLE.with(|slot| slot.borrow().as_ptr())
+}
+
+/// Pointer to the 32-byte packed Poseidon2 `OP_RETURN` root of the most recently proved bundle.
+#[no_mangle]
+pub extern "C" fn fc_wasm_last_proved_opret_ptr() -> *const u8 {
+    LAST_PROVED_OPRET.with(|slot| slot.borrow().as_ptr())
+}
+
+/// Prove a real 120-bit WHIR `MintAir` `ProofBundle` for custom `(asset_tag, cap, old_total,
+/// mint_amount, nonce, recipient_tag)` parameters. Returns serialized bundle byte length (> 0)
+/// on success, or `-1` on invalid witness / cap overflow.
+#[no_mangle]
+pub extern "C" fn fc_wasm_prove_mint(
+    asset_tag: u32,
+    cap: u64,
+    old_total: u64,
+    mint_amount: u64,
+    nonce: u64,
+    recipient_tag: u32,
+) -> i32 {
+    let asset_id = demo_kb8(b"fc-demo-asset", asset_tag as u64, 0);
+    let issuer_utxo = ZcashOutpoint {
+        txid: demo_hash32(b"fc-demo-issuer-utxo", asset_tag as u64, nonce),
+        vout: 0,
+    };
+    let issuer_blinding = demo_kb4(b"fc-demo-issuer-blind", asset_tag as u64, nonce);
+    let next_issuer_seal = poseidon2_seal(
+        demo_kb8(b"fc-demo-issuer-next", asset_tag as u64, nonce + 1),
+        [Kb::ZERO, Kb::ZERO],
+        demo_kb4(b"fc-demo-issuer-blind", asset_tag as u64, nonce + 1),
+    );
+    let recip_seal = poseidon2_seal(
+        demo_kb8(b"fc-demo-recip-utxo", recipient_tag as u64, nonce),
+        [Kb::ZERO, Kb::ZERO],
+        demo_kb4(b"fc-demo-recip-blind", recipient_tag as u64, nonce),
+    );
+    let out_nonce = demo_kb3(b"fc-demo-note-nonce", asset_tag as u64, nonce);
+
+    let witness = MintWitness {
+        asset_id,
+        cap,
+        old_total_minted: old_total,
+        mint_amount,
+        old_nonce: nonce,
+        old_carrier_txid: bytes32_to_digest_lossy(&issuer_utxo.txid),
+        old_carrier_vout: issuer_utxo.vout,
+        old_carrier_blinding: issuer_blinding,
+        new_carrier_seal: next_issuer_seal,
+        out_owner_seal: recip_seal,
+        out_nonce,
+    };
+    let Ok(inst) = MintAir::build_trace(&witness) else {
+        return FC_WASM_ERR_BAD_ARG;
+    };
+    let Ok(carrier) = build_demo_bonsai_carrier(
+        issuer_utxo,
+        nonce.wrapping_mul(31).wrapping_add(asset_tag as u64),
+        4_800_000 + (nonce as u32),
+        inst.opret_bytes,
+    ) else {
+        return FC_WASM_ERR_BAD_ARG;
+    };
+    let Ok(bundle) = prove_bundle_with_carrier(
+        StepKind::Mint,
+        &inst.trace,
+        &inst.public_values,
+        inst.opret_bytes,
+        &carrier,
+    ) else {
+        return FC_WASM_ERR_BAD_ARG;
+    };
+    store_proved_bundle(&bundle)
+}
+
+/// Prove a real 120-bit WHIR `TransferAir` `ProofBundle` for custom `(asset_tag, in_amount,
+/// out_amount, change_amount, nonce, sender_tag, recipient_tag)`. Returns bundle byte length (> 0)
+/// on success, or `-1` on conservation violation.
+#[no_mangle]
+pub extern "C" fn fc_wasm_prove_transfer(
+    asset_tag: u32,
+    in_amount: u64,
+    out_amount: u64,
+    change_amount: u64,
+    nonce: u64,
+    sender_tag: u32,
+    recipient_tag: u32,
+) -> i32 {
+    let asset_id = demo_kb8(b"fc-demo-asset", asset_tag as u64, 0);
+    let in_utxo = ZcashOutpoint {
+        txid: demo_hash32(b"fc-demo-spend-utxo", sender_tag as u64, nonce),
+        vout: 0,
+    };
+    let out0_seal = poseidon2_seal(
+        demo_kb8(b"fc-demo-out0-utxo", recipient_tag as u64, nonce),
+        [Kb::ZERO, Kb::ZERO],
+        demo_kb4(b"fc-demo-out0-blind", recipient_tag as u64, nonce),
+    );
+    let out1 = if change_amount > 0 {
+        let change_seal = poseidon2_seal(
+            demo_kb8(b"fc-demo-change-utxo", sender_tag as u64, nonce + 1),
+            [Kb::ONE, Kb::ZERO],
+            demo_kb4(b"fc-demo-change-blind", sender_tag as u64, nonce + 1),
+        );
+        Some(TransferOutputNote {
+            amount: change_amount,
+            owner_seal: change_seal,
+            nonce: demo_kb3(b"fc-demo-change-nonce", asset_tag as u64, nonce),
+        })
+    } else {
+        None
+    };
+
+    let witness = TransferWitness {
+        asset_id,
+        in0: TransferInputNote {
+            amount: in_amount,
+            txid: bytes32_to_digest_lossy(&in_utxo.txid),
+            vout: in_utxo.vout,
+            blinding: demo_kb4(b"fc-demo-spend-blind", sender_tag as u64, nonce),
+            nonce: demo_kb3(b"fc-demo-spend-nonce", asset_tag as u64, nonce),
+        },
+        in1: None,
+        out0: Some(TransferOutputNote {
+            amount: out_amount,
+            owner_seal: out0_seal,
+            nonce: demo_kb3(b"fc-demo-out0-nonce", asset_tag as u64, nonce),
+        }),
+        out1,
+        burn: 0,
+    };
+    let Ok(inst) = TransferAir::build_trace(&witness) else {
+        return FC_WASM_ERR_BAD_ARG;
+    };
+    let Ok(carrier) = build_demo_bonsai_carrier(
+        in_utxo,
+        nonce.wrapping_mul(37).wrapping_add(sender_tag as u64),
+        4_800_000 + (nonce as u32),
+        inst.opret_bytes,
+    ) else {
+        return FC_WASM_ERR_BAD_ARG;
+    };
+    let Ok(bundle) = prove_bundle_with_carrier(
+        StepKind::Transfer,
+        &inst.trace,
+        &inst.public_values,
+        inst.opret_bytes,
+        &carrier,
+    ) else {
+        return FC_WASM_ERR_BAD_ARG;
+    };
+    store_proved_bundle(&bundle)
+}
+
+/// Prove a real 120-bit WHIR `PolicyAir` `ProofBundle` (`mode = 0` for Linear Vesting lock,
+/// `mode = 1` for Poseidon2 HTLC). Returns serialized bundle byte length (> 0) on success.
+#[no_mangle]
+pub extern "C" fn fc_wasm_prove_policy(
+    asset_tag: u32,
+    mode: u32,
+    amount: u64,
+    block_height: u64,
+    cliff_or_timeout: u64,
+    nonce: u64,
+    recipient_tag: u32,
+) -> i32 {
+    let asset_id = demo_kb8(b"fc-demo-asset", asset_tag as u64, 0);
+    let in_utxo = ZcashOutpoint {
+        txid: demo_hash32(b"fc-demo-policy-utxo", recipient_tag as u64, nonce),
+        vout: 0,
+    };
+    let out_seal = poseidon2_seal(
+        demo_kb8(b"fc-demo-policy-out", recipient_tag as u64, nonce),
+        u32_to_u16_limbs(0),
+        demo_kb4(b"fc-demo-policy-blind", recipient_tag as u64, nonce),
+    );
+    let policy = if mode == 0 {
+        PolicyModeWitness::Vesting {
+            grant_id: demo_kb8(b"fc-demo-grant", asset_tag as u64, nonce),
+            cliff_height: cliff_or_timeout,
+            end_height: cliff_or_timeout.saturating_add(100),
+        }
+    } else {
+        let preimage = demo_kb8(b"fc-demo-htlc-preimage", recipient_tag as u64, nonce);
+        let hashlock = poseidon2_htlc_preimage(preimage);
+        PolicyModeWitness::Htlc {
+            hashlock,
+            timeout_height: cliff_or_timeout,
+            claim_preimage: Some(preimage),
+        }
+    };
+
+    let witness = PolicyWitness {
+        asset_id,
+        block_height,
+        in0: TransferInputNote {
+            amount,
+            txid: bytes32_to_digest_lossy(&in_utxo.txid),
+            vout: in_utxo.vout,
+            blinding: demo_kb4(b"fc-demo-policy-in-blind", asset_tag as u64, nonce),
+            nonce: demo_kb3(b"fc-demo-policy-in-nonce", asset_tag as u64, nonce),
+        },
+        in1: None,
+        out0: Some(TransferOutputNote {
+            amount,
+            owner_seal: out_seal,
+            nonce: demo_kb3(b"fc-demo-policy-out-nonce", asset_tag as u64, nonce),
+        }),
+        out1: None,
+        burn: 0,
+        policy,
+    };
+    let Ok(inst) = PolicyAir::build_trace(&witness) else {
+        return FC_WASM_ERR_BAD_ARG;
+    };
+    let Ok(carrier) = build_demo_bonsai_carrier(
+        in_utxo,
+        nonce.wrapping_mul(41).wrapping_add(recipient_tag as u64),
+        4_800_000 + (nonce as u32),
+        inst.opret_bytes,
+    ) else {
+        return FC_WASM_ERR_BAD_ARG;
+    };
+    let Ok(bundle) = prove_bundle_with_carrier(
+        StepKind::Policy,
+        &inst.trace,
+        &inst.public_values,
+        inst.opret_bytes,
+        &carrier,
+    ) else {
+        return FC_WASM_ERR_BAD_ARG;
+    };
+    store_proved_bundle(&bundle)
 }
 
 #[cfg(test)]
