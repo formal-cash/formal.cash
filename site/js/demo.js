@@ -7,33 +7,28 @@ const ASSETS = [
   {
     id: "red",
     ticker: "ƒRED",
-    issuerName: "Red Treasury Issuer",
-    desc: "Fixed-cap bond note",
+    issuerName: "Red Treasury",
     hex: "#C81E1E",
-    cap: 1_000_000,
-    defaultAmount: 200_000,
+    cap: 100,
   },
   {
     id: "blue",
     ticker: "ƒBLUE",
-    issuerName: "Blue Cash Issuer",
-    desc: "Digital payment note",
+    issuerName: "Blue Cash",
     hex: "#1D4ED8",
-    cap: 1_000_000,
-    defaultAmount: 150_000,
+    cap: 100,
   },
   {
     id: "pink",
     ticker: "ƒPINK",
-    issuerName: "Pink Equity Issuer",
-    desc: "Programmable grant note",
+    issuerName: "Pink Equity",
     hex: "#DB2777",
-    cap: 1_000_000,
-    defaultAmount: 100_000,
+    cap: 100,
   },
 ];
 
 const PEOPLE = ["Alice", "Bob", "Carol"];
+const ISSUE_AMOUNTS = [1, 5, 10, 50];
 
 const PROOF_CATALOG = {
   mint: {
@@ -83,19 +78,20 @@ let chainHeight = 490;
 let nextNoteId = 1;
 let nextTxId = 1;
 let mintedByAsset = { red: 0, blue: 0, pink: 0 };
-let notes = []; // { id, assetId, owner, amount, policy: 'none'|'vesting'|'htlc', cliffHeight, timeoutHeight, proofKind, txId }
-let l1Feed = []; // { txId, height, opret, proofKind, summary, assetId, bytes }
+let notes = [];
+let l1Feed = [];
 let openSendNoteId = null;
+let sendForm = { to: "Bob", amount: 5, mode: "transfer" };
 let selectedTxId = null;
 let inspectorTampered = false;
 let inspectorOverrideFold = false;
 let lastVerifyResult = null;
 
-// Per-issuer UI selections (persisted across re-renders)
+// Per-issuer clickable selections
 const issuerForm = {
-  red: { recipient: "Alice", amount: 200_000 },
-  blue: { recipient: "Bob", amount: 150_000 },
-  pink: { recipient: "Carol", amount: 100_000 },
+  red: { recipient: "Alice", amount: 10 },
+  blue: { recipient: "Bob", amount: 10 },
+  pink: { recipient: "Carol", amount: 10 },
 };
 
 function assetById(id) {
@@ -116,8 +112,7 @@ function showBanner(kind, message) {
 }
 
 function clearBanner() {
-  const el = document.getElementById("demo-banner");
-  el.style.display = "none";
+  document.getElementById("demo-banner").style.display = "none";
 }
 
 async function verifyProofKindInWasm(proofKind, tamper = false) {
@@ -140,10 +135,8 @@ async function issueAsset(assetId, recipient, amount) {
   clearBanner();
   const asset = assetById(assetId);
   const amt = Math.floor(Number(amount));
-  if (!Number.isFinite(amt) || amt <= 0) {
-    showBanner("err", `<b>Invalid amount:</b> Enter a positive number of ${asset.ticker} to issue.`);
-    return;
-  }
+  if (!Number.isFinite(amt) || amt <= 0) return;
+
   if (mintedByAsset[assetId] + amt > asset.cap) {
     showBanner(
       "err",
@@ -156,7 +149,7 @@ async function issueAsset(assetId, recipient, amount) {
   chainHeight += 1;
   mintedByAsset[assetId] += amt;
   const txId = nextTxId++;
-  const note = {
+  notes.unshift({
     id: nextNoteId++,
     assetId,
     owner: recipient,
@@ -166,8 +159,7 @@ async function issueAsset(assetId, recipient, amount) {
     timeoutHeight: 0,
     proofKind: "mint",
     txId,
-  };
-  notes.unshift(note);
+  });
   l1Feed.unshift({
     txId,
     height: chainHeight,
@@ -195,38 +187,25 @@ async function sendNote(noteId, recipient, amount, mode) {
   if (idx === -1) return;
   const note = notes[idx];
   const asset = assetById(note.assetId);
-  const amt = Math.floor(Number(amount));
+  const amt = Math.min(note.amount, Math.floor(Number(amount)));
 
-  // Enforce Vesting cliff before spending!
   if (note.policy === "vesting" && chainHeight < note.cliffHeight) {
     showBanner(
       "err",
-      `<b>PolicyAir Vesting Cliff Enforced:</b> Current Zcash height is <b>${chainHeight}</b> &lt; cliff height <b>${note.cliffHeight}</b>. Advance blocks with <b>+10 Blocks</b> to unlock this ${asset.ticker} note (<code>policy_air_vesting_before_cliff_no_drain</code>).`
+      `<b>PolicyAir Vesting Cliff Enforced:</b> Zcash height <b>${chainHeight}</b> &lt; cliff <b>${note.cliffHeight}</b>. Click <b>+10 Blocks</b> at top right to unlock this ${asset.ticker} note (<code>policy_air_vesting_before_cliff_no_drain</code>).`
     );
     return;
   }
 
-  if (recipient === note.owner) {
-    showBanner("err", `<b>Choose another wallet:</b> Pick a recipient other than ${note.owner}.`);
-    return;
-  }
-  if (!Number.isFinite(amt) || amt <= 0 || amt > note.amount) {
-    showBanner(
-      "err",
-      `<b>Conservation Enforced:</b> Amount must be between 1 and ${fmt(note.amount)} ${asset.ticker} (<code>transfer_air_refines_conservation</code>).`
-    );
-    return;
-  }
+  if (recipient === note.owner || !Number.isFinite(amt) || amt <= 0) return;
 
   const proofKind = mode === "vesting" ? "vesting" : mode === "htlc" ? "htlc" : "transfer";
   const res = await verifyProofKindInWasm(proofKind, false);
   chainHeight += 1;
   const txId = nextTxId++;
 
-  // Remove spent note (single-use seal closed!)
   notes.splice(idx, 1);
 
-  // Change note back to sender if partial
   const change = note.amount - amt;
   if (change > 0) {
     notes.unshift({
@@ -242,7 +221,6 @@ async function sendNote(noteId, recipient, amount, mode) {
     });
   }
 
-  // New note in recipient's wallet
   const cliff = chainHeight + 20;
   const timeout = chainHeight + 30;
   notes.unshift({
@@ -313,7 +291,7 @@ async function burnNote(noteId) {
     proofKind: "transfer",
     assetId: note.assetId,
     bytes: 250,
-    summary: `${note.owner} burned ${fmt(note.amount)} ${asset.ticker} (supply conserved)`,
+    summary: `${note.owner} burned ${fmt(note.amount)} ${asset.ticker}`,
   });
 
   openSendNoteId = null;
@@ -330,20 +308,20 @@ async function burnNote(noteId) {
 
 async function runSampleStory() {
   resetState(false);
-  await issueAsset("red", "Alice", 250_000);
-  await issueAsset("blue", "Bob", 150_000);
-  await issueAsset("pink", "Carol", 100_000);
+  await issueAsset("red", "Alice", 10);
+  await issueAsset("blue", "Bob", 10);
+  await issueAsset("pink", "Carol", 10);
   const aliceRed = notes.find((n) => n.owner === "Alice" && n.assetId === "red");
   if (aliceRed) {
-    await sendNote(aliceRed.id, "Bob", 100_000, "transfer");
+    await sendNote(aliceRed.id, "Bob", 5, "transfer");
   }
   const bobBlue = notes.find((n) => n.owner === "Bob" && n.assetId === "blue");
   if (bobBlue) {
-    await sendNote(bobBlue.id, "Carol", 60_000, "vesting");
+    await sendNote(bobBlue.id, "Carol", 5, "vesting");
   }
   showBanner(
     "ok",
-    `<b>Sample Story Complete:</b> 3 issuers minted <code>ƒRED</code>, <code>ƒBLUE</code>, and <code>ƒPINK</code>; Alice paid Bob 100,000 ƒRED; Bob locked 60,000 ƒBLUE in a Vesting note for Carol. Try clicking <b>Send</b> on Carol's locked ƒBLUE note before vs. after <b>+10 Blocks</b>!`
+    `<b>Sample Story Complete:</b> 10 ƒRED → Alice, 10 ƒBLUE → Bob, 10 ƒPINK → Carol. Alice sent 5 ƒRED to Bob (keeping 5 change); Bob locked 5 ƒBLUE in a Vesting note for Carol. Try sending Carol's locked ƒBLUE before vs. after <b>+10 Blocks</b>.`
   );
   renderAll();
 }
@@ -362,7 +340,7 @@ function resetState(seedInitial = true) {
   lastVerifyResult = null;
   clearBanner();
   if (seedInitial) {
-    issueAsset("red", "Alice", 250_000);
+    issueAsset("red", "Alice", 10);
   } else {
     renderAll();
   }
@@ -383,38 +361,59 @@ function renderIssuers() {
     card.innerHTML = `
       <div class="issuer-head">
         <div class="issuer-title">
-          ${fourierMarkSvg({ size: 28, color: asset.hex, style: "solid" })}
+          ${fourierMarkSvg({ size: 26, color: asset.hex, style: "solid" })}
           <div>
             <div class="issuer-ticker">${asset.ticker}</div>
             <div class="issuer-sub">${asset.issuerName}</div>
           </div>
         </div>
         <div class="mono" style="font-size:11px;color:var(--ink-muted);text-align:right">
-          <div>${fmt(minted)}</div>
-          <div>/ ${fmt(asset.cap)}</div>
+          <b style="color:var(--ink)">${fmt(minted)}</b> / ${fmt(asset.cap)}
         </div>
       </div>
 
       <div class="cap-bar-track"><div class="cap-bar-fill" style="width:${pct}%"></div></div>
 
-      <div class="issuer-controls">
-        <select class="demo-select" data-role="recipient" aria-label="${asset.ticker} recipient">
-          ${PEOPLE.map((p) => `<option value="${p}" ${form.recipient === p ? "selected" : ""}>To: ${p}</option>`).join("")}
-        </select>
-        <input class="demo-input" type="number" min="1" step="10000" value="${form.amount}" data-role="amount" aria-label="${asset.ticker} amount" />
+      <div class="seg-group">
+        <span class="seg-label">Recipient</span>
+        <div class="seg-row" data-group="recipient">
+          ${PEOPLE.map(
+            (p) => `<button type="button" class="seg-btn${form.recipient === p ? " active" : ""}" data-val="${p}">${p}</button>`
+          ).join("")}
+        </div>
+      </div>
+
+      <div class="seg-group">
+        <span class="seg-label">Amount</span>
+        <div class="seg-row" data-group="amount">
+          ${ISSUE_AMOUNTS.map(
+            (amt) => `<button type="button" class="seg-btn${form.amount === amt ? " active" : ""}" data-val="${amt}">${amt}</button>`
+          ).join("")}
+        </div>
       </div>
 
       <button type="button" class="btn btn-primary btn-sm" style="width:100%;background:${asset.hex}" data-role="issue-btn">
-        Issue ${asset.ticker}
+        Issue ${form.amount} ${asset.ticker} → ${form.recipient}
       </button>
     `;
 
-    const sel = card.querySelector('[data-role="recipient"]');
-    const inp = card.querySelector('[data-role="amount"]');
-    const btn = card.querySelector('[data-role="issue-btn"]');
-    sel.addEventListener("change", () => { form.recipient = sel.value; });
-    inp.addEventListener("input", () => { form.amount = Number(inp.value) || 0; });
-    btn.addEventListener("click", () => issueAsset(asset.id, sel.value, inp.value));
+    card.querySelectorAll('[data-group="recipient"] .seg-btn').forEach((b) => {
+      b.addEventListener("click", () => {
+        form.recipient = b.dataset.val;
+        renderIssuers();
+      });
+    });
+
+    card.querySelectorAll('[data-group="amount"] .seg-btn').forEach((b) => {
+      b.addEventListener("click", () => {
+        form.amount = Number(b.dataset.val);
+        renderIssuers();
+      });
+    });
+
+    card.querySelector('[data-role="issue-btn"]').addEventListener("click", () => {
+      issueAsset(asset.id, form.recipient, form.amount);
+    });
 
     grid.appendChild(card);
   }
@@ -445,7 +444,7 @@ function renderWallets() {
         <span class="mono" style="font-size:11px;color:var(--ink-muted)">${pNotes.length} ${pNotes.length === 1 ? "note" : "notes"}</span>
       </div>
       <div class="wallet-totals">
-        ${chipsHtml || `<span style="color:var(--ink-faint)">No bearer notes yet</span>`}
+        ${chipsHtml || `<span style="color:var(--ink-faint)">Empty wallet</span>`}
       </div>
       <div class="wallet-notes"></div>
     `;
@@ -462,10 +461,10 @@ function renderWallets() {
           n.policy === "vesting"
             ? isLockedVesting
               ? `LOCKED < h=${n.cliffHeight}`
-              : `VESTED >= h=${n.cliffHeight}`
+              : `VESTED ≥ h=${n.cliffHeight}`
             : n.policy === "htlc"
               ? `HTLC h=${n.timeoutHeight}`
-              : `BEARER #${n.id}`;
+              : `NOTE #${n.id}`;
 
         const card = document.createElement("div");
         card.className = `mini-note${selectedTxId === n.txId ? " is-selected" : ""}`;
@@ -473,6 +472,16 @@ function renderWallets() {
 
         const otherPeople = PEOPLE.filter((p) => p !== person);
         const isSendOpen = openSendNoteId === n.id;
+
+        // Build clickable amount presets that fit this note
+        const sendAmtOptions = [1, 5, 10].filter((v) => v < n.amount);
+        sendAmtOptions.push(n.amount); // "All"
+        if (isSendOpen) {
+          if (!otherPeople.includes(sendForm.to)) sendForm.to = otherPeople[0];
+          if (!sendAmtOptions.includes(sendForm.amount)) {
+            sendForm.amount = sendAmtOptions[Math.min(1, sendAmtOptions.length - 1)];
+          }
+        }
 
         card.innerHTML = `
           <div class="mini-note-top">
@@ -485,7 +494,7 @@ function renderWallets() {
 
           <div class="mini-note-actions">
             <button type="button" class="btn btn-primary btn-sm" style="padding:4px 9px;font-size:11px" data-act="toggle-send">${isSendOpen ? "Cancel" : "Send →"}</button>
-            <button type="button" class="btn btn-secondary btn-sm" style="padding:4px 9px;font-size:11px" data-act="inspect">Inspect Proof</button>
+            <button type="button" class="btn btn-secondary btn-sm" style="padding:4px 9px;font-size:11px" data-act="inspect">Proof</button>
             <button type="button" class="btn btn-danger btn-sm" style="padding:4px 9px;font-size:11px" data-act="burn">Burn</button>
           </div>
 
@@ -493,19 +502,40 @@ function renderWallets() {
             isSendOpen
               ? `
             <div class="send-drawer">
-              <div class="issuer-controls">
-                <select class="demo-select" data-f="to">
-                  ${otherPeople.map((p) => `<option value="${p}">To: ${p}</option>`).join("")}
-                </select>
-                <input class="demo-input" type="number" min="1" max="${n.amount}" value="${Math.max(1, Math.floor(n.amount / 2))}" data-f="amt" />
+              <div class="seg-group">
+                <span class="seg-label">To</span>
+                <div class="seg-row" data-sg="to">
+                  ${otherPeople
+                    .map(
+                      (p) => `<button type="button" class="seg-btn${sendForm.to === p ? " active" : ""}" data-val="${p}">${p}</button>`
+                    )
+                    .join("")}
+                </div>
               </div>
-              <select class="demo-select" data-f="mode">
-                <option value="transfer">Mode: Standard Shielded Pay (TransferAir)</option>
-                <option value="vesting">Mode: Linear Vesting Lock (+20 blocks, PolicyAir)</option>
-                <option value="htlc">Mode: Poseidon2 HTLC (+30 blocks, PolicyAir)</option>
-              </select>
+
+              <div class="seg-group">
+                <span class="seg-label">Amount</span>
+                <div class="seg-row" data-sg="amt">
+                  ${sendAmtOptions
+                    .map(
+                      (v) =>
+                        `<button type="button" class="seg-btn${sendForm.amount === v ? " active" : ""}" data-val="${v}">${v === n.amount ? `All (${v})` : v}</button>`
+                    )
+                    .join("")}
+                </div>
+              </div>
+
+              <div class="seg-group">
+                <span class="seg-label">Rule</span>
+                <div class="seg-row" data-sg="mode">
+                  <button type="button" class="seg-btn${sendForm.mode === "transfer" ? " active" : ""}" data-val="transfer">Pay</button>
+                  <button type="button" class="seg-btn${sendForm.mode === "vesting" ? " active" : ""}" data-val="vesting">Vesting</button>
+                  <button type="button" class="seg-btn${sendForm.mode === "htlc" ? " active" : ""}" data-val="htlc">HTLC</button>
+                </div>
+              </div>
+
               <button type="button" class="btn btn-primary btn-sm" style="width:100%;background:${asset.hex}" data-act="confirm-send">
-                Sign &amp; Verify Transfer in WASM
+                Send ${sendForm.amount} ${asset.ticker} → ${sendForm.to}
               </button>
             </div>
           `
@@ -514,9 +544,19 @@ function renderWallets() {
         `;
 
         card.querySelector('[data-act="toggle-send"]').addEventListener("click", () => {
-          openSendNoteId = isSendOpen ? null : n.id;
+          if (isSendOpen) {
+            openSendNoteId = null;
+          } else {
+            openSendNoteId = n.id;
+            sendForm = {
+              to: otherPeople[0],
+              amount: sendAmtOptions[0],
+              mode: "transfer",
+            };
+          }
           renderWallets();
         });
+
         card.querySelector('[data-act="inspect"]').addEventListener("click", async () => {
           selectedTxId = n.txId;
           inspectorTampered = false;
@@ -527,14 +567,30 @@ function renderWallets() {
           }
           renderAll();
         });
+
         card.querySelector('[data-act="burn"]').addEventListener("click", () => burnNote(n.id));
 
         if (isSendOpen) {
+          card.querySelectorAll('[data-sg="to"] .seg-btn').forEach((b) => {
+            b.addEventListener("click", () => {
+              sendForm.to = b.dataset.val;
+              renderWallets();
+            });
+          });
+          card.querySelectorAll('[data-sg="amt"] .seg-btn').forEach((b) => {
+            b.addEventListener("click", () => {
+              sendForm.amount = Number(b.dataset.val);
+              renderWallets();
+            });
+          });
+          card.querySelectorAll('[data-sg="mode"] .seg-btn').forEach((b) => {
+            b.addEventListener("click", () => {
+              sendForm.mode = b.dataset.val;
+              renderWallets();
+            });
+          });
           card.querySelector('[data-act="confirm-send"]').addEventListener("click", () => {
-            const to = card.querySelector('[data-f="to"]').value;
-            const amt = card.querySelector('[data-f="amt"]').value;
-            const mode = card.querySelector('[data-f="mode"]').value;
-            sendNote(n.id, to, amt, mode);
+            sendNote(n.id, sendForm.to, sendForm.amount, sendForm.mode);
           });
         }
 
@@ -682,5 +738,5 @@ document.getElementById("insp-reverify-btn").addEventListener("click", async () 
   renderInspector();
 });
 
-// Boot with an initial 250,000 ƒRED note in Alice's wallet so the sandbox is alive immediately
+// Boot with an initial 10 ƒRED note in Alice's wallet
 resetState(true);

@@ -57,25 +57,29 @@
     <section>
       <div class="demo-section-head">
         <div>
-          <div class="eyebrow">Step 1 · Issuers (MintAir)</div>
+          <div class="eyebrow">Layer 1 · Issuers (MintAir)</div>
           <h2 style="font-size:17px;font-weight:650;margin:2px 0 0">Three Independent Asset Issuers</h2>
         </div>
-        <span class="mono" style="font-size:11.5px;color:var(--ink-muted)">Each issuer enforces a hard supply cap in MintAir</span>
+        <span class="mono" style="font-size:11.5px;color:var(--ink-muted)">Hard supply cap = 100 per asset (try exceeding it)</span>
       </div>
       <div class="three-col" id="issuers-grid"></div>
     </section>
+
+    <div class="flow-bridge">↓ MintAir WHIR proof + 32B Zcash seal → lands as a private Bearer Note ↓</div>
 
     <!-- SECTION 2: 3 PERSONS & WALLETS -->
     <section>
       <div class="demo-section-head">
         <div>
-          <div class="eyebrow">Step 2 · Off-Chain Wallets (TransferAir &amp; PolicyAir)</div>
+          <div class="eyebrow">Layer 2 · Off-Chain Wallets (TransferAir &amp; PolicyAir)</div>
           <h2 style="font-size:17px;font-weight:650;margin:2px 0 0">Alice, Bob &amp; Carol</h2>
         </div>
-        <span class="mono" style="font-size:11.5px;color:var(--ink-muted)">Click Send, Burn, or Inspect on any bearer note</span>
+        <span class="mono" style="font-size:11.5px;color:var(--ink-muted)">Notes split with exact conservation (in = out + change)</span>
       </div>
       <div class="three-col" id="wallets-grid"></div>
     </section>
+
+    <div class="flow-bridge">↓ Every Issue / Send / Burn posts 32 opaque bytes to Zcash L1 + private proof off-chain ↓</div>
 
     <!-- SECTION 3: DUAL VIEW — WHAT ZCASH L1 SEES VS WHAT WALLETS VERIFY -->
     <section>
@@ -142,6 +146,6 @@
     </div>
   </footer>
 
-  <script type="module" src="../js/demo.js?v=2"></script>
+  <script type="module" src="../js/demo.js?v=3"></script>
 </body>
 </html>
