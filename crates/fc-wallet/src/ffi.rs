@@ -3,9 +3,14 @@
 //! Matches `crates/fc-wallet/include/fc_wallet.h` byte-for-byte.
 
 use core::ptr::NonNull;
+use std::time::Instant;
 
 use fc_boundary::Hash32;
-use fc_pcd::{FoldedPcdBundle, ProofBundle, verify_folded_bundle, verify_proof_bundle};
+use fc_pcd::{
+    FoldedPcdBundle, ProofBundle, build_and_prove_linear_chain, build_and_prove_merged_dag_8hop,
+    prove_sample_bundle, verify_folded_bundle, verify_folded_whir_only, verify_proof_bundle,
+    verify_whir_only,
+};
 
 use crate::backup::{decrypt_backup_blob, encrypt_backup_blob};
 
@@ -214,6 +219,169 @@ pub unsafe extern "C" fn fc_decrypt_backup(
             FC_FFI_OK
         }
         Err(_) => FC_FFI_ERR_CRYPTO,
+    }
+}
+
+pub const FC_BENCH_MINT: u32 = 0;
+pub const FC_BENCH_TRANSFER: u32 = 1;
+pub const FC_BENCH_POLICY: u32 = 2;
+pub const FC_BENCH_FOLD_LINEAR_2: u32 = 3;
+pub const FC_BENCH_FOLD_DAG_8: u32 = 4;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FcMobileBenchResult {
+    pub prove_ms_avg: f64,
+    pub prove_ms_min: f64,
+    pub verify_whir_ms_avg: f64,
+    pub verify_full_ms_avg: f64,
+    pub whir_proof_bytes: u64,
+    pub total_bundle_bytes: u64,
+    pub proven_security_bits: f64,
+    pub verified_ok: u32,
+}
+
+/// Run an on-device proving + verification benchmark for one `formal_cash` circuit kind.
+///
+/// # Safety
+/// `out` must be a valid, aligned, non-null writable pointer to `FcMobileBenchResult`.
+#[no_mangle]
+pub unsafe extern "C" fn fc_bench_mobile(
+    kind: u32,
+    iterations: u32,
+    out: *mut FcMobileBenchResult,
+) -> i32 {
+    if out.is_null() || kind > FC_BENCH_FOLD_DAG_8 {
+        return FC_FFI_ERR_BAD_ARG;
+    }
+    let iters = iterations.max(1);
+    let verify_iters = iters.max(5);
+
+    let mut prove_sum = 0.0f64;
+    let mut prove_min = f64::INFINITY;
+
+    match kind {
+        FC_BENCH_MINT | FC_BENCH_TRANSFER | FC_BENCH_POLICY => {
+            let label = match kind {
+                FC_BENCH_MINT => "mint",
+                FC_BENCH_TRANSFER => "transfer",
+                _ => "policy",
+            };
+            let mut last_bundle: Option<ProofBundle> = None;
+            for _ in 0..iters {
+                let t0 = Instant::now();
+                let Ok(bundle) = prove_sample_bundle(label) else {
+                    return FC_FFI_ERR_INVALID;
+                };
+                let dt = t0.elapsed().as_secs_f64() * 1_000.0;
+                prove_sum += dt;
+                if dt < prove_min {
+                    prove_min = dt;
+                }
+                last_bundle = Some(bundle);
+            }
+            let bundle = match last_bundle {
+                Some(b) => b,
+                None => return FC_FFI_ERR_INVALID,
+            };
+            let whir_bytes = bundle.whir_proof_bytes.len() as u64;
+            let Ok(encoded) = bundle.to_bytes() else {
+                return FC_FFI_ERR_INVALID;
+            };
+            let total_bytes = encoded.len() as u64;
+
+            let mut vw_sum = 0.0f64;
+            let mut vf_sum = 0.0f64;
+            let mut sec_bits = 0.0f64;
+            for _ in 0..verify_iters {
+                let t0 = Instant::now();
+                if verify_whir_only(&bundle).is_err() {
+                    return FC_FFI_ERR_INVALID;
+                }
+                vw_sum += t0.elapsed().as_secs_f64() * 1_000.0;
+
+                let t1 = Instant::now();
+                match verify_proof_bundle(&bundle) {
+                    Ok(rep) => sec_bits = rep.proven_security_bits,
+                    Err(_) => return FC_FFI_ERR_INVALID,
+                }
+                vf_sum += t1.elapsed().as_secs_f64() * 1_000.0;
+            }
+            unsafe {
+                *out = FcMobileBenchResult {
+                    prove_ms_avg: prove_sum / (iters as f64),
+                    prove_ms_min: prove_min,
+                    verify_whir_ms_avg: vw_sum / (verify_iters as f64),
+                    verify_full_ms_avg: vf_sum / (verify_iters as f64),
+                    whir_proof_bytes: whir_bytes,
+                    total_bundle_bytes: total_bytes,
+                    proven_security_bits: sec_bits,
+                    verified_ok: if sec_bits >= 120.0 { 1 } else { 0 },
+                };
+            }
+            FC_FFI_OK
+        }
+        FC_BENCH_FOLD_LINEAR_2 | FC_BENCH_FOLD_DAG_8 => {
+            let mut last_bundle: Option<FoldedPcdBundle> = None;
+            for _ in 0..iters {
+                let t0 = Instant::now();
+                let res = if kind == FC_BENCH_FOLD_LINEAR_2 {
+                    build_and_prove_linear_chain(2)
+                } else {
+                    build_and_prove_merged_dag_8hop()
+                };
+                let Ok((bundle, _stats)) = res else {
+                    return FC_FFI_ERR_INVALID;
+                };
+                let dt = t0.elapsed().as_secs_f64() * 1_000.0;
+                prove_sum += dt;
+                if dt < prove_min {
+                    prove_min = dt;
+                }
+                last_bundle = Some(bundle);
+            }
+            let bundle = match last_bundle {
+                Some(b) => b,
+                None => return FC_FFI_ERR_INVALID,
+            };
+            let whir_bytes = bundle.fold_whir_proof_bytes.len() as u64;
+            let Ok(encoded) = bundle.to_bytes() else {
+                return FC_FFI_ERR_INVALID;
+            };
+            let total_bytes = encoded.len() as u64;
+
+            let mut vw_sum = 0.0f64;
+            let mut vf_sum = 0.0f64;
+            let mut sec_bits = 0.0f64;
+            for _ in 0..verify_iters {
+                let t0 = Instant::now();
+                if verify_folded_whir_only(&bundle).is_err() {
+                    return FC_FFI_ERR_INVALID;
+                }
+                vw_sum += t0.elapsed().as_secs_f64() * 1_000.0;
+
+                let t1 = Instant::now();
+                match verify_folded_bundle(&bundle) {
+                    Ok(rep) => sec_bits = rep.proven_security_bits,
+                    Err(_) => return FC_FFI_ERR_INVALID,
+                }
+                vf_sum += t1.elapsed().as_secs_f64() * 1_000.0;
+            }
+            unsafe {
+                *out = FcMobileBenchResult {
+                    prove_ms_avg: prove_sum / (iters as f64),
+                    prove_ms_min: prove_min,
+                    verify_whir_ms_avg: vw_sum / (verify_iters as f64),
+                    verify_full_ms_avg: vf_sum / (verify_iters as f64),
+                    whir_proof_bytes: whir_bytes,
+                    total_bundle_bytes: total_bytes,
+                    proven_security_bits: sec_bits,
+                    verified_ok: if sec_bits >= 120.0 { 1 } else { 0 },
+                };
+            }
+            FC_FFI_OK
+        }
+        _ => FC_FFI_ERR_BAD_ARG,
     }
 }
 

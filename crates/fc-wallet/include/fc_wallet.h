@@ -104,6 +104,38 @@ int32_t fc_decrypt_backup(
  */
 void fc_free_buffer(uint8_t *buf_ptr, size_t buf_len);
 
+/* Benchmark kinds for `fc_bench_mobile`. */
+#define FC_BENCH_MINT           0u
+#define FC_BENCH_TRANSFER       1u
+#define FC_BENCH_POLICY         2u
+#define FC_BENCH_FOLD_LINEAR_2  3u
+#define FC_BENCH_FOLD_DAG_8     4u
+
+typedef struct FcMobileBenchResult {
+    double   prove_ms_avg;
+    double   prove_ms_min;
+    double   verify_whir_ms_avg;
+    double   verify_full_ms_avg;
+    uint64_t whir_proof_bytes;
+    uint64_t total_bundle_bytes;
+    double   proven_security_bits;
+    uint32_t verified_ok;
+} FcMobileBenchResult;
+
+/**
+ * Run an on-device proving + verification benchmark for one `formal_cash` circuit kind
+ * (`FC_BENCH_MINT`, `FC_BENCH_TRANSFER`, `FC_BENCH_POLICY`, `FC_BENCH_FOLD_LINEAR_2`,
+ * or `FC_BENCH_FOLD_DAG_8`).
+ *
+ * Returns `FC_FFI_OK` (1) on success, `FC_FFI_ERR_BAD_ARG` (-1) on invalid kind/NULL,
+ * or `FC_FFI_ERR_INVALID` (0) if proving or verification failed.
+ */
+int32_t fc_bench_mobile(
+    uint32_t kind,
+    uint32_t iterations,
+    FcMobileBenchResult *out
+);
+
 #ifdef __cplusplus
 }
 #endif
