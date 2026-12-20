@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" />
-  <link rel="stylesheet" href="./css/style.css?v=5" />
+  <link rel="stylesheet" href="./css/style.css?v=6" />
 </head>
 <body>
   <header class="site-header">
@@ -303,6 +303,37 @@
           </tr>
         </tbody>
       </table>
+    </section>
+
+    <!-- Measured Benchmarks Highlight Row -->
+    <section class="spec-section">
+      <div class="spec-header">
+        <h2 class="section-title">Measured Numbers</h2>
+        <a href="./paper/#benchmarks" class="eyebrow" style="text-decoration:underline;color:var(--ink)">Full Benchmarks →</a>
+      </div>
+
+      <div class="metric-strip">
+        <div class="metric-cell">
+          <span class="metric-label">Native Verify</span>
+          <span class="metric-val">3.25 ms</span>
+          <span class="metric-sub">MintAir · 3.44 ms Transfer · 4.43 ms 8-hop Fold</span>
+        </div>
+        <div class="metric-cell">
+          <span class="metric-label">Browser WASM</span>
+          <span class="metric-val">~12 ms</span>
+          <span class="metric-sub">234 KB gzipped verifier · live in /demo</span>
+        </div>
+        <div class="metric-cell">
+          <span class="metric-label">Live Zcash NU8 Tx</span>
+          <span class="metric-val">250 B</span>
+          <span class="metric-sub">32B OP_RETURN · mined block 4,766,028</span>
+        </div>
+        <div class="metric-cell">
+          <span class="metric-label">Formal Kernel</span>
+          <span class="metric-val">33 / 0</span>
+          <span class="metric-sub">Lean 4 theorems / sorry · nanoda_lib checked</span>
+        </div>
+      </div>
     </section>
 
     <!-- Live NU8 Anchor & Audit Callout -->

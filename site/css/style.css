@@ -593,6 +593,48 @@ button { font: inherit; cursor: pointer; }
   font-weight: 600;
 }
 
+/* Compact 4-Column Measured Benchmarks Strip */
+.metric-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid var(--border);
+  background: #ffffff;
+}
+
+.metric-cell {
+  padding: 18px 16px;
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.metric-cell:last-child { border-right: none; }
+
+.metric-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.metric-val {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1.15;
+  color: var(--ink);
+}
+
+.metric-sub {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ink-muted);
+}
+
 /* Ruled Specification List (Notion-editorial table) */
 .spec-section {
   padding: 48px 0;
@@ -1155,6 +1197,14 @@ button { font: inherit; cursor: pointer; }
     grid-template-columns: 1fr;
     gap: 18px;
   }
+  .metric-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .metric-cell {
+    border-bottom: 1px solid var(--border);
+  }
+  .metric-cell:nth-child(even) { border-right: none; }
+  .metric-cell:nth-last-child(-n+2) { border-bottom: none; }
   .spec-row {
     grid-template-columns: 1fr;
     gap: 6px;
