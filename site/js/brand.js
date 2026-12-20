@@ -2,12 +2,12 @@
  * formal_cash Brand System:
  * - Brand mark / seal: Encircled Fourier (ℱ, U+2131) — referencing the Reed-Solomon /
  *   Fourier transform at the core of WHIR STARKs.
- * - Unit notation: Florin (ƒ, U+0192) — native currency prefix for numbers & tickers (ƒ 1,000,000, ƒUSD).
+ * - Unit notation: Florin (ƒ, U+0192) — native currency prefix for numbers & tickers (ƒ 1,000,000, ƒBLACK).
  * - Palette: Primary Black (#111111) + Colored Coins asset tints.
  */
 
 export const ASSET_COLORS = [
-  { id: "ink", name: "Primary Black", hex: "#111111", tint: "#F6F5F2", ticker: "ƒUSD" },
+  { id: "ink", name: "Primary Black", hex: "#111111", tint: "#F6F5F2", ticker: "ƒBLACK" },
   { id: "red", name: "Crimson Red", hex: "#C81E1E", tint: "#FEF2F2", ticker: "ƒBOND" },
   { id: "orange", name: "Signal Orange", hex: "#D95D14", tint: "#FFF7ED", ticker: "ƒBTC" },
   { id: "yellow", name: "Ochre Yellow", hex: "#B48305", tint: "#FEFCE8", ticker: "ƒGOLD" },

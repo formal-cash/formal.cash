@@ -1,4 +1,4 @@
-import { ASSET_COLORS, applyAssetColor, florinMarkSvg } from "./brand.js";
+import { ASSET_COLORS, applyAssetColor, florinMarkSvg } from "./brand.js?v=2";
 import { fetchProofBytes, loadWasmVerifier } from "./wasm-verifier.js";
 
 const WASM_URL = "./assets/wasm/fc_wasm_verifier.opt.wasm";
