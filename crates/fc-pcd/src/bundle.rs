@@ -3,7 +3,37 @@
 //! end-to-end shielded `mint -> transfer -> burn` (+ `PolicyAir`) builders, and
 //! deterministic adversarial tampering helpers.
 
-use std::time::Instant;
+#[cfg(not(target_arch = "wasm32"))]
+struct PerfTimer(std::time::Instant);
+
+#[cfg(target_arch = "wasm32")]
+struct PerfTimer;
+
+impl PerfTimer {
+    #[inline]
+    fn start() -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Self(std::time::Instant::now())
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Self
+        }
+    }
+
+    #[inline]
+    fn elapsed_ms(&self) -> f64 {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.0.elapsed().as_secs_f64() * 1000.0
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            0.0
+        }
+    }
+}
 
 use fc_air::{
     FOLD_PUB_ASSET_ID, FOLD_PUB_CAP, FOLD_PUB_CUR_DEPTH, FOLD_PUB_FOLD_VK_ROOT,
@@ -208,7 +238,7 @@ pub fn prove_bundle_with_carrier(
 ///    and `fc_boundary::extract_unique_opret(&outputs) == Some(bundle.opret_bytes)`.
 /// 4. Full Plonky3 `p3_batch_stark` + 120-bit KoalaBear Poseidon2-16 DEEP-WHIR verification!
 pub fn verify_proof_bundle(bundle: &ProofBundle) -> Result<BundleVerifyReport, BundleVerifyError> {
-    let t0 = Instant::now();
+    let t0 = PerfTimer::start();
     if bundle.magic != PROOF_BUNDLE_MAGIC {
         return Err(BundleVerifyError::BadMagic(bundle.magic));
     }
@@ -283,7 +313,7 @@ pub fn verify_proof_bundle(bundle: &ProofBundle) -> Result<BundleVerifyReport, B
     verify_step_whir(bundle.step_kind, &whir_proof, &pvs_kb)
         .map_err(BundleVerifyError::WhirVerifyFailed)?;
 
-    let verify_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let verify_ms = t0.elapsed_ms();
     let key = prepared_circuit(bundle.step_kind);
     let max_cols = bundle.step_kind.main_width() + 200;
     let proven_security_bits = key
@@ -315,10 +345,10 @@ pub fn verify_whir_only(bundle: &ProofBundle) -> Result<f64, BundleVerifyError> 
         .collect();
     let whir_proof: BatchProof<FcStarkConfig> = postcard::from_bytes(&bundle.whir_proof_bytes)
         .map_err(|e| BundleVerifyError::WhirProofDecodeFailed(e.to_string()))?;
-    let t0 = Instant::now();
+    let t0 = PerfTimer::start();
     verify_step_whir(bundle.step_kind, &whir_proof, &pvs_kb)
         .map_err(BundleVerifyError::WhirVerifyFailed)?;
-    Ok(t0.elapsed().as_secs_f64() * 1000.0)
+    Ok(t0.elapsed_ms())
 }
 
 // ============================================================================
@@ -997,7 +1027,7 @@ pub fn fold_pcd_step(
     child1: Option<&FoldedPcdBundle>,
     step: &FoldStepInput<'_>,
 ) -> Result<(FoldedPcdBundle, FoldStepTiming), String> {
-    let t_total = Instant::now();
+    let t_total = PerfTimer::start();
     if child0.is_none() && child1.is_some() {
         return Err("canonical child ordering violated: child1 without child0".into());
     }
@@ -1037,10 +1067,10 @@ pub fn fold_pcd_step(
     };
 
     // Prove & verify the current base step AIR with real 120-bit KoalaBear Poseidon2-16 WHIR.
-    let t_step = Instant::now();
+    let t_step = PerfTimer::start();
     let step_proof = prove_step_whir(step.step_kind, step.step_trace, step.step_public_values)?;
     verify_step_whir(step.step_kind, &step_proof, step.step_public_values)?;
-    let step_prove_ms = t_step.elapsed().as_secs_f64() * 1000.0;
+    let step_prove_ms = t_step.elapsed_ms();
 
     let step_transcript_digest =
         compute_whir_transcript_digest(&step_proof, step.step_public_values)?;
@@ -1073,11 +1103,11 @@ pub fn fold_pcd_step(
     };
     let fold_inst = FoldAir::build_trace(&fold_witness).map_err(|e| e.to_string())?;
 
-    let t_fold = Instant::now();
+    let t_fold = PerfTimer::start();
     let fold_proof = prove_step_whir(StepKind::Fold, &fold_inst.trace, &fold_inst.public_values)?;
     let fold_whir_proof_bytes = postcard::to_allocvec(&fold_proof)
         .map_err(|e| format!("encode FoldAir WHIR proof failed: {e}"))?;
-    let fold_prove_ms = t_fold.elapsed().as_secs_f64() * 1000.0;
+    let fold_prove_ms = t_fold.elapsed_ms();
 
     let bundle = FoldedPcdBundle {
         magic: FOLDED_BUNDLE_MAGIC,
@@ -1095,7 +1125,7 @@ pub fn fold_pcd_step(
     Ok((
         bundle,
         FoldStepTiming {
-            total_ms: t_total.elapsed().as_secs_f64() * 1000.0,
+            total_ms: t_total.elapsed_ms(),
             step_prove_ms,
             fold_prove_ms,
         },
@@ -1107,7 +1137,7 @@ pub fn fold_pcd_step(
 pub fn verify_folded_bundle(
     bundle: &FoldedPcdBundle,
 ) -> Result<FoldedBundleVerifyReport, BundleVerifyError> {
-    let t0 = Instant::now();
+    let t0 = PerfTimer::start();
     if bundle.magic != FOLDED_BUNDLE_MAGIC {
         return Err(BundleVerifyError::BadMagic(bundle.magic));
     }
@@ -1174,7 +1204,7 @@ pub fn verify_folded_bundle(
     verify_step_whir(StepKind::Fold, &whir_proof, &pvs_kb)
         .map_err(BundleVerifyError::WhirVerifyFailed)?;
 
-    let verify_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let verify_ms = t0.elapsed_ms();
     let key = prepared_circuit(StepKind::Fold);
     let max_cols = StepKind::Fold.main_width() + 200;
     let proven_security_bits = key
@@ -1215,10 +1245,10 @@ pub fn verify_folded_whir_only(bundle: &FoldedPcdBundle) -> Result<f64, BundleVe
         .collect();
     let whir_proof: BatchProof<FcStarkConfig> = postcard::from_bytes(&bundle.fold_whir_proof_bytes)
         .map_err(|e| BundleVerifyError::WhirProofDecodeFailed(e.to_string()))?;
-    let t0 = Instant::now();
+    let t0 = PerfTimer::start();
     verify_step_whir(StepKind::Fold, &whir_proof, &pvs_kb)
         .map_err(BundleVerifyError::WhirVerifyFailed)?;
-    Ok(t0.elapsed().as_secs_f64() * 1000.0)
+    Ok(t0.elapsed_ms())
 }
 
 /// Pluggable verifier entrypoint passed to `fc_csv::verify_folded_consignment` (Task 5.4).
@@ -1370,7 +1400,7 @@ pub fn build_and_prove_linear_chain(
 
     let asset_id = bytes32_to_digest_lossy(&mk_hash32(b"fc-fold-linear-asset", 1));
     let cap: u64 = 100_000_000_000;
-    let t_all = Instant::now();
+    let t_all = PerfTimer::start();
 
     // Hop 0: MintAir genesis
     let (issuer_utxo, issuer_blinding, _) = make_chain_utxo_and_seal(b"lin-issuer", 0);
@@ -1481,7 +1511,7 @@ pub fn build_and_prove_linear_chain(
         cur_amount = next_amount;
     }
 
-    let total_prove_ms = t_all.elapsed().as_secs_f64() * 1000.0;
+    let total_prove_ms = t_all.elapsed_ms();
 
     // Warmup + average pure WHIR verify & full verify across 5 runs.
     let _ = verify_folded_whir_only(&cur_bundle).map_err(|e| format!("{e:?}"))?;
@@ -1536,7 +1566,7 @@ pub fn build_and_prove_merged_dag_8hop() -> Result<(FoldedPcdBundle, DagFoldBenc
 
     let asset_id = bytes32_to_digest_lossy(&mk_hash32(b"fc-fold-dag8-asset", 1));
     let cap: u64 = 50_000_000_000;
-    let t_all = Instant::now();
+    let t_all = PerfTimer::start();
 
     let mk_carrier = |idx: u32, utxo: ZcashOutpoint, opret: Hash32| -> Result<Nu8V7WireTx, String> {
         build_bonsai_carrier_tx(
@@ -1878,7 +1908,7 @@ pub fn build_and_prove_merged_dag_8hop() -> Result<(FoldedPcdBundle, DagFoldBenc
     drop(f_m1);
     drop(f_c1);
 
-    let total_prove_ms = t_all.elapsed().as_secs_f64() * 1000.0;
+    let total_prove_ms = t_all.elapsed_ms();
 
     let _ = verify_folded_whir_only(&final_bundle).map_err(|e| format!("{e:?}"))?;
     let mut sum_whir_v = 0.0;

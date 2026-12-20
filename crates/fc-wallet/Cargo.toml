@@ -1,0 +1,21 @@
+[package]
+name = "fc-wallet"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "fc_wallet"
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[dependencies]
+fc-air = { path = "../fc-air" }
+fc-boundary = { path = "../fc-boundary" }
+fc-csv = { path = "../fc-csv" }
+fc-pcd = { path = "../fc-pcd" }
+fc-zcash = { path = "../fc-zcash" }
+postcard = { version = "1", features = ["alloc"] }
+serde = { version = "1", features = ["derive"] }
+
+[[bin]]
+name = "fc-wallet"
+path = "src/bin/fc-wallet.rs"

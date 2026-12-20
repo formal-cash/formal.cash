@@ -15,6 +15,7 @@ DEFAULT_PROFILES = {
     "formal": "dev",
     "sim": "iteration",
     "prove": "iteration",
+    "demo": "iteration",
     "zcash": "dev",
 }
 
@@ -34,7 +35,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "tier",
-        choices=["fast", "formal", "sim", "prove", "zcash"],
+        choices=["fast", "formal", "sim", "prove", "demo", "zcash"],
         help="Verification/development tier to run",
     )
     parser.add_argument(
@@ -79,6 +80,8 @@ def main() -> None:
             "fc-sim",
             "-p",
             "fc-zcash",
+            "-p",
+            "fc-wallet",
             "--lib",
             "--bins",
         )
@@ -242,6 +245,40 @@ def main() -> None:
                 f"VERIFIED and {len(tamper_files) + len(fold_tamper_files)}/{len(tamper_files) + len(fold_tamper_files)} "
                 f"tampered bundles REJECTED (profile={profile})."
             )
+
+        # Phase 7: Verify native + wasm32 WHIR verifier, C-ABI FFI WHIR tests, and fc-wallet demo!
+        run("cargo", "test", "--profile", profile, "-p", "fc-wasm-verifier")
+        run(
+            "cargo",
+            "build",
+            "--target",
+            "wasm32-unknown-unknown",
+            "--release",
+            "-p",
+            "fc-wasm-verifier",
+        )
+        run(
+            "cargo",
+            "test",
+            "--profile",
+            profile,
+            "-p",
+            "fc-wallet",
+            "--test",
+            "whir_integration",
+        )
+        run("cargo", "run", "--profile", profile, "-q", "-p", "fc-wallet", "--", "demo")
+    elif args.tier == "demo":
+        run("cargo", "run", "--profile", profile, "-q", "-p", "fc-wallet", "--", "demo")
+        run(
+            "cargo",
+            "build",
+            "--target",
+            "wasm32-unknown-unknown",
+            "--release",
+            "-p",
+            "fc-wasm-verifier",
+        )
     elif args.tier == "zcash":
         run("cargo", "test", "--profile", profile, "-p", "fc-zcash")
 

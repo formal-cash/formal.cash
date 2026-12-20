@@ -7,6 +7,8 @@ members = [
     "crates/fc-sim",
     "crates/fc-zcash",
     "crates/fc-pcd",
+    "crates/fc-wasm-verifier",
+    "crates/fc-wallet",
 ]
 
 [profile.iteration]

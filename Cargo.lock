@@ -161,6 +161,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "fc-wallet"
+version = "0.1.0"
+dependencies = [
+ "fc-air",
+ "fc-boundary",
+ "fc-csv",
+ "fc-pcd",
+ "fc-zcash",
+ "postcard",
+ "serde",
+]
+
+[[package]]
+name = "fc-wasm-verifier"
+version = "0.1.0"
+dependencies = [
+ "fc-boundary",
+ "fc-pcd",
+ "fc-zcash",
+]
+
+[[package]]
 name = "fc-zcash"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,354 @@
+//! C-ABI Native Mobile FFI Surface (`Swift` / `Kotlin` JNI / Desktop C) for `fc-wallet`.
+//!
+//! Matches `crates/fc-wallet/include/fc_wallet.h` byte-for-byte.
+
+use core::ptr::NonNull;
+
+use fc_boundary::Hash32;
+use fc_pcd::{FoldedPcdBundle, ProofBundle, verify_folded_bundle, verify_proof_bundle};
+
+use crate::backup::{decrypt_backup_blob, encrypt_backup_blob};
+
+pub const FC_FFI_OK: i32 = 1;
+pub const FC_FFI_ERR_INVALID: i32 = 0;
+pub const FC_FFI_ERR_BAD_ARG: i32 = -1;
+pub const FC_FFI_ERR_CRYPTO: i32 = -2;
+
+fn into_ffi_buffer(vec: Vec<u8>) -> (*mut u8, usize) {
+    if vec.is_empty() {
+        return (NonNull::<u8>::dangling().as_ptr(), 0);
+    }
+    let boxed: Box<[u8]> = vec.into_boxed_slice();
+    let len = boxed.len();
+    let ptr = Box::into_raw(boxed) as *mut u8;
+    (ptr, len)
+}
+
+/// Release a buffer previously returned by `fc_encrypt_backup` or `fc_decrypt_backup`.
+///
+/// # Safety
+/// If `!buf_ptr.is_null()` and `buf_len > 0`, `(buf_ptr, buf_len)` must have been allocated
+/// by `fc_encrypt_backup` or `fc_decrypt_backup` and not yet freed.
+#[no_mangle]
+pub unsafe extern "C" fn fc_free_buffer(buf_ptr: *mut u8, buf_len: usize) {
+    if buf_ptr.is_null() || buf_len == 0 {
+        return;
+    }
+    let slice_ptr = core::ptr::slice_from_raw_parts_mut(buf_ptr, buf_len);
+    drop(unsafe { Box::from_raw(slice_ptr) });
+}
+
+/// Verify a serialized single-hop `ProofBundle` (`MintAir` / `TransferAir` / `PolicyAir`
+/// 120-bit KoalaBear Poseidon2-16 WHIR proof + Zcash NU8 v7 PQ Bonsai `OP_RETURN` carrier).
+///
+/// # Safety
+/// If `bundle_len > 0`, `bundle_ptr` must point to `bundle_len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn fc_verify_bundle(bundle_ptr: *const u8, bundle_len: usize) -> i32 {
+    if bundle_ptr.is_null() {
+        return FC_FFI_ERR_BAD_ARG;
+    }
+    if bundle_len == 0 {
+        return FC_FFI_ERR_INVALID;
+    }
+    let bytes = unsafe { core::slice::from_raw_parts(bundle_ptr, bundle_len) };
+    let Ok(bundle) = ProofBundle::from_bytes(bytes) else {
+        return FC_FFI_ERR_INVALID;
+    };
+    match verify_proof_bundle(&bundle) {
+        Ok(rep) if rep.proven_security_bits >= 120.0 => FC_FFI_OK,
+        _ => FC_FFI_ERR_INVALID,
+    }
+}
+
+/// Verify a serialized constant-size recursive `FoldedPcdBundle` (`FoldAir` 120-bit WHIR
+/// proof + Zcash NU8 v7 PQ Bonsai `OP_RETURN` carrier).
+///
+/// Optional output pointers (`out_depth`, `out_total_minted`, `out_total_burned`) may be NULL.
+///
+/// # Safety
+/// If `bundle_len > 0`, `bundle_ptr` must point to `bundle_len` readable bytes. Any non-null
+/// `out_*` pointer must be valid and aligned for a `u64` write.
+#[no_mangle]
+pub unsafe extern "C" fn fc_verify_folded_bundle(
+    bundle_ptr: *const u8,
+    bundle_len: usize,
+    out_depth: *mut u64,
+    out_total_minted: *mut u64,
+    out_total_burned: *mut u64,
+) -> i32 {
+    if bundle_ptr.is_null() {
+        return FC_FFI_ERR_BAD_ARG;
+    }
+    if bundle_len == 0 {
+        return FC_FFI_ERR_INVALID;
+    }
+    let bytes = unsafe { core::slice::from_raw_parts(bundle_ptr, bundle_len) };
+    let Ok(bundle) = FoldedPcdBundle::from_bytes(bytes) else {
+        return FC_FFI_ERR_INVALID;
+    };
+    match verify_folded_bundle(&bundle) {
+        Ok(rep) if rep.proven_security_bits >= 120.0 => {
+            unsafe {
+                if !out_depth.is_null() {
+                    *out_depth = rep.cur_depth;
+                }
+                if !out_total_minted.is_null() {
+                    *out_total_minted = rep.total_minted;
+                }
+                if !out_total_burned.is_null() {
+                    *out_total_burned = rep.total_burned;
+                }
+            }
+            FC_FFI_OK
+        }
+        _ => FC_FFI_ERR_INVALID,
+    }
+}
+
+/// Encrypt and authenticate a wallet consignment backup buffer via `PqSpongeAead`.
+///
+/// # Safety
+/// - `key32_ptr` must point to 32 readable bytes; `nonce24_ptr` must point to 24 readable bytes.
+/// - If `plaintext_len > 0`, `plaintext_ptr` must point to `plaintext_len` readable bytes.
+/// - If `ad_len > 0`, `ad_ptr` must point to `ad_len` readable bytes.
+/// - `out_buf_ptr` and `out_buf_len` must be valid non-null writable pointers.
+#[no_mangle]
+pub unsafe extern "C" fn fc_encrypt_backup(
+    plaintext_ptr: *const u8,
+    plaintext_len: usize,
+    key32_ptr: *const u8,
+    nonce24_ptr: *const u8,
+    ad_ptr: *const u8,
+    ad_len: usize,
+    out_buf_ptr: *mut *mut u8,
+    out_buf_len: *mut usize,
+) -> i32 {
+    if key32_ptr.is_null()
+        || nonce24_ptr.is_null()
+        || out_buf_ptr.is_null()
+        || out_buf_len.is_null()
+        || (plaintext_len > 0 && plaintext_ptr.is_null())
+        || (ad_len > 0 && ad_ptr.is_null())
+    {
+        return FC_FFI_ERR_BAD_ARG;
+    }
+
+    let plaintext: &[u8] = if plaintext_len == 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(plaintext_ptr, plaintext_len) }
+    };
+    let ad: &[u8] = if ad_len == 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(ad_ptr, ad_len) }
+    };
+    let mut key: Hash32 = [0u8; 32];
+    let mut nonce = [0u8; 24];
+    unsafe {
+        key.copy_from_slice(core::slice::from_raw_parts(key32_ptr, 32));
+        nonce.copy_from_slice(core::slice::from_raw_parts(nonce24_ptr, 24));
+    }
+
+    match encrypt_backup_blob(plaintext, &key, &nonce, ad) {
+        Ok(blob) => {
+            let (ptr, len) = into_ffi_buffer(blob);
+            unsafe {
+                *out_buf_ptr = ptr;
+                *out_buf_len = len;
+            }
+            FC_FFI_OK
+        }
+        Err(_) => FC_FFI_ERR_CRYPTO,
+    }
+}
+
+/// Authenticate and decrypt a versioned `EncryptedWalletBackup` blob via `PqSpongeAead`.
+///
+/// # Safety
+/// - `blob_ptr` must point to `blob_len` readable bytes (`blob_len > 0`).
+/// - `key32_ptr` must point to 32 readable bytes.
+/// - If `ad_len > 0`, `ad_ptr` must point to `ad_len` readable bytes.
+/// - `out_buf_ptr` and `out_buf_len` must be valid non-null writable pointers.
+#[no_mangle]
+pub unsafe extern "C" fn fc_decrypt_backup(
+    blob_ptr: *const u8,
+    blob_len: usize,
+    key32_ptr: *const u8,
+    ad_ptr: *const u8,
+    ad_len: usize,
+    out_buf_ptr: *mut *mut u8,
+    out_buf_len: *mut usize,
+) -> i32 {
+    if blob_ptr.is_null()
+        || key32_ptr.is_null()
+        || out_buf_ptr.is_null()
+        || out_buf_len.is_null()
+        || (ad_len > 0 && ad_ptr.is_null())
+    {
+        return FC_FFI_ERR_BAD_ARG;
+    }
+    if blob_len == 0 {
+        return FC_FFI_ERR_CRYPTO;
+    }
+
+    let blob = unsafe { core::slice::from_raw_parts(blob_ptr, blob_len) };
+    let ad: &[u8] = if ad_len == 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(ad_ptr, ad_len) }
+    };
+    let mut key: Hash32 = [0u8; 32];
+    unsafe {
+        key.copy_from_slice(core::slice::from_raw_parts(key32_ptr, 32));
+    }
+
+    match decrypt_backup_blob(blob, &key, ad) {
+        Ok(pt) => {
+            let (ptr, len) = into_ffi_buffer(pt);
+            unsafe {
+                *out_buf_ptr = ptr;
+                *out_buf_len = len;
+            }
+            FC_FFI_OK
+        }
+        Err(_) => FC_FFI_ERR_CRYPTO,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ffi_encrypt_decrypt_tamper_and_null_guards_fast() {
+        let key = [0x5Au8; 32];
+        let wrong_key = [0x5Bu8; 32];
+        let nonce = [0x33u8; 24];
+        let ad = b"swift-kotlin-ffi-wallet-id";
+        let wrong_ad = b"wrong-ffi-wallet-id";
+        let secret = b"serialized-shielded-consignment-and-quarantine-state";
+
+        let mut enc_ptr: *mut u8 = core::ptr::null_mut();
+        let mut enc_len: usize = 0;
+
+        let rc_enc = unsafe {
+            fc_encrypt_backup(
+                secret.as_ptr(),
+                secret.len(),
+                key.as_ptr(),
+                nonce.as_ptr(),
+                ad.as_ptr(),
+                ad.len(),
+                &mut enc_ptr,
+                &mut enc_len,
+            )
+        };
+        assert_eq!(rc_enc, FC_FFI_OK);
+        assert!(!enc_ptr.is_null());
+        assert!(enc_len > secret.len());
+
+        let enc_slice = unsafe { core::slice::from_raw_parts(enc_ptr, enc_len).to_vec() };
+
+        // Honest decrypt roundtrip
+        let mut dec_ptr: *mut u8 = core::ptr::null_mut();
+        let mut dec_len: usize = 0;
+        let rc_dec = unsafe {
+            fc_decrypt_backup(
+                enc_slice.as_ptr(),
+                enc_slice.len(),
+                key.as_ptr(),
+                ad.as_ptr(),
+                ad.len(),
+                &mut dec_ptr,
+                &mut dec_len,
+            )
+        };
+        assert_eq!(rc_dec, FC_FFI_OK);
+        let dec_bytes = unsafe { core::slice::from_raw_parts(dec_ptr, dec_len) };
+        assert_eq!(dec_bytes, secret);
+
+        // Wrong key via FFI MUST return FC_FFI_ERR_CRYPTO (-2)
+        let rc_wrong_key = unsafe {
+            fc_decrypt_backup(
+                enc_slice.as_ptr(),
+                enc_slice.len(),
+                wrong_key.as_ptr(),
+                ad.as_ptr(),
+                ad.len(),
+                &mut dec_ptr,
+                &mut dec_len,
+            )
+        };
+        assert_eq!(rc_wrong_key, FC_FFI_ERR_CRYPTO);
+
+        // Wrong AD via FFI MUST return FC_FFI_ERR_CRYPTO (-2)
+        let rc_wrong_ad = unsafe {
+            fc_decrypt_backup(
+                enc_slice.as_ptr(),
+                enc_slice.len(),
+                key.as_ptr(),
+                wrong_ad.as_ptr(),
+                wrong_ad.len(),
+                &mut dec_ptr,
+                &mut dec_len,
+            )
+        };
+        assert_eq!(rc_wrong_ad, FC_FFI_ERR_CRYPTO);
+
+        // Corrupted ciphertext byte via FFI MUST return FC_FFI_ERR_CRYPTO (-2)
+        let mut corrupted = enc_slice.clone();
+        let last_idx = corrupted.len() - 5;
+        corrupted[last_idx] ^= 0x01;
+        let rc_corrupt = unsafe {
+            fc_decrypt_backup(
+                corrupted.as_ptr(),
+                corrupted.len(),
+                key.as_ptr(),
+                ad.as_ptr(),
+                ad.len(),
+                &mut dec_ptr,
+                &mut dec_len,
+            )
+        };
+        assert_eq!(rc_corrupt, FC_FFI_ERR_CRYPTO);
+
+        // Cleanly release FFI heap buffers + null/Malformed checks on verify entrypoints
+        unsafe {
+            fc_free_buffer(enc_ptr, enc_len);
+            fc_free_buffer(dec_ptr, dec_len);
+            fc_free_buffer(core::ptr::null_mut(), 0);
+
+            assert_eq!(
+                fc_verify_bundle(core::ptr::null(), 10),
+                FC_FFI_ERR_BAD_ARG
+            );
+            assert_eq!(
+                fc_verify_folded_bundle(
+                    core::ptr::null(),
+                    10,
+                    core::ptr::null_mut(),
+                    core::ptr::null_mut(),
+                    core::ptr::null_mut()
+                ),
+                FC_FFI_ERR_BAD_ARG
+            );
+            let bad_magic = b"NOT_A_VALID_BUNDLE";
+            assert_eq!(
+                fc_verify_bundle(bad_magic.as_ptr(), bad_magic.len()),
+                FC_FFI_ERR_INVALID
+            );
+            assert_eq!(
+                fc_verify_folded_bundle(
+                    bad_magic.as_ptr(),
+                    bad_magic.len(),
+                    core::ptr::null_mut(),
+                    core::ptr::null_mut(),
+                    core::ptr::null_mut()
+                ),
+                FC_FFI_ERR_INVALID
+            );
+        }
+    }
+}
