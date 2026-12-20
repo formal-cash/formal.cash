@@ -135,7 +135,7 @@ self.onmessage = async (event) => {
 
     if (cmd === "verify") {
       const v = verifyInWasm(e, params.bundle, Boolean(params.isFolded));
-      self.postMessage({ id, ok: true, ...v, wasmBytesLen });
+      self.postMessage({ id, ok: true, verifyOk: v.ok, code: v.code, ms: v.ms, wasmBytesLen });
       return;
     }
 

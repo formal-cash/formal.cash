@@ -2,7 +2,7 @@ import { fourierMarkSvg } from "../js/brand.js";
 import { fetchProofBytes, flipByteCopy } from "../js/wasm-verifier.js";
 
 const WASM_URL = new URL("../assets/wasm/fc_wasm_verifier.opt.wasm?v=2", import.meta.url).href;
-const WORKER_URL = new URL("../js/prover-worker.js?v=1", import.meta.url).href;
+const WORKER_URL = new URL("../js/prover-worker.js?v=2", import.meta.url).href;
 
 // Feature flag: real live in-browser 120-bit WHIR proving is ON by default.
 // Can be toggled in the UI or via `?realProve=0` / `?realProve=1`.
@@ -183,7 +183,7 @@ function clearAllFeedback() {
 async function verifyBundleInWorker(bundleBytes, isFolded, tamperOffset = null) {
   const buf = tamperOffset != null ? flipByteCopy(bundleBytes, tamperOffset) : bundleBytes;
   const res = await callWorker("verify", { bundle: buf, isFolded });
-  return { ok: res.ok && res.code === 1, code: res.code, ms: res.ms, bytes: buf.length };
+  return { ok: Boolean(res.verifyOk) && res.code === 1, code: res.code, ms: res.ms, bytes: buf.length };
 }
 
 async function proveOrLoadMint(asset, oldTotal, mintAmount, nonce, recipient) {
