@@ -11,6 +11,15 @@ parallel = [
     "p3-dft/parallel",
     "p3-maybe-rayon/parallel",
 ]
+# Experimental R-02: true in-circuit FRI batch-STARK recursion via pinned Plonky3-recursion.
+in-circuit-recursion = [
+    "dep:p3-circuit",
+    "dep:p3-circuit-prover",
+    "dep:p3-recursion",
+    "dep:p3-poseidon2-circuit-air",
+    "dep:p3-fri",
+    "dep:p3-merkle-tree",
+]
 
 [dependencies]
 fc-air = { path = "../fc-air" }
@@ -23,14 +32,20 @@ p3-challenger = "0.9.0-rc.2"
 p3-commit = "0.9.0-rc.2"
 p3-dft = "0.9.0-rc.2"
 p3-field = "0.9.0-rc.2"
+p3-fri = { version = "0.9.0-rc.2", optional = true }
 p3-koala-bear = "0.9.0-rc.2"
 p3-lookup = "0.9.0-rc.2"
 p3-matrix = "0.9.0-rc.2"
 p3-maybe-rayon = "0.9.0-rc.2"
+p3-merkle-tree = { version = "0.9.0-rc.2", optional = true }
 p3-poseidon2 = "0.9.0-rc.2"
 p3-symmetric = "0.9.0-rc.2"
 p3-uni-stark = "0.9.0-rc.2"
 p3-util = "0.9.0-rc.2"
+p3-circuit = { path = "../../../zhabu-hydrogen/target/official-recursion/Plonky3-recursion-3a69ba61f713c8400b14eb3d8f0e52caa13512c7/circuit", features = ["parallel"], optional = true }
+p3-circuit-prover = { path = "../../../zhabu-hydrogen/target/official-recursion/Plonky3-recursion-3a69ba61f713c8400b14eb3d8f0e52caa13512c7/circuit-prover", features = ["parallel"], optional = true }
+p3-recursion = { path = "../../../zhabu-hydrogen/target/official-recursion/Plonky3-recursion-3a69ba61f713c8400b14eb3d8f0e52caa13512c7/recursion", features = ["parallel"], optional = true }
+p3-poseidon2-circuit-air = { path = "../../../zhabu-hydrogen/target/official-recursion/Plonky3-recursion-3a69ba61f713c8400b14eb3d8f0e52caa13512c7/poseidon2-circuit-air", features = ["parallel"], optional = true }
 postcard = { version = "1", features = ["alloc"] }
 serde = { version = "1", features = ["derive"] }
 

@@ -37,7 +37,8 @@ fn usage() -> ! {
          fc-pcd fold-prove --mode <dag8|linear2|linear8|linear32> --out <file>\n  \
          fc-pcd fold-verify --in <file>\n  \
          fc-pcd fold-emit-tampers --in <file> --out-dir <dir>\n  \
-         fc-pcd fold-bench [--single <linear2|linear8|linear32|dag8>]"
+         fc-pcd fold-bench [--single <linear2|linear8|linear32|dag8>]\n  \
+         fc-pcd recurse-exp [--policy <dev|pq100|pq120>] [--children <1|2>]  (requires --features in-circuit-recursion)"
     );
     exit(2);
 }
@@ -695,6 +696,56 @@ fn cmd_fold_bench(args: &[String]) {
     }
 }
 
+#[cfg(feature = "in-circuit-recursion")]
+fn cmd_recurse_exp(args: &[String]) {
+    use fc_pcd::in_circuit_recursion::{RecursionFriPolicy, run_in_circuit_experiment};
+
+    let policy_name = parse_flag(args, "--policy").unwrap_or_else(|| "dev".to_string());
+    let num_children: usize = parse_flag(args, "--children")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(2);
+    let policy = match policy_name.as_str() {
+        "dev" | "dev_fast" => RecursionFriPolicy::dev_fast(),
+        "pq100" | "pq_100" => RecursionFriPolicy::pq_100(),
+        "pq120" | "pq_120" => RecursionFriPolicy::pq_120(),
+        other => {
+            eprintln!("[fc-pcd recurse-exp] unknown --policy '{other}' (use dev|pq100|pq120)");
+            exit(2);
+        }
+    };
+
+    let t_total = Instant::now();
+    let (inner_ms, node) = run_in_circuit_experiment(num_children, policy).unwrap_or_else(|e| {
+        eprintln!("[fc-pcd recurse-exp] ERROR: {e}");
+        exit(1);
+    });
+    let total_ms = t_total.elapsed().as_secs_f64() * 1_000.0;
+    println!(
+        "[fc-pcd recurse-exp] OK policy={} children={} inner_ms={:?} circuit_build_ms={:.1} trace_run_ms={:.1} outer_prove_ms={:.1} outer_verify_ms={:.2} tables={} max_trace_h={} total_ms={:.1}",
+        policy.label,
+        num_children,
+        inner_ms
+            .iter()
+            .map(|v| format!("{v:.1}"))
+            .collect::<Vec<_>>(),
+        node.circuit_build_ms,
+        node.trace_run_ms,
+        node.prove_ms,
+        node.verify_ms,
+        node.num_tables,
+        node.max_trace_height,
+        total_ms
+    );
+}
+
+#[cfg(not(feature = "in-circuit-recursion"))]
+fn cmd_recurse_exp(_args: &[String]) {
+    eprintln!(
+        "[fc-pcd recurse-exp] ERROR: rebuild with `--features in-circuit-recursion` to enable experimental Plonky3 in-circuit recursion."
+    );
+    exit(2);
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
@@ -709,6 +760,7 @@ fn main() {
         "fold-verify" => cmd_fold_verify(&args[2..]),
         "fold-emit-tampers" => cmd_fold_emit_tampers(&args[2..]),
         "fold-bench" => cmd_fold_bench(&args[2..]),
+        "recurse-exp" => cmd_recurse_exp(&args[2..]),
         _ => usage(),
     }
 }

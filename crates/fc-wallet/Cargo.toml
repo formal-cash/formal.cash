@@ -7,6 +7,10 @@ edition = "2021"
 name = "fc_wallet"
 crate-type = ["rlib", "staticlib", "cdylib"]
 
+[features]
+default = []
+in-circuit-recursion = ["fc-pcd/in-circuit-recursion"]
+
 [dependencies]
 fc-air = { path = "../fc-air" }
 fc-boundary = { path = "../fc-boundary" }
