@@ -1,6 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 212 48" fill="none">
   <circle cx="24" cy="24" r="21" fill="#111111"/>
-  <path d="M31.8 13.8C30.6 11.4 28.3 10.6 25.9 11.2C23.2 11.9 22 14.5 21 19.6L18.7 31C17.9 35 16.3 37 13.8 37C12.7 37 11.8 36.5 11.3 35.7" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round"/>
-  <path d="M15.2 22.6H29.4" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round"/>
+  <path d="M13.8 16.4C16.2 13.4 20.8 12.4 25.8 13.3C30.2 14.1 33 13.5 34.8 11.7" stroke="#FFFFFF" stroke-width="2.85" stroke-linecap="round"/>
+  <path d="M24.2 13.6L19.4 33.8C18.6 36.7 16.6 37.7 13.8 36.6" stroke="#FFFFFF" stroke-width="2.85" stroke-linecap="round"/>
+  <path d="M17.2 24.4H29.8" stroke="#FFFFFF" stroke-width="2.65" stroke-linecap="round"/>
   <text x="58" y="31.5" fill="#111111" font-family="-apple-system, BlinkMacSystemFont, Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="24" font-weight="600" letter-spacing="-0.6">formal_cash</text>
 </svg>

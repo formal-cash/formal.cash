@@ -1,6 +1,9 @@
 /**
- * formal_cash Brand System — Encircled Florin / Function (ƒ, U+0192)
- * Primary Black (#111111) + Colored Coins asset tints.
+ * formal_cash Brand System:
+ * - Brand mark / seal: Encircled Fourier (ℱ, U+2131) — referencing the Reed-Solomon /
+ *   Fourier transform at the core of WHIR STARKs.
+ * - Unit notation: Florin (ƒ, U+0192) — native currency prefix for numbers & tickers (ƒ 1,000,000, ƒUSD).
+ * - Palette: Primary Black (#111111) + Colored Coins asset tints.
  */
 
 export const ASSET_COLORS = [
@@ -13,22 +16,26 @@ export const ASSET_COLORS = [
 ];
 
 /**
- * Polished optical Encircled Florin (ƒ) SVG mark.
+ * Polished optical Encircled Fourier (ℱ) SVG mark.
  * Supports `style = "solid"` (mint coin badge) or `"outline"` (hairline ring).
  */
-export function florinMarkSvg({ size = 24, color = "#111111", style = "solid" } = {}) {
+export function fourierMarkSvg({ size = 24, color = "#111111", style = "solid" } = {}) {
   const isSolid = style === "solid";
   const fg = isSolid ? "#FFFFFF" : color;
   const bg = isSolid ? color : "none";
   const stroke = isSolid ? "none" : color;
-  const sw = isSolid ? "0" : "2.2";
+  const sw = isSolid ? "0" : "2.3";
 
   return `<svg width="${size}" height="${size}" viewBox="0 0 48 48" fill="none" aria-hidden="true">
     <circle cx="24" cy="24" r="21" fill="${bg}" stroke="${stroke}" stroke-width="${sw}"/>
-    <path d="M31.6 14.2C30.4 11.9 28.2 11.1 25.9 11.7C23.3 12.4 22.1 14.9 21.1 19.8L18.9 30.8C18.1 34.7 16.5 36.7 14.1 36.7C13 36.7 12.1 36.2 11.6 35.4" stroke="${fg}" stroke-width="3.05" stroke-linecap="round"/>
-    <path d="M15.4 22.7H29.2" stroke="${fg}" stroke-width="2.85" stroke-linecap="round"/>
+    <path d="M13.8 16.4C16.2 13.4 20.8 12.4 25.8 13.3C30.2 14.1 33 13.5 34.8 11.7" stroke="${fg}" stroke-width="2.85" stroke-linecap="round"/>
+    <path d="M24.2 13.6L19.4 33.8C18.6 36.7 16.6 37.7 13.8 36.6" stroke="${fg}" stroke-width="2.85" stroke-linecap="round"/>
+    <path d="M17.2 24.4H29.8" stroke="${fg}" stroke-width="2.65" stroke-linecap="round"/>
   </svg>`;
 }
+
+// Alias preserved for any existing callers
+export const florinMarkSvg = fourierMarkSvg;
 
 export function applyAssetColor(colorObj) {
   document.documentElement.style.setProperty("--asset-accent", colorObj.hex);
