@@ -1543,4 +1543,85 @@ mod tests {
         let expected_json = render_fixture_json(&canonical_tx, &canonical_fee, &canonical_koala);
         assert_eq!(fixture_json, expected_json);
     }
+
+    #[test]
+    fn live_mined_nu8_v6_testnet_opret_fixture_validation() {
+        let fixture_json = include_str!("../../../fixtures/zcash_nu8_testnet_live_opret.json");
+
+        // Extract raw_tx_hex and opret_hex without adding serde/json deps.
+        let extract_str = |key: &str| -> String {
+            let needle = format!("\"{}\": \"", key);
+            let start = fixture_json
+                .find(&needle)
+                .expect("fixture must contain key")
+                + needle.len();
+            let end = fixture_json[start..]
+                .find('"')
+                .expect("closing quote")
+                + start;
+            fixture_json[start..end].to_string()
+        };
+
+        let raw_hex = extract_str("raw_tx_hex");
+        let expected_opret_hex = extract_str("opret_hex");
+        let raw = decode_hex(&raw_hex).expect("valid raw_tx_hex");
+        assert_eq!(raw.len(), 250, "real mined NU8 v6 tx is 250 bytes");
+
+        // Verify Zcash NU8 v6 header, version_group_id, and live testnet consensus_branch_id.
+        let header = u32::from_le_bytes(raw[0..4].try_into().unwrap());
+        let vgid = u32::from_le_bytes(raw[4..8].try_into().unwrap());
+        let branch_id = u32::from_le_bytes(raw[8..12].try_into().unwrap());
+        let expiry_height = u32::from_le_bytes(raw[16..20].try_into().unwrap());
+        assert_eq!(header, 0x8000_0006);
+        assert_eq!(vgid, 0xD884_B698);
+        assert_eq!(branch_id, 0x42E1_3092);
+        assert_eq!(expiry_height, 4_766_067);
+
+        // Parse transparent vin + vout from v6 wire layout and check unique 32B OP_RETURN.
+        let mut cur = 20usize;
+        let n_vin = read_compact_size(&raw, &mut cur).expect("n_vin");
+        assert_eq!(n_vin, 1);
+        cur += 32 + 4; // prevout
+        let sig_len = read_compact_size(&raw, &mut cur).expect("scriptSig len");
+        cur += sig_len + 4; // scriptSig + sequence
+
+        let n_vout = read_compact_size(&raw, &mut cur).expect("n_vout");
+        assert_eq!(n_vout, 2);
+
+        let mut oprets: Vec<[u8; 32]> = Vec::new();
+        for i in 0..n_vout {
+            let value = u64::from_le_bytes(raw[cur..cur + 8].try_into().unwrap());
+            cur += 8;
+            let spk_len = read_compact_size(&raw, &mut cur).expect("scriptPubKey len");
+            let spk = &raw[cur..cur + spk_len];
+            cur += spk_len;
+            if i == 0 {
+                assert_eq!(value, 12_485_000);
+                assert_eq!(spk.len(), 25); // P2PKH carrier change
+            } else {
+                assert_eq!(value, 0);
+                assert_eq!(spk.len(), 34);
+                assert_eq!(spk[0], 0x6a); // OP_RETURN
+                assert_eq!(spk[1], 0x20); // PUSH 32
+                let mut payload = [0u8; 32];
+                payload.copy_from_slice(&spk[2..34]);
+                oprets.push(payload);
+            }
+        }
+        // Empty Sapling (0, 0), empty Orchard (0), empty Ironwood (0).
+        assert_eq!(&raw[cur..], &[0x00, 0x00, 0x00, 0x00]);
+        assert_eq!(oprets.len(), 1);
+        assert_eq!(encode_hex(&oprets[0]), expected_opret_hex);
+
+        // Unpack 32B OP_RETURN via fc-boundary and verify exact MintAir KoalaBear limbs.
+        let unpacked = unpack_koala_root(&oprets[0]).expect("canonical KoalaBear root");
+        assert_eq!(
+            unpacked.limbs,
+            [
+                438598706, 384898116, 1113906314, 859913500, 463047260, 1117608598, 486957685,
+                691332478
+            ]
+        );
+        assert_eq!(pack_koala_root(&unpacked), Some(oprets[0]));
+    }
 }
