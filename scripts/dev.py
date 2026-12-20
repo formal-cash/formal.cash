@@ -84,7 +84,15 @@ def main() -> None:
         )
     elif args.tier == "formal":
         lake = resolve_lake()
-        run(lake, "build", "FormalCash", "Tests.AxiomAudit", "vectors", cwd=ROOT / "formal")
+        run(
+            lake,
+            "build",
+            "FormalCash",
+            "Tests.AxiomAudit",
+            "vectors",
+            "cert_export",
+            cwd=ROOT / "formal",
+        )
         proc = subprocess.run(
             [lake, "--quiet", "exe", "vectors"],
             cwd=ROOT / "formal",
@@ -104,6 +112,17 @@ def main() -> None:
             f"[formal] Verified `lake exe vectors` matches fixtures/lean_vectors.txt "
             f"({len(expected.splitlines())} lines)."
         )
+
+        cert_path = ROOT / "target" / "formal_cash_cert.export"
+        cert_path.parent.mkdir(parents=True, exist_ok=True)
+        run(lake, "--quiet", "exe", "cert_export", str(cert_path), cwd=ROOT / "formal")
+
+        manifest = ROOT / "tools" / "fc-cert-check" / "Cargo.toml"
+        offline_flag = [] if args.online else ["--offline"]
+        run("cargo", "test", *offline_flag, "--manifest-path", str(manifest))
+        run("cargo", "build", "--release", *offline_flag, "--manifest-path", str(manifest))
+        checker_bin = ROOT / "tools" / "fc-cert-check" / "target" / "release" / "fc-cert-check"
+        run(str(checker_bin), str(cert_path))
     elif args.tier == "sim":
         run(
             "cargo",

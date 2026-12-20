@@ -13,3 +13,8 @@ moreLeanArgs = ["-DwarningAsError=true"]
 name = "vectors"
 root = "FormalCash.Spec.Vectors"
 moreLeanArgs = ["-DwarningAsError=true"]
+
+[[lean_exe]]
+name = "cert_export"
+root = "FormalCash.CertExport"
+moreLeanArgs = ["-DwarningAsError=true"]

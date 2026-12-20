@@ -1,0 +1,468 @@
+/-
+  FormalCash/CertExport.lean
+
+  Phase 6.4: Dependency-free Lean 4 `Environment` exporter (`lake exe cert_export`)
+  emitting `nanoda_lib` 3.1.0 NDJSON certificates for all audited Phase 1 + Phase 6
+  `FormalCash` headline theorems and their transitive dependencies (zero external
+  `lean4export` binary required; `import Lean` kept isolated here and NOT in `FormalCash`).
+-/
+
+import Lean
+import FormalCash
+
+namespace FormalCash.CertExport
+
+open Lean
+
+/-! ### Fast O(1) DAG Caching + Exact Structural Key Deduplication -/
+
+/-- Exact `Expr` wrapper using Lean's native C++ `Expr.hash` and `Expr.equal`
+    (preserves binder names & styles, O(1) on pointer-identical DAG nodes). -/
+private structure ExactExpr where
+  expr : Expr
+
+instance : Hashable ExactExpr where
+  hash e := e.expr.hash
+
+instance : BEq ExactExpr where
+  beq a b := Expr.equal a.expr b.expr
+
+/-- Flat key after `mdata` stripping and child interning, preventing any duplicate `ie` lines. -/
+private inductive ExprKey where
+  | bvar (i : Nat)
+  | sort (l : Nat)
+  | const (n : Nat) (ls : List Nat)
+  | app (f a : Nat)
+  | lam (n t b : Nat) (bi : UInt8)
+  | forallE (n t b : Nat) (bi : UInt8)
+  | letE (n t v b : Nat) (nd : Bool)
+  | natLit (v : Nat)
+  | strLit (s : String)
+  | proj (n i s : Nat)
+  deriving BEq, Hashable
+
+private def binderInfoCode : BinderInfo → UInt8
+  | .default => 0
+  | .implicit => 1
+  | .strictImplicit => 2
+  | .instImplicit => 3
+
+/-! ### JSON Formatting Utilities -/
+
+private def hexChar (n : Nat) : Char :=
+  match n with
+  | 0 => '0' | 1 => '1' | 2 => '2' | 3 => '3'
+  | 4 => '4' | 5 => '5' | 6 => '6' | 7 => '7'
+  | 8 => '8' | 9 => '9' | 10 => 'a' | 11 => 'b'
+  | 12 => 'c' | 13 => 'd' | 14 => 'e' | _ => 'f'
+
+private def jsonEscape (s : String) : String := Id.run do
+  let mut out := "\""
+  for c in s.toList do
+    match c with
+    | '"' => out := out ++ "\\\""
+    | '\\' => out := out ++ "\\\\"
+    | '\n' => out := out ++ "\\n"
+    | '\r' => out := out ++ "\\r"
+    | '\t' => out := out ++ "\\t"
+    | _ =>
+      let code := c.toNat
+      if code < 32 then
+        out := out ++ "\\u00" ++ String.ofList [hexChar (code / 16), hexChar (code % 16)]
+      else
+        out := out.push c
+  return out.push '"'
+
+private def jsonNatList (xs : List Nat) : String :=
+  "[" ++ String.intercalate "," (xs.map toString) ++ "]"
+
+private def binderInfoJson : BinderInfo → String
+  | .default => "\"default\""
+  | .implicit => "\"implicit\""
+  | .strictImplicit => "\"strictImplicit\""
+  | .instImplicit => "\"instImplicit\""
+
+private def hintJson : ReducibilityHints → String
+  | .opaque => "\"opaque\""
+  | .abbrev => "\"abbrev\""
+  | .regular n => "{\"regular\":" ++ toString n ++ "}"
+
+private def safetyJson : DefinitionSafety → String
+  | .safe => "\"safe\""
+  | .unsafe => "\"unsafe\""
+  | .partial => "\"partial\""
+
+private def quotKindJson : QuotKind → String
+  | .type => "\"type\""
+  | .ctor => "\"ctor\""
+  | .lift => "\"lift\""
+  | .ind => "\"ind\""
+
+/-! ### Stateful NDJSON Emitter (`nanoda_lib` 3.1.0 wire format) -/
+
+private structure ExportState where
+  env : Environment
+  recMap : NameMap (List RecursorVal)
+  names : Std.HashMap Name Nat := Std.HashMap.emptyWithCapacity 4096
+  nextName : Nat := 1
+  levels : Std.HashMap Level Nat := Std.HashMap.emptyWithCapacity 512
+  nextLevel : Nat := 1
+  rawExprs : Std.HashMap ExactExpr Nat := Std.HashMap.emptyWithCapacity 32768
+  exprKeys : Std.HashMap ExprKey Nat := Std.HashMap.emptyWithCapacity 32768
+  nextExpr : Nat := 0
+  visited : NameHashSet := {}
+  lines : Array String := #[]
+
+private abbrev ExportM := StateT ExportState IO
+
+private def emit (line : String) : ExportM Unit :=
+  modify fun st => { st with lines := st.lines.push line }
+
+private partial def internName (n : Name) : ExportM Nat := do
+  if n.isAnonymous then return 0
+  let st ← get
+  if let some idx := st.names[n]? then
+    return idx
+  match n with
+  | .anonymous => return 0
+  | .str pre s =>
+    let pIdx ← internName pre
+    let idx := (← get).nextName
+    modify fun st => { st with names := st.names.insert n idx, nextName := idx + 1 }
+    emit s!"\{\"in\":{idx},\"str\":\{\"pre\":{pIdx},\"str\":{jsonEscape s}}}"
+    return idx
+  | .num pre i =>
+    let pIdx ← internName pre
+    let idx := (← get).nextName
+    modify fun st => { st with names := st.names.insert n idx, nextName := idx + 1 }
+    emit s!"\{\"in\":{idx},\"num\":\{\"pre\":{pIdx},\"i\":{i}}}"
+    return idx
+
+private partial def internLevel (l : Level) : ExportM Nat := do
+  if l.isZero then return 0
+  let st ← get
+  if let some idx := st.levels[l]? then
+    return idx
+  let line ← match l with
+    | .zero => return 0
+    | .succ p =>
+      let pIdx ← internLevel p
+      pure fun idx => s!"\{\"il\":{idx},\"succ\":{pIdx}}"
+    | .max a b =>
+      let aIdx ← internLevel a
+      let bIdx ← internLevel b
+      pure fun idx => s!"\{\"il\":{idx},\"max\":[{aIdx},{bIdx}]}"
+    | .imax a b =>
+      let aIdx ← internLevel a
+      let bIdx ← internLevel b
+      pure fun idx => s!"\{\"il\":{idx},\"imax\":[{aIdx},{bIdx}]}"
+    | .param n =>
+      let nIdx ← internName n
+      pure fun idx => s!"\{\"il\":{idx},\"param\":{nIdx}}"
+    | .mvar n =>
+      throw <| IO.userError s!"Cannot export universe metavariable {n.name}"
+  let idx := (← get).nextLevel
+  modify fun st => { st with levels := st.levels.insert l idx, nextLevel := idx + 1 }
+  emit (line idx)
+  return idx
+
+private partial def stripMData : Expr → Expr
+  | .mdata _ e => stripMData e
+  | e => e
+
+private partial def internExpr (raw : Expr) : ExportM Nat := do
+  let rawKey : ExactExpr := ⟨raw⟩
+  if let some idx := (← get).rawExprs[rawKey]? then
+    return idx
+  let e := stripMData raw
+  let (ekey, mkLine) : ExprKey × (Nat → String) ← match e with
+    | .bvar i => pure (.bvar i, fun idx => s!"\{\"ie\":{idx},\"bvar\":{i}}")
+    | .sort l =>
+      let lIdx ← internLevel l
+      pure (.sort lIdx, fun idx => s!"\{\"ie\":{idx},\"sort\":{lIdx}}")
+    | .const n ls =>
+      let nIdx ← internName n
+      let lIdxs ← ls.mapM internLevel
+      pure (.const nIdx lIdxs,
+        fun idx => s!"\{\"ie\":{idx},\"const\":\{\"name\":{nIdx},\"us\":{jsonNatList lIdxs}}}")
+    | .app f a =>
+      let fIdx ← internExpr f
+      let aIdx ← internExpr a
+      pure (.app fIdx aIdx, fun idx => s!"\{\"ie\":{idx},\"app\":\{\"fn\":{fIdx},\"arg\":{aIdx}}}")
+    | .lam n ty body bi =>
+      let nIdx ← internName n
+      let tIdx ← internExpr ty
+      let bIdx ← internExpr body
+      pure (.lam nIdx tIdx bIdx (binderInfoCode bi), fun idx =>
+        s!"\{\"ie\":{idx},\"lam\":\{\"name\":{nIdx},\"type\":{tIdx},\"body\":{bIdx},\"binderInfo\":{binderInfoJson bi}}}")
+    | .forallE n ty body bi =>
+      let nIdx ← internName n
+      let tIdx ← internExpr ty
+      let bIdx ← internExpr body
+      pure (.forallE nIdx tIdx bIdx (binderInfoCode bi), fun idx =>
+        s!"\{\"ie\":{idx},\"forallE\":\{\"name\":{nIdx},\"type\":{tIdx},\"body\":{bIdx},\"binderInfo\":{binderInfoJson bi}}}")
+    | .letE n ty val body nd =>
+      let nIdx ← internName n
+      let tIdx ← internExpr ty
+      let vIdx ← internExpr val
+      let bIdx ← internExpr body
+      let ndStr := if nd then "true" else "false"
+      pure (.letE nIdx tIdx vIdx bIdx nd, fun idx =>
+        s!"\{\"ie\":{idx},\"letE\":\{\"name\":{nIdx},\"type\":{tIdx},\"value\":{vIdx},\"body\":{bIdx},\"nondep\":{ndStr}}}")
+    | .lit (.natVal v) =>
+      pure (.natLit v, fun idx => s!"\{\"ie\":{idx},\"natVal\":{jsonEscape (toString v)}}")
+    | .lit (.strVal s) =>
+      pure (.strLit s, fun idx => s!"\{\"ie\":{idx},\"strVal\":{jsonEscape s}}")
+    | .proj n i s =>
+      let nIdx ← internName n
+      let sIdx ← internExpr s
+      pure (.proj nIdx i sIdx,
+        fun idx => s!"\{\"ie\":{idx},\"proj\":\{\"typeName\":{nIdx},\"idx\":{i},\"struct\":{sIdx}}}")
+    | .fvar id => throw <| IO.userError s!"Cannot export free variable {id.name}"
+    | .mvar id => throw <| IO.userError s!"Cannot export metavariable {id.name}"
+    | .mdata _ _ => throw <| IO.userError "unreachable mdata after stripMData"
+  if let some idx := (← get).exprKeys[ekey]? then
+    modify fun st => { st with rawExprs := st.rawExprs.insert rawKey idx }
+    return idx
+  let idx := (← get).nextExpr
+  modify fun st =>
+    { st with
+      rawExprs := st.rawExprs.insert rawKey idx
+      exprKeys := st.exprKeys.insert ekey idx
+      nextExpr := idx + 1 }
+  emit (mkLine idx)
+  return idx
+
+/-! ### Declaration Topological DFS & Mutual Inductive Block Handling -/
+
+private def internUparams (ps : List Name) : ExportM (List Nat) :=
+  ps.mapM fun p => do
+    let nIdx ← internName p
+    let _ ← internLevel (.param p)
+    return nIdx
+
+private def collectExprConsts (e : Expr) : Array Name := Id.run do
+  let mut acc : Array Name := #[]
+  let mut seen : NameHashSet := {}
+  for c in e.getUsedConstants do
+    if !seen.contains c then
+      seen := seen.insert c
+      acc := acc.push c
+  return acc
+
+private def emitInductiveBlock (allNames : List Name) : ExportM (List Name × String) := do
+  let st ← get
+  let mut indVals : Array InductiveVal := #[]
+  let mut ctorVals : Array ConstructorVal := #[]
+  let mut memberSet : NameHashSet := {}
+  for indName in allNames do
+    memberSet := memberSet.insert indName
+    let some (.inductInfo iv) := st.env.find? indName
+      | throw <| IO.userError s!"Missing InductiveVal for {indName}"
+    indVals := indVals.push iv
+    for cName in iv.ctors do
+      memberSet := memberSet.insert cName
+      let some (.ctorInfo cv) := st.env.find? cName
+        | throw <| IO.userError s!"Missing ConstructorVal for {cName}"
+      ctorVals := ctorVals.push cv
+  let rep := allNames.head!
+  let recs := (st.recMap.find? rep).getD []
+  for rv in recs do
+    memberSet := memberSet.insert rv.name
+  -- Mark all members visited before checking dependencies
+  modify fun s =>
+    let v := memberSet.fold (fun acc nm => acc.insert nm) s.visited
+    { s with visited := v }
+  let mut extDeps : Array Name := #[]
+  for iv in indVals do
+    for c in collectExprConsts iv.type do
+      if !memberSet.contains c then extDeps := extDeps.push c
+  for cv in ctorVals do
+    for c in collectExprConsts cv.type do
+      if !memberSet.contains c then extDeps := extDeps.push c
+  for rv in recs do
+    for c in collectExprConsts rv.type do
+      if !memberSet.contains c then extDeps := extDeps.push c
+    for rule in rv.rules do
+      for c in collectExprConsts rule.rhs do
+        if !memberSet.contains c then extDeps := extDeps.push c
+  return (extDeps.toList, "")
+
+private def serializeInductiveBlock (allNames : List Name) : ExportM String := do
+  let st ← get
+  let mut typesJson : Array String := #[]
+  let mut ctorsJson : Array String := #[]
+  let mut recsJson : Array String := #[]
+  for indName in allNames do
+    let some (.inductInfo iv) := st.env.find? indName
+      | throw <| IO.userError s!"Missing InductiveVal {indName}"
+    let nm ← internName iv.name
+    let ups ← internUparams iv.levelParams
+    let ty ← internExpr iv.type
+    let allIds ← iv.all.mapM internName
+    let ctorIds ← iv.ctors.mapM internName
+    typesJson := typesJson.push
+      s!"\{\"name\":{nm},\"levelParams\":{jsonNatList ups},\"type\":{ty},\"all\":{jsonNatList allIds},\"ctors\":{jsonNatList ctorIds},\"isRec\":{iv.isRec},\"isReflexive\":{iv.isReflexive},\"numIndices\":{iv.numIndices},\"numNested\":{iv.numNested},\"numParams\":{iv.numParams},\"isUnsafe\":{iv.isUnsafe}}"
+    for cName in iv.ctors do
+      let some (.ctorInfo cv) := st.env.find? cName
+        | throw <| IO.userError s!"Missing ConstructorVal {cName}"
+      let cnm ← internName cv.name
+      let cups ← internUparams cv.levelParams
+      let cty ← internExpr cv.type
+      let indId ← internName cv.induct
+      ctorsJson := ctorsJson.push
+        s!"\{\"name\":{cnm},\"levelParams\":{jsonNatList cups},\"type\":{cty},\"isUnsafe\":{cv.isUnsafe},\"cidx\":{cv.cidx},\"numParams\":{cv.numParams},\"numFields\":{cv.numFields},\"induct\":{indId}}"
+  let recs := (st.recMap.find? allNames.head!).getD []
+  for rv in recs do
+    let rnm ← internName rv.name
+    let rups ← internUparams rv.levelParams
+    let rty ← internExpr rv.type
+    let allIds ← rv.all.mapM internName
+    let mut rulesJson : Array String := #[]
+    for rule in rv.rules do
+      let cId ← internName rule.ctor
+      let rhsId ← internExpr rule.rhs
+      rulesJson := rulesJson.push s!"\{\"ctor\":{cId},\"nfields\":{rule.nfields},\"rhs\":{rhsId}}"
+    let rulesArr := "[" ++ String.intercalate "," rulesJson.toList ++ "]"
+    recsJson := recsJson.push
+      s!"\{\"name\":{rnm},\"levelParams\":{jsonNatList rups},\"type\":{rty},\"isUnsafe\":{rv.isUnsafe},\"numParams\":{rv.numParams},\"numIndices\":{rv.numIndices},\"numMotives\":{rv.numMotives},\"numMinors\":{rv.numMinors},\"rules\":{rulesArr},\"all\":{jsonNatList allIds},\"k\":{rv.k}}"
+  let ts := "[" ++ String.intercalate "," typesJson.toList ++ "]"
+  let cs := "[" ++ String.intercalate "," ctorsJson.toList ++ "]"
+  let rs := "[" ++ String.intercalate "," recsJson.toList ++ "]"
+  return s!"\{\"inductive\":\{\"types\":{ts},\"ctors\":{cs},\"recs\":{rs}}}"
+
+private partial def visitConst (n : Name) : ExportM Unit := do
+  if (← get).visited.contains n then return
+  let some ci := (← get).env.find? n
+    | throw <| IO.userError s!"Declaration not found in environment: {n}"
+  match ci with
+  | .inductInfo iv =>
+    let (extDeps, _) ← emitInductiveBlock iv.all
+    for d in extDeps do visitConst d
+    emit (← serializeInductiveBlock iv.all)
+  | .ctorInfo cv =>
+    let some (.inductInfo iv) := (← get).env.find? cv.induct
+      | throw <| IO.userError s!"Missing parent inductive {cv.induct}"
+    let (extDeps, _) ← emitInductiveBlock iv.all
+    for d in extDeps do visitConst d
+    emit (← serializeInductiveBlock iv.all)
+  | .recInfo rv =>
+    let (extDeps, _) ← emitInductiveBlock rv.all
+    for d in extDeps do visitConst d
+    emit (← serializeInductiveBlock rv.all)
+  | .quotInfo qv =>
+    modify fun s => { s with visited := s.visited.insert n }
+    visitConst ``Eq
+    if qv.name != ``Quot then
+      visitConst ``Quot
+    if qv.name == ``Quot.lift || qv.name == ``Quot.ind then
+      visitConst ``Quot.mk
+    for d in collectExprConsts qv.type do visitConst d
+    let nm ← internName qv.name
+    let ups ← internUparams qv.levelParams
+    let ty ← internExpr qv.type
+    emit s!"\{\"quot\":\{\"name\":{nm},\"levelParams\":{jsonNatList ups},\"type\":{ty},\"kind\":{quotKindJson qv.kind}}}"
+  | .axiomInfo av =>
+    modify fun s => { s with visited := s.visited.insert n }
+    for d in collectExprConsts av.type do visitConst d
+    let nm ← internName av.name
+    let ups ← internUparams av.levelParams
+    let ty ← internExpr av.type
+    emit s!"\{\"axiom\":\{\"name\":{nm},\"levelParams\":{jsonNatList ups},\"type\":{ty},\"isUnsafe\":{av.isUnsafe}}}"
+  | .defnInfo dv =>
+    modify fun s => { s with visited := s.visited.insert n }
+    for d in collectExprConsts dv.type do visitConst d
+    for d in collectExprConsts dv.value do visitConst d
+    let nm ← internName dv.name
+    let ups ← internUparams dv.levelParams
+    let ty ← internExpr dv.type
+    let val ← internExpr dv.value
+    emit s!"\{\"def\":\{\"name\":{nm},\"levelParams\":{jsonNatList ups},\"type\":{ty},\"value\":{val},\"hints\":{hintJson dv.hints},\"safety\":{safetyJson dv.safety}}}"
+  | .thmInfo tv =>
+    modify fun s => { s with visited := s.visited.insert n }
+    for d in collectExprConsts tv.type do visitConst d
+    for d in collectExprConsts tv.value do visitConst d
+    let nm ← internName tv.name
+    let ups ← internUparams tv.levelParams
+    let ty ← internExpr tv.type
+    let val ← internExpr tv.value
+    emit s!"\{\"thm\":\{\"name\":{nm},\"levelParams\":{jsonNatList ups},\"type\":{ty},\"value\":{val}}}"
+  | .opaqueInfo ov =>
+    modify fun s => { s with visited := s.visited.insert n }
+    for d in collectExprConsts ov.type do visitConst d
+    for d in collectExprConsts ov.value do visitConst d
+    let nm ← internName ov.name
+    let ups ← internUparams ov.levelParams
+    let ty ← internExpr ov.type
+    let val ← internExpr ov.value
+    emit s!"\{\"opaque\":\{\"name\":{nm},\"levelParams\":{jsonNatList ups},\"type\":{ty},\"value\":{val},\"isUnsafe\":{ov.isUnsafe}}}"
+
+private def buildRecMap (env : Environment) : NameMap (List RecursorVal) :=
+  env.constants.fold (init := {}) fun acc _ ci =>
+    match ci with
+    | .recInfo rv =>
+      match rv.all.head? with
+      | some rep =>
+        let prev := (acc.find? rep).getD []
+        acc.insert rep (rv :: prev)
+      | none => acc
+    | _ => acc
+
+/-- All 32 audited Phase 1 + Phase 6 `FormalCash` headline theorems exported for `nanoda_lib`. -/
+def headlineTargets : List Name :=
+  [ `FormalCash.HashCall.encode_injective
+  , `FormalCash.HashCall.encode_domain_disjoint
+  , `FormalCash.Spec.packKoalaRoot_unpack_roundtrip
+  , `FormalCash.Spec.unpackKoalaRoot_pack_roundtrip
+  , `FormalCash.Proofs.vesting_locked_before_cliff
+  , `FormalCash.Proofs.vesting_no_multi_input_drain
+  , `FormalCash.Proofs.htlc_no_refund_before_timeout
+  , `FormalCash.Proofs.mint_chain_respects_cap
+  , `FormalCash.Proofs.mint_chain_no_fork
+  , `FormalCash.Proofs.dag_conservation
+  , `FormalCash.Proofs.dag_no_double_spend
+  , `FormalCash.Proofs.dag_no_equivocating_transitions
+  , `FormalCash.AirBridge.koalabear_dvd_mul
+  , `FormalCash.AirBridge.u64AddNoOverflow
+  , `FormalCash.AirBridge.u64Conservation
+  , `FormalCash.AirBridge.u128MulAdd_eq
+  , `FormalCash.AirBridge.transfer_air_refines_conservation
+  , `FormalCash.AirBridge.transfer_air_distinct_input_seals
+  , `FormalCash.AirBridge.transfer_air_pq_carrier_enforced
+  , `FormalCash.AirBridge.mint_air_refines_cap_and_nonce
+  , `FormalCash.AirBridge.policy_air_vesting_before_cliff_no_drain
+  , `FormalCash.AirBridge.policy_air_vesting_linear_bound
+  , `FormalCash.AirBridge.policy_air_vesting_linear_matches_spec
+  , `FormalCash.AirBridge.policy_air_htlc_soundness
+  , `FormalCash.AirBridge.fold_air_refines_dag_invariants
+  , `FormalCash.AirBridge.boundary_valid_carrier_output_equiv
+  , `FormalCash.AirBridge.boundary_extract_unique_opret_equiv
+  , `FormalCash.AirBridge.boundary_pack_koala_root_equiv
+  , `FormalCash.AirBridge.boundary_unpack_koala_root_equiv
+  , `FormalCash.AirBridge.boundary_bytes_lt_equiv
+  , `FormalCash.AirBridge.boundary_is_sorted_unique_equiv
+  , `FormalCash.AirBridge.boundary_verify_merkle_proof_equiv
+  ]
+
+def exportCert (outPath : System.FilePath) : IO Unit := do
+  initSearchPath (← findSysroot)
+  let env ← importModules #[{ module := `FormalCash }] {}
+  let metaLine :=
+    s!"\{\"meta\":\{\"exporter\":\{\"name\":\"formal_cash_cert_export\",\"version\":\"3.1.0\"},\"format\":\{\"version\":\"3.1.0\"},\"lean\":\{\"githash\":{jsonEscape Lean.githash},\"version\":{jsonEscape Lean.versionString}}}}"
+  let initState : ExportState :=
+    { env := env, recMap := buildRecMap env, lines := #[metaLine] }
+  let (_, finalState) ← (do
+    for t in headlineTargets do
+      visitConst t).run initState
+  if let some parent := outPath.parent then
+    IO.FS.createDirAll parent
+  IO.FS.writeFile outPath (String.intercalate "\n" finalState.lines.toList ++ "\n")
+  IO.println s!"Exported {headlineTargets.length} headline theorems ({finalState.visited.size} declarations, {finalState.lines.size} NDJSON lines) to {outPath}"
+
+end FormalCash.CertExport
+
+def main (args : List String) : IO Unit := do
+  let outPath : System.FilePath := match args with
+    | p :: _ => ⟨p⟩
+    | [] => ⟨"../target/formal_cash_cert.export"⟩
+  FormalCash.CertExport.exportCert outPath

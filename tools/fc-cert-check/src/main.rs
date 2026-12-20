@@ -1,0 +1,167 @@
+use nanoda_lib::env::Declar;
+use nanoda_lib::pretty_printer::PpOptions;
+use nanoda_lib::util::Config;
+use std::path::PathBuf;
+use std::time::Instant;
+
+const HEADLINE_THEOREMS: &[&str] = &[
+    "FormalCash.HashCall.encode_injective",
+    "FormalCash.HashCall.encode_domain_disjoint",
+    "FormalCash.Spec.packKoalaRoot_unpack_roundtrip",
+    "FormalCash.Spec.unpackKoalaRoot_pack_roundtrip",
+    "FormalCash.Proofs.vesting_locked_before_cliff",
+    "FormalCash.Proofs.vesting_no_multi_input_drain",
+    "FormalCash.Proofs.htlc_no_refund_before_timeout",
+    "FormalCash.Proofs.mint_chain_respects_cap",
+    "FormalCash.Proofs.mint_chain_no_fork",
+    "FormalCash.Proofs.dag_conservation",
+    "FormalCash.Proofs.dag_no_double_spend",
+    "FormalCash.Proofs.dag_no_equivocating_transitions",
+    "FormalCash.AirBridge.koalabear_dvd_mul",
+    "FormalCash.AirBridge.u64AddNoOverflow",
+    "FormalCash.AirBridge.u64Conservation",
+    "FormalCash.AirBridge.u128MulAdd_eq",
+    "FormalCash.AirBridge.transfer_air_refines_conservation",
+    "FormalCash.AirBridge.transfer_air_distinct_input_seals",
+    "FormalCash.AirBridge.transfer_air_pq_carrier_enforced",
+    "FormalCash.AirBridge.mint_air_refines_cap_and_nonce",
+    "FormalCash.AirBridge.policy_air_vesting_before_cliff_no_drain",
+    "FormalCash.AirBridge.policy_air_vesting_linear_bound",
+    "FormalCash.AirBridge.policy_air_vesting_linear_matches_spec",
+    "FormalCash.AirBridge.policy_air_htlc_soundness",
+    "FormalCash.AirBridge.fold_air_refines_dag_invariants",
+    "FormalCash.AirBridge.boundary_valid_carrier_output_equiv",
+    "FormalCash.AirBridge.boundary_extract_unique_opret_equiv",
+    "FormalCash.AirBridge.boundary_pack_koala_root_equiv",
+    "FormalCash.AirBridge.boundary_unpack_koala_root_equiv",
+    "FormalCash.AirBridge.boundary_bytes_lt_equiv",
+    "FormalCash.AirBridge.boundary_is_sorted_unique_equiv",
+    "FormalCash.AirBridge.boundary_verify_merkle_proof_equiv",
+];
+
+fn permitted_axioms() -> Vec<String> {
+    vec![
+        "propext".to_string(),
+        "Quot.sound".to_string(),
+        "Classical.choice".to_string(),
+    ]
+}
+
+fn check_certificate(export_path: PathBuf) -> Result<(usize, usize, usize, Vec<String>), String> {
+    let cfg = Config {
+        export_file_path: Some(export_path.clone()),
+        use_stdin: false,
+        permitted_axioms: Some(permitted_axioms()),
+        unpermitted_axiom_hard_error: true,
+        num_threads: 4,
+        stack_size_bytes: 32 * 1024 * 1024,
+        nat_extension: true,
+        string_extension: true,
+        pp_declars: Some(HEADLINE_THEOREMS.iter().map(|s| (*s).to_string()).collect()),
+        unknown_pp_declar_hard_error: true,
+        pp_options: PpOptions::default(),
+        pp_output_path: None,
+        pp_to_stdout: false,
+        print_success_message: false,
+        print_axioms: false,
+        unsafe_permit_all_axioms: false,
+    };
+
+    let (export_file, skipped) = cfg
+        .to_export_file()
+        .map_err(|e| format!("Failed to parse {}: {e}", export_path.display()))?;
+
+    if !skipped.is_empty() {
+        return Err(format!("Unexpected skipped axioms: {skipped:?}"));
+    }
+
+    // Run nanoda_lib's independent Rust Lean 4 kernel typechecker over all exported declarations.
+    export_file.check_all_declars();
+
+    // Inspect admitted axioms directly in export_file.declars.
+    let mut theorem_count = 0usize;
+    let mut admitted_axioms = Vec::new();
+    export_file.with_ctx(|ctx| {
+        for (name_ptr, declar) in &export_file.declars {
+            match declar {
+                Declar::Axiom { .. } => {
+                    admitted_axioms.push(format!("{:?}", ctx.debug_print(*name_ptr)));
+                }
+                Declar::Theorem { .. } => {
+                    theorem_count += 1;
+                }
+                _ => {}
+            }
+        }
+    });
+
+    Ok((
+        export_file.declars.len(),
+        theorem_count,
+        HEADLINE_THEOREMS.len(),
+        admitted_axioms,
+    ))
+}
+
+fn main() {
+    let arg = std::env::args().nth(1);
+    let export_path = match arg {
+        Some(p) => PathBuf::from(p),
+        None => PathBuf::from("target/formal_cash_cert.export"),
+    };
+    let t0 = Instant::now();
+    match check_certificate(export_path.clone()) {
+        Ok((decl_count, thm_count, headline_count, axioms)) => {
+            let elapsed = t0.elapsed().as_secs_f64();
+            println!(
+                "[nanoda_lib] OK: verified {decl_count} declarations ({thm_count} theorems, all {headline_count} headline theorems present) in {elapsed:.3}s"
+            );
+            println!("[nanoda_lib] Admitted axioms: {axioms:?}");
+        }
+        Err(err) => {
+            eprintln!("[nanoda_lib] ERROR: {err}");
+            std::process::exit(1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn rejects_unpermitted_sorry_axiom() {
+        let dir = std::env::temp_dir();
+        let path = dir.join("fc_cert_check_sorry_test.export");
+        let ndjson = concat!(
+            "{\"meta\":{\"exporter\":{\"name\":\"test\",\"version\":\"3.1.0\"},\"format\":{\"version\":\"3.1.0\"},\"lean\":{\"githash\":\"0000\",\"version\":\"4.36.0\"}}}\n",
+            "{\"in\":1,\"str\":{\"pre\":0,\"str\":\"sorryAx\"}}\n",
+            "{\"ie\":0,\"sort\":0}\n",
+            "{\"axiom\":{\"name\":1,\"levelParams\":[],\"type\":0,\"isUnsafe\":false}}\n",
+        );
+        let mut f = std::fs::File::create(&path).unwrap();
+        f.write_all(ndjson.as_bytes()).unwrap();
+        let cfg = Config {
+            export_file_path: Some(path.clone()),
+            use_stdin: false,
+            permitted_axioms: Some(permitted_axioms()),
+            unpermitted_axiom_hard_error: true,
+            num_threads: 1,
+            stack_size_bytes: 8 * 1024 * 1024,
+            nat_extension: true,
+            string_extension: true,
+            pp_declars: None,
+            unknown_pp_declar_hard_error: false,
+            pp_options: PpOptions::default(),
+            pp_output_path: None,
+            pp_to_stdout: false,
+            print_success_message: false,
+            print_axioms: false,
+            unsafe_permit_all_axioms: false,
+        };
+        let res = cfg.to_export_file();
+        let _ = std::fs::remove_file(&path);
+        assert!(res.is_err(), "nanoda_lib must reject sorryAx!");
+    }
+}

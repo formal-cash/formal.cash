@@ -15,11 +15,13 @@
 import FormalCash.HashCall
 import FormalCash.Spec.ZcashV7
 import FormalCash.Spec.Policy
+import FormalCash.AirBridge.ExportedSpecs
 
 namespace FormalCash.Spec.Vectors
 
 open FormalCash
 open FormalCash.Spec
+open FormalCash.AirBridge
 
 /-! ### Pure 256-bit Deterministic Sponge Hash (matches `fc_boundary::pure_hash`) -/
 
@@ -387,6 +389,10 @@ def generateLines : List String := Id.run do
     let v := vestedAmount 100 200 1000 height
     let u := unvestedAmount 100 200 1000 height
     lines := lines ++ [s!"VESTING_MATH|100|200|1000|{height}|{v}|{u}"]
+
+  -- 7. Exported AIR metadata parity vectors (cross-checked in fc-air)
+  for m in allAirSpecs do
+    lines := lines ++ [formatAirSpecLine m]
 
   return lines
 

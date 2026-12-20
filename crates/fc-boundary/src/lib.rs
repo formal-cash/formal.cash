@@ -1277,8 +1277,8 @@ mod tests {
                     );
                     checked_lines += 1;
                 }
-                // Cross-checked in `fc-csv` differential test as well
-                "POLICY_ENCODE" | "VESTING_MATH" => {}
+                // Cross-checked in `fc-csv` and `fc-air` differential tests as well
+                "POLICY_ENCODE" | "VESTING_MATH" | "AIR_SPEC" => {}
                 other => panic!("unexpected vector type: {other}"),
             }
         }

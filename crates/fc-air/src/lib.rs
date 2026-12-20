@@ -688,4 +688,72 @@ mod tests {
         bad_pub_depth[fold::FOLD_PUB_CUR_DEPTH] = Kb::ONE; // claim depth=1 instead of 2
         assert!(verify_step_air(&FoldAir, &l.trace, &bad_pub_depth).is_err());
     }
+
+    #[test]
+    fn exported_air_specs_match_fixtures_and_lean_vectors() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..");
+        let specs = [
+            ("transfer_air.json", export_air_spec(&TransferAir)),
+            ("mint_air.json", export_air_spec(&MintAir)),
+            ("policy_air.json", export_air_spec(&PolicyAir)),
+            ("fold_air.json", export_air_spec(&FoldAir)),
+        ];
+
+        let mut expected_meta = String::from(
+            "-- Auto-generated deterministic Lean 4 AIR metadata snapshot (fc-sim export-air)\n",
+        );
+        for (idx, (filename, spec)) in specs.iter().enumerate() {
+            let json_path = root.join("fixtures").join("air_specs").join(filename);
+            let on_disk = std::fs::read_to_string(&json_path)
+                .unwrap_or_else(|e| panic!("missing {}: {e}", json_path.display()));
+            assert_eq!(on_disk, spec.to_json(), "{filename} drifted from export_air_spec");
+            if idx > 0 {
+                expected_meta.push('\n');
+            } else {
+                expected_meta.push('\n');
+            }
+            expected_meta.push_str(&spec.to_lean_metadata());
+        }
+        let meta_path = root.join("fixtures").join("air_specs").join("air_metadata.lean");
+        let meta_disk = std::fs::read_to_string(&meta_path)
+            .unwrap_or_else(|e| panic!("missing {}: {e}", meta_path.display()));
+        assert_eq!(meta_disk, expected_meta, "air_metadata.lean drifted");
+
+        let vec_path = root.join("fixtures").join("lean_vectors.txt");
+        let vectors = std::fs::read_to_string(&vec_path)
+            .unwrap_or_else(|e| panic!("missing {}: {e}", vec_path.display()));
+        let mut seen = [false; 4];
+        for line in vectors.lines() {
+            if let Some(rest) = line.strip_prefix("AIR_SPEC|") {
+                let cols: Vec<&str> = rest.split('|').collect();
+                assert_eq!(cols.len(), 10, "malformed AIR_SPEC line: {line}");
+                let idx = match cols[0] {
+                    "TransferAir" => 0,
+                    "MintAir" => 1,
+                    "PolicyAir" => 2,
+                    "FoldAir" => 3,
+                    other => panic!("unexpected AIR_SPEC name {other}"),
+                };
+                let spec = &specs[idx].1;
+                let expected_line = format!(
+                    "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                    spec.name,
+                    spec.field_prime,
+                    spec.height,
+                    spec.main_width,
+                    spec.prep_width,
+                    spec.public_width,
+                    spec.constraints.len(),
+                    spec.bus_interactions.len(),
+                    spec.max_degree,
+                    spec.ops.len(),
+                );
+                assert_eq!(rest, expected_line, "Lean AIR_SPEC mismatch for {}", spec.name);
+                seen[idx] = true;
+            }
+        }
+        assert!(seen.iter().all(|&b| b), "all 4 AIR_SPEC lines must be present in lean_vectors.txt");
+    }
 }

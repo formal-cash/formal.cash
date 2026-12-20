@@ -2,12 +2,14 @@ use std::env;
 use std::process;
 use std::time::Instant;
 
+use fc_air::{FoldAir, MintAir, PolicyAir, TransferAir, export_air_spec};
 use fc_sim::{DEFAULT_FUZZ_ITERS, DEFAULT_FUZZ_SEED, FuzzConfig, run_check_constraints, run_fuzz};
 
 fn print_usage() {
     eprintln!("usage:");
     eprintln!("  fc-sim check-constraints");
     eprintln!("  fc-sim fuzz [--iters <N>] [--seed <S>]");
+    eprintln!("  fc-sim export-air [--out-dir <DIR>]");
 }
 
 fn parse_usize_flag(flag: &str, raw: Option<String>) -> usize {
@@ -141,6 +143,57 @@ fn main() {
                 rep.policy_iters,
                 rep.fold_iters,
                 secs
+            );
+        }
+        Some("export-air") => {
+            let mut out_dir = String::from("fixtures/air_specs");
+            while let Some(arg) = args.next() {
+                if arg == "--out-dir" {
+                    let Some(dir) = args.next() else {
+                        eprintln!("missing value for --out-dir");
+                        print_usage();
+                        process::exit(2);
+                    };
+                    out_dir = dir;
+                } else if let Some(val) = arg.strip_prefix("--out-dir=") {
+                    out_dir = val.to_string();
+                } else {
+                    eprintln!("unknown export-air flag: {arg}");
+                    print_usage();
+                    process::exit(2);
+                }
+            }
+            let dir_path = std::path::Path::new(&out_dir);
+            if let Err(e) = std::fs::create_dir_all(dir_path) {
+                eprintln!("failed to create {}: {e}", dir_path.display());
+                process::exit(1);
+            }
+            let specs = [
+                ("transfer_air.json", export_air_spec(&TransferAir)),
+                ("mint_air.json", export_air_spec(&MintAir)),
+                ("policy_air.json", export_air_spec(&PolicyAir)),
+                ("fold_air.json", export_air_spec(&FoldAir)),
+            ];
+            let mut combined_lean = String::from(
+                "-- Auto-generated deterministic Lean 4 AIR metadata snapshot (fc-sim export-air)\n",
+            );
+            for (filename, spec) in &specs {
+                let path = dir_path.join(filename);
+                if let Err(e) = std::fs::write(&path, spec.to_json()) {
+                    eprintln!("failed to write {}: {e}", path.display());
+                    process::exit(1);
+                }
+                combined_lean.push('\n');
+                combined_lean.push_str(&spec.to_lean_metadata());
+            }
+            let meta_path = dir_path.join("air_metadata.lean");
+            if let Err(e) = std::fs::write(&meta_path, combined_lean) {
+                eprintln!("failed to write {}: {e}", meta_path.display());
+                process::exit(1);
+            }
+            println!(
+                "fc-sim export-air: exported 4 AIR specs (TransferAir, MintAir, PolicyAir, FoldAir) + air_metadata.lean to {}",
+                dir_path.display()
             );
         }
         Some(other) => {
