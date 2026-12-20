@@ -1,10 +1,10 @@
 <p align="left">
   <a href="https://formal.cash/">
-    <img src="assets/lockup.svg" alt="formal_cash" width="220" />
+    <img src="assets/lockup.svg" alt="formal.cash" width="220" />
   </a>
 </p>
 
-# formal_cash
+# formal.cash
 
 **Shielded bearer notes on Zcash, formally verified.**
 
@@ -17,7 +17,7 @@ Issue colored digital bearer notes and pass them directly between wallets. Only 
 ## How It Works
 
 <p align="center">
-  <img src="assets/architecture.svg" alt="How a formal_cash Bearer Note Works: Seal on Zcash, Hand Off Off-Chain, Verify Locally" width="100%" />
+  <img src="assets/architecture.svg" alt="How a formal.cash Bearer Note Works: Seal on Zcash, Hand Off Off-Chain, Verify Locally" width="100%" />
 </p>
 
 1. **Seal on Zcash (Public L1):** Eight 31-bit KoalaBear field limbs pack bijectively into one opaque 32-byte Zcash NU8 `OP_RETURN` — zero SHA-256 in-circuit and zero amounts, note colors, or addresses on-chain. Confirmed live on Zcash NU8 testnet at block `4,766,028` (`250 B` tx `cb160de7…5e23`).
