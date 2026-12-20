@@ -32,6 +32,17 @@ def resolve_lake() -> str:
     return "lake"
 
 
+def resolve_tool(name: str) -> str | None:
+    """Locate an external binary (e.g. `wasm-opt`, `node`) on PATH or `/opt/homebrew/bin`."""
+    found = shutil.which(name)
+    if found:
+        return found
+    brew_bin = Path("/opt/homebrew/bin") / name
+    if brew_bin.exists():
+        return str(brew_bin)
+    return None
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -69,6 +80,49 @@ def main() -> None:
 
     def run(*command: str, cwd: Path = ROOT) -> None:
         subprocess.run(command, cwd=cwd, env=env, check=True)
+
+    def build_and_verify_wasm_v8(bundle_dir: Path | None = None) -> None:
+        """Build `fc-wasm-verifier` (`wasm-release`), optimize via `wasm-opt -Oz`, and verify in Node.js V8."""
+        run(
+            "cargo",
+            "build",
+            "--target",
+            "wasm32-unknown-unknown",
+            "--profile",
+            "wasm-release",
+            "-p",
+            "fc-wasm-verifier",
+        )
+        raw_wasm = ROOT / "target" / "wasm32-unknown-unknown" / "wasm-release" / "fc_wasm_verifier.wasm"
+        opt_wasm = ROOT / "target" / "wasm32-unknown-unknown" / "wasm-release" / "fc_wasm_verifier.opt.wasm"
+        rel_opt_wasm = ROOT / "target" / "wasm32-unknown-unknown" / "release" / "fc_wasm_verifier.opt.wasm"
+
+        wasm_opt = resolve_tool("wasm-opt")
+        active_wasm = raw_wasm
+        if wasm_opt:
+            run(
+                wasm_opt,
+                "-Oz",
+                "--strip-debug",
+                "--enable-bulk-memory",
+                "--enable-nontrapping-float-to-int",
+                "--enable-sign-ext",
+                "--enable-mutable-globals",
+                str(raw_wasm),
+                "-o",
+                str(opt_wasm),
+            )
+            rel_opt_wasm.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(opt_wasm, rel_opt_wasm)
+            active_wasm = opt_wasm
+
+        node_bin = resolve_tool("node")
+        if node_bin:
+            wasm_test_script = ROOT / "crates" / "fc-wasm-verifier" / "tests" / "wasm_runtime_test.mjs"
+            node_cmd = [node_bin, str(wasm_test_script), "--wasm", str(active_wasm)]
+            if bundle_dir is not None:
+                node_cmd.extend(["--bundle-dir", str(bundle_dir)])
+            run(*node_cmd)
 
     if args.tier == "fast":
         run(
@@ -254,17 +308,10 @@ def main() -> None:
                 f"tampered bundles REJECTED (profile={profile})."
             )
 
-        # Phase 7: Verify native + wasm32 WHIR verifier, C-ABI FFI WHIR tests, and fc-wallet demo!
-        run("cargo", "test", "--profile", profile, "-p", "fc-wasm-verifier")
-        run(
-            "cargo",
-            "build",
-            "--target",
-            "wasm32-unknown-unknown",
-            "--release",
-            "-p",
-            "fc-wasm-verifier",
-        )
+            # Phase 7: Optimize wasm32 WHIR verifier (`wasm-opt -Oz`) and verify live inside Node.js V8!
+            run("cargo", "test", "--profile", profile, "-p", "fc-wasm-verifier")
+            build_and_verify_wasm_v8(bundle_dir=tmpdir)
+
         run(
             "cargo",
             "test",
@@ -278,15 +325,7 @@ def main() -> None:
         run("cargo", "run", "--profile", profile, "-q", "-p", "fc-wallet", "--", "demo")
     elif args.tier == "demo":
         run("cargo", "run", "--profile", profile, "-q", "-p", "fc-wallet", "--", "demo")
-        run(
-            "cargo",
-            "build",
-            "--target",
-            "wasm32-unknown-unknown",
-            "--release",
-            "-p",
-            "fc-wasm-verifier",
-        )
+        build_and_verify_wasm_v8()
     elif args.tier == "audit-lean":
         import re
 
