@@ -8,11 +8,13 @@
 
 export const ASSET_COLORS = [
   { id: "ink", name: "Primary Black", hex: "#111111", tint: "#F6F5F2", ticker: "ƒUSD" },
-  { id: "cobalt", name: "Cobalt Note", hex: "#1D4ED8", tint: "#EFF6FF", ticker: "ƒEUR" },
-  { id: "forest", name: "Treasury Green", hex: "#15803D", tint: "#F0FDF4", ticker: "ƒTBILL" },
-  { id: "ochre", name: "Zcash Ochre", hex: "#B45309", tint: "#FFFBEB", ticker: "ƒGOLD" },
-  { id: "vermilion", name: "Vermilion", hex: "#B91C1C", tint: "#FEF2F2", ticker: "ƒBOND" },
-  { id: "plum", name: "Plum Equity", hex: "#6D28D9", tint: "#F5F3FF", ticker: "ƒEQTY" },
+  { id: "red", name: "Crimson Red", hex: "#C81E1E", tint: "#FEF2F2", ticker: "ƒBOND" },
+  { id: "orange", name: "Signal Orange", hex: "#D95D14", tint: "#FFF7ED", ticker: "ƒBTC" },
+  { id: "yellow", name: "Ochre Yellow", hex: "#B48305", tint: "#FEFCE8", ticker: "ƒGOLD" },
+  { id: "green", name: "Treasury Green", hex: "#15803D", tint: "#F0FDF4", ticker: "ƒTBILL" },
+  { id: "blue", name: "Cobalt Blue", hex: "#1D4ED8", tint: "#EFF6FF", ticker: "ƒEUR" },
+  { id: "indigo", name: "Deep Indigo", hex: "#4338CA", tint: "#EEF2FF", ticker: "ƒINDX" },
+  { id: "violet", name: "Royal Violet", hex: "#7E22CE", tint: "#FAF5FF", ticker: "ƒEQTY" },
 ];
 
 /**
