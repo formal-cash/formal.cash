@@ -62,6 +62,10 @@ pub(super) fn prepare_exports(
     let mut prover = BatchStarkProver::new(make_fri_stark_config(POLICY))
         .with_table_packing(POLICY.table_packing())
         .with_alu_variant(POLICY.air_variant());
+    if std::env::var_os("FC_FRI_DEBUG_LOOKUPS").is_some() {
+        prover = prover.with_debug_lookups();
+    }
+
     let mut preprocessors: Vec<Box<dyn NpoPreprocessor<FriVal>>> = Vec::new();
     let mut airs = Vec::new();
     if with_permutation_tables {
