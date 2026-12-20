@@ -151,17 +151,17 @@ private theorem policy_vesting_partition {st : PolicyAirState}
   refine ⟨hpart, ?_⟩
   omega
 
-/-- Before the vesting cliff (with well-formed `cliff ≤ end`), zero funds can drain out of `out0`. -/
+/-- Before the vesting cliff, zero funds can drain out of `out0` (`cliff ≤ end` enforced by `PolicyAir`). -/
 theorem policy_air_vesting_before_cliff_no_drain {st : PolicyAirState}
     (h : PolicyAirSatisfied st) (hmode : st.mode = 0)
-    (hsched : st.cliffHeight ≤ st.endHeight) (hbefore : st.blockHeight < st.cliffHeight) :
+    (hbefore : st.blockHeight < st.cliffHeight) :
     st.out0Val ≥ st.in0Val + st.in1Val := by
   have ⟨hsum1, hdisj⟩ := policy_vesting_partition h hmode
   rcases h with ⟨_, _, _, _, _, _, _, _, hsum_in, _, _, _, _, _,
-    hbc_spec, hae_spec, hil_spec, _, _, _, _, _, _, _, _, _, _, hlock, _⟩
+    hbc_spec, hae_spec, hil_spec, _, _, _, _, _, _, _, _, _, _, hlock, hsched_prop, _⟩
   have h_in := u64AddNoOverflow_of_prop hsum_in
   have h_lock := u64AddNoOverflow_of_prop (hlock hmode)
-  unfold PolicyAirState.cliffHeight PolicyAirState.endHeight at hsched
+  have h_sched := u64AddNoOverflow_of_prop (hsched_prop hmode)
   unfold PolicyAirState.blockHeight PolicyAirState.cliffHeight at hbefore
   unfold PolicyAirState.in0Val PolicyAirState.in1Val PolicyAirState.out0Val
   rcases hdisj with hbc | hil | hae
@@ -183,7 +183,7 @@ theorem policy_air_vesting_linear_bound {st : PolicyAirState}
     st.rem < st.duration ∧
     st.out0Val ≥ (st.in0Val + st.in1Val) - st.vested := by
   rcases h with ⟨_, _, _, _, _, _, _, _, hsum_in, _, _, _, _, _,
-    _, _, hil_spec, htB, heB, hvB, hdB, hrB, hpB, hclB, hcrB, heqL, heqR, hlock, _⟩
+    _, _, hil_spec, htB, heB, hvB, hdB, hrB, hpB, hclB, hcrB, heqL, heqR, hlock, _, _⟩
   obtain ⟨_, _, _, hremlt, hunv⟩ := hil_spec hlin
   have h_in := u64AddNoOverflow_of_prop hsum_in
   have h_remlt := u64AddNoOverflow_of_prop hremlt
@@ -259,7 +259,7 @@ theorem policy_air_htlc_soundness {st : PolicyAirState}
     (h : PolicyAirSatisfied st) (hmode : st.mode = 1) :
     (st.isClaim = true ∧ st.preimageMatches) ∨
     (st.isClaim = false ∧ st.blockHeight ≥ st.timeoutHeight) := by
-  rcases h with ⟨_, _, _, _, hic, hir, _, hpart, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+  rcases h with ⟨_, _, _, _, hic, hir, _, hpart, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
     href, hclaim⟩
   have hic' := kbBool_elim hic
   have hir' := kbBool_elim hir

@@ -18,3 +18,8 @@ moreLeanArgs = ["-DwarningAsError=true"]
 name = "cert_export"
 root = "FormalCash.CertExport"
 moreLeanArgs = ["-DwarningAsError=true"]
+
+[[lean_exe]]
+name = "prime_air_replay"
+root = "FormalCash.PrimeAirReplay"
+moreLeanArgs = ["-DwarningAsError=true"]

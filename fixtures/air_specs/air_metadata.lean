@@ -25,13 +25,13 @@ def MintAir_numIrOps : Nat := 1582
 -- Auto-exported from fc-air::export_air_spec (PolicyAir)
 def PolicyAir_fieldPrime : Nat := 2130706433
 def PolicyAir_height : Nat := 1024
-def PolicyAir_mainWidth : Nat := 362
+def PolicyAir_mainWidth : Nat := 369
 def PolicyAir_prepWidth : Nat := 52
 def PolicyAir_publicWidth : Nat := 41
 def PolicyAir_maxDegree : Nat := 4
-def PolicyAir_numConstraints : Nat := 1614
-def PolicyAir_numBusInteractions : Nat := 230
-def PolicyAir_numIrOps : Nat := 4709
+def PolicyAir_numConstraints : Nat := 1642
+def PolicyAir_numBusInteractions : Nat := 234
+def PolicyAir_numIrOps : Nat := 4781
 
 -- Auto-exported from fc-air::export_air_spec (FoldAir)
 def FoldAir_fieldPrime : Nat := 2130706433

@@ -95,6 +95,7 @@ def main() -> None:
             "Tests.AxiomAudit",
             "vectors",
             "cert_export",
+            "prime_air_replay",
             cwd=ROOT / "formal",
         )
         proc = subprocess.run(
@@ -127,6 +128,7 @@ def main() -> None:
         run("cargo", "build", "--release", *offline_flag, "--manifest-path", str(manifest))
         checker_bin = ROOT / "tools" / "fc-cert-check" / "target" / "release" / "fc-cert-check"
         run(str(checker_bin), str(cert_path))
+        run(lake, "--quiet", "exe", "prime_air_replay", cwd=ROOT / "formal")
     elif args.tier == "sim":
         run(
             "cargo",
@@ -328,15 +330,15 @@ def main() -> None:
             sys.exit(1)
         print(f"[audit-lean] 1/5 Escape-hatch scan CLEAN across {len(lean_files)} Lean files (0 sorry/admit/axiom/native_decide).")
 
-        # 2. Run full `formal` tier (Lean build + AxiomAudit + vectors + cert_export + nanoda_lib)
+        # 2. Run full `formal` tier (Lean build + AxiomAudit + vectors + cert_export + nanoda_lib + prime_air_replay)
         run(sys.executable, str(ROOT / "scripts" / "dev.py"), "formal")
-        print("[audit-lean] 2/5 Lean 4 AxiomAudit (-DwarningAsError=true) + 3/5 vectors + 5/5 nanoda_lib kernel check PASSED.")
+        print("[audit-lean] 2/5 Lean 4 AxiomAudit (-DwarningAsError=true) + 3/5 vectors + 5/5 nanoda_lib + prime_air_replay PASSED.")
 
         # 4. Run Rust AIR spec parity + fc-boundary Lean differential tests
         run("cargo", "test", "--profile", profile, "-q", "-p", "fc-air", "exported_air_specs_match_fixtures_and_lean_vectors")
         run("cargo", "test", "--profile", profile, "-q", "-p", "fc-boundary", "lean_vectors_byte_for_byte_differential")
         print("[audit-lean] 4/5 Rust<->Lean AIR spec & fc-boundary differential parity PASSED.")
-        print("[audit-lean] ALL LEAN TRACKER CHECKS GREEN (32 headline theorems verified by Lean 4 + nanoda_lib).")
+        print("[audit-lean] ALL LEAN TRACKER CHECKS GREEN (33 headline theorems verified by Lean 4 + nanoda_lib, plus 4-AIR PrimeAirReplay).")
     elif args.tier == "zcash":
         run("cargo", "test", "--profile", profile, "-p", "fc-zcash")
 

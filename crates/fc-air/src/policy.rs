@@ -55,7 +55,7 @@ pub const POLICY_PUB_MODE: usize = 40; // 1 (0 = vesting, 1 = htlc)
 pub const POLICY_NUM_PUBLIC: usize = 41;
 
 // ============================================================================
-// Main Trace Column Layout (349 columns)
+// Main Trace Column Layout (369 columns)
 // ============================================================================
 
 const COL_P2_STATE: usize = 0; // 16
@@ -164,7 +164,11 @@ const COL_PROD_B: usize = 316; // 16 (zeroed when in_linear == 0)
 const COL_MUL_CARRY_L: usize = 332; // 15 (zeroed when in_linear == 0)
 const COL_MUL_CARRY_R: usize = 347; // 15 (zeroed when in_linear == 0)
 
-pub const POLICY_MAIN_WIDTH: usize = 362;
+// Vesting schedule well-formedness: cliff_height + schedule_span == end_height (zeroed when mode == 1)
+const COL_SCHEDULE_SPAN: usize = 362; // 4
+const COL_C_SCHEDULE_SPAN: usize = 366; // 3
+
+pub const POLICY_MAIN_WIDTH: usize = 369;
 
 // ============================================================================
 // Poseidon2 Schedule: 22 Permutations = 638 Active Rows -> Height = 1024 (2^10)
@@ -460,6 +464,8 @@ impl PolicyAir {
         let mut prod_b = [Kb::ZERO; 16];
         let mut mul_carry_l = [Kb::ZERO; 15];
         let mut mul_carry_r = [Kb::ZERO; 15];
+        let mut schedule_span_limbs = [Kb::ZERO; 4];
+        let mut c_schedule_span = [Kb::ZERO; 3];
 
         let policy_hash: [Kb; 8];
 
@@ -469,6 +475,15 @@ impl PolicyAir {
                 cliff_height,
                 end_height,
             } => {
+                let schedule_span = end_height
+                    .checked_sub(*cliff_height)
+                    .ok_or("vesting schedule invalid: cliff_height > end_height")?;
+                let (chk_span, cs) = compute_u64_add_carries(*cliff_height, schedule_span, 0)
+                    .ok_or("schedule_span carry failed")?;
+                debug_assert_eq!(chk_span, *end_height);
+                schedule_span_limbs = u64_to_u16_limbs(schedule_span);
+                c_schedule_span = cs;
+
                 mode = Kb::ZERO;
                 grant_id = *gid;
                 cliff_limbs = u64_to_u16_limbs(*cliff_height);
@@ -754,6 +769,8 @@ impl PolicyAir {
             r[COL_PROD_B..COL_PROD_B + 16].copy_from_slice(&prod_b);
             r[COL_MUL_CARRY_L..COL_MUL_CARRY_L + 15].copy_from_slice(&mul_carry_l);
             r[COL_MUL_CARRY_R..COL_MUL_CARRY_R + 15].copy_from_slice(&mul_carry_r);
+            r[COL_SCHEDULE_SPAN..COL_SCHEDULE_SPAN + 4].copy_from_slice(&schedule_span_limbs);
+            r[COL_C_SCHEDULE_SPAN..COL_C_SCHEDULE_SPAN + 3].copy_from_slice(&c_schedule_span);
         }
 
         // Populate all 22 Poseidon2-16 permutations into columns `0..16`.
@@ -1251,6 +1268,10 @@ impl StepAir for PolicyAir {
             core::array::from_fn(|k| builder.main_local(COL_MUL_CARRY_L + k));
         let mul_carry_r: [B::Expr; 15] =
             core::array::from_fn(|k| builder.main_local(COL_MUL_CARRY_R + k));
+        let schedule_span: [B::Expr; 4] =
+            core::array::from_fn(|k| builder.main_local(COL_SCHEDULE_SPAN + k));
+        let c_schedule_span: [B::Expr; 3] =
+            core::array::from_fn(|k| builder.main_local(COL_C_SCHEDULE_SPAN + k));
 
         // 2. Range checks on the shared `"range_u16"` LogUp bus (all 16-bit limbs + u8 byte limbs).
         for limbs in [
@@ -1263,6 +1284,7 @@ impl StepAir for PolicyAir {
             &sum_limbs,
             &cliff_limbs,
             &end_limbs,
+            &schedule_span,
             &timeout_limbs,
             &diff_timeout,
             &diff_cliff,
@@ -1312,11 +1334,17 @@ impl StepAir for PolicyAir {
         for k in 0..4 {
             builder.assert_zero_when("htlc_zeros_cliff", &is_first_htlc, cliff_limbs[k].clone());
             builder.assert_zero_when("htlc_zeros_end", &is_first_htlc, end_limbs[k].clone());
+            builder.assert_zero_when("htlc_zeros_schedule_span", &is_first_htlc, schedule_span[k].clone());
             builder.assert_zero_when("htlc_zeros_req", &is_first_htlc, req_unvested[k].clone());
             builder.assert_zero_when("htlc_zeros_excess", &is_first_htlc, excess_locked[k].clone());
         }
         for k in 0..3 {
             builder.assert_zero_when("htlc_zeros_c_lock", &is_first_htlc, c_lock[k].clone());
+            builder.assert_zero_when(
+                "htlc_zeros_c_schedule_span",
+                &is_first_htlc,
+                c_schedule_span[k].clone(),
+            );
         }
 
         // When mode == 0 (Vesting), zero all HTLC-only fields:
@@ -1564,6 +1592,17 @@ impl StepAir for PolicyAir {
             &excess_locked,
             &out0_limbs,
             &c_lock,
+        );
+
+        // 5e. Vesting schedule well-formedness: when mode == 0, cliff_height + schedule_span == end_height.
+        assert_u64_add_no_overflow(
+            builder,
+            "vest_schedule_cliff_le_end",
+            &is_first_vest,
+            &cliff_limbs,
+            &schedule_span,
+            &end_limbs,
+            &c_schedule_span,
         );
 
         // 6. Poseidon2-16 call bindings (22 permutations).

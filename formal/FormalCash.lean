@@ -8,6 +8,7 @@ import FormalCash.Proofs.DAGSoundness
 import FormalCash.AirBridge.KoalaPrime
 import FormalCash.AirBridge.KoalaField
 import FormalCash.AirBridge.ExportedSpecs
+import FormalCash.AirBridge.PrimeTranslation
 import FormalCash.AirBridge.Refinement
 import FormalCash.AirBridge.BoundaryEquiv
 

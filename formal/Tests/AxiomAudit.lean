@@ -40,3 +40,4 @@ import FormalCash
 #print axioms FormalCash.AirBridge.boundary_bytes_lt_equiv
 #print axioms FormalCash.AirBridge.boundary_is_sorted_unique_equiv
 #print axioms FormalCash.AirBridge.boundary_verify_merkle_proof_equiv
+#print axioms FormalCash.AirBridge.translate_sound

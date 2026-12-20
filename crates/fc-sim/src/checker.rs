@@ -687,6 +687,58 @@ fn run_negative_soundness_suite(
         } else {
             failures.push("PolicyAir constraints accepted forged after_end regime before cliff".into());
         }
+
+        // Forged vesting witness with cliff_height > end_height (builder + 64-bit wraparound raw trace)
+        let bad_sched_w = PolicyWitness {
+            asset_id: mk_digest(709),
+            block_height: 999,
+            in0: TransferInputNote {
+                amount: 5_000_000_000,
+                txid: mk_digest(710),
+                vout: 0,
+                blinding: mk_blinding(711),
+                nonce: mk_nonce(712),
+            },
+            in1: None,
+            out0: Some(TransferOutputNote {
+                amount: 5_000_000_000,
+                owner_seal: mk_digest(713),
+                nonce: mk_nonce(714),
+            }),
+            out1: None,
+            burn: 0,
+            policy: PolicyModeWitness::Vesting {
+                grant_id: mk_digest(715),
+                cliff_height: 3000,
+                end_height: 2000,
+            },
+        };
+        if PolicyAir::build_trace(&bad_sched_w).is_err() {
+            rejected += 1;
+        } else {
+            failures.push("PolicyAir::build_trace accepted cliff_height > end_height".into());
+        }
+
+        let mut bad_sched_trace = cliff_scen.trace.clone();
+        for row in 0..cliff_scen.active_rows {
+            let r = bad_sched_trace.row_mut(row);
+            r[177] = Kb::new(3000); // cliff_limbs[0] = 3000 (> end = 2000)
+            r[212] = Kb::new(2000); // diff_cliff[0] = 2000
+            r[362] = Kb::new(64_536); // schedule_span = 2^64 - 1000
+            r[363] = Kb::new(65_535);
+            r[364] = Kb::new(65_535);
+            r[365] = Kb::new(65_535);
+            r[366] = Kb::ONE;
+            r[367] = Kb::ONE;
+            r[368] = Kb::ONE;
+        }
+        if verify_trace_and_pub_full(preps, cliff_scen.kind, &bad_sched_trace, &cliff_scen.public_values)
+            .is_err()
+        {
+            rejected += 1;
+        } else {
+            failures.push("PolicyAir constraints accepted forged cliff_height > end_height trace".into());
+        }
     }
 
     // 7. PolicyAir early HTLC refund & wrong HTLC preimage

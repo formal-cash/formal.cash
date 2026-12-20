@@ -1,15 +1,20 @@
+use core::fmt::Write as _;
 use std::env;
 use std::process;
 use std::time::Instant;
 
 use fc_air::{FoldAir, MintAir, PolicyAir, TransferAir, export_air_spec};
-use fc_sim::{DEFAULT_FUZZ_ITERS, DEFAULT_FUZZ_SEED, FuzzConfig, run_check_constraints, run_fuzz};
+use fc_sim::{
+    AirKind, DEFAULT_FUZZ_ITERS, DEFAULT_FUZZ_SEED, FuzzConfig, PrecomputedPreps,
+    build_positive_scenarios, run_check_constraints, run_fuzz,
+};
 
 fn print_usage() {
     eprintln!("usage:");
     eprintln!("  fc-sim check-constraints");
     eprintln!("  fc-sim fuzz [--iters <N>] [--seed <S>]");
     eprintln!("  fc-sim export-air [--out-dir <DIR>]");
+    eprintln!("  fc-sim export-samples [--out <PATH>]");
 }
 
 fn parse_usize_flag(flag: &str, raw: Option<String>) -> usize {
@@ -194,6 +199,115 @@ fn main() {
             println!(
                 "fc-sim export-air: exported 4 AIR specs (TransferAir, MintAir, PolicyAir, FoldAir) + air_metadata.lean to {}",
                 dir_path.display()
+            );
+        }
+        Some("export-samples") => {
+            let mut out_path = String::from("fixtures/air_specs/witness_samples.json");
+            while let Some(arg) = args.next() {
+                if arg == "--out" {
+                    let Some(p) = args.next() else {
+                        eprintln!("missing value for --out");
+                        print_usage();
+                        process::exit(2);
+                    };
+                    out_path = p;
+                } else if let Some(val) = arg.strip_prefix("--out=") {
+                    out_path = val.to_string();
+                } else {
+                    eprintln!("unknown export-samples flag: {arg}");
+                    print_usage();
+                    process::exit(2);
+                }
+            }
+            let preps = PrecomputedPreps::build();
+            let scenarios = match build_positive_scenarios() {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("failed to build scenarios: {e}");
+                    process::exit(1);
+                }
+            };
+            let picks = [
+                (AirKind::Transfer, "transfer_2in_2out_normal"),
+                (AirKind::Mint, "mint_initial"),
+                (AirKind::Policy, "policy_vesting_linear_remainder"),
+                (AirKind::Fold, "fold_2child_binary_merge"),
+            ];
+
+            fn push_kb_array(out: &mut String, vals: &[fc_air::Kb]) {
+                out.push('[');
+                for (i, v) in vals.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    let _ = write!(out, "{}", v.as_u32());
+                }
+                out.push(']');
+            }
+
+            let mut json = String::from("{\"version\":1,\"samples\":[");
+            for (idx, (kind, scen_name)) in picks.iter().enumerate() {
+                let scen = scenarios
+                    .iter()
+                    .find(|s| s.kind == *kind && s.name == *scen_name)
+                    .unwrap_or_else(|| {
+                        eprintln!("missing scenario {scen_name}");
+                        process::exit(1);
+                    });
+                let prep = preps.for_kind(*kind);
+                let h = scen.height;
+                let sample_rows = [0usize, 14usize, h - 1];
+
+                if idx > 0 {
+                    json.push(',');
+                }
+                let _ = write!(
+                    json,
+                    "{{\"name\":\"{}\",\"publicValues\":",
+                    kind.air_name()
+                );
+                push_kb_array(&mut json, &scen.public_values);
+                json.push_str(",\"rows\":[");
+
+                for (r_idx, &row) in sample_rows.iter().enumerate() {
+                    let next_row = (row + 1) % h;
+                    let is_first = row == 0;
+                    let is_last = row + 1 == h;
+                    let is_transition = row + 1 < h;
+                    if r_idx > 0 {
+                        json.push(',');
+                    }
+                    let _ = write!(json, "{{\"rowIndex\":{row},\"mainLocal\":");
+                    push_kb_array(&mut json, scen.trace.row(row));
+                    json.push_str(",\"mainNext\":");
+                    push_kb_array(&mut json, scen.trace.row(next_row));
+                    json.push_str(",\"prepLocal\":");
+                    push_kb_array(&mut json, prep.row(row));
+                    json.push_str(",\"prepNext\":");
+                    push_kb_array(&mut json, prep.row(next_row));
+                    let _ = write!(
+                        json,
+                        ",\"isFirst\":{is_first},\"isLast\":{is_last},\"isTransition\":{is_transition}}}"
+                    );
+                }
+                json.push_str("]}");
+            }
+            json.push_str("]}");
+
+            let path = std::path::Path::new(&out_path);
+            if let Some(parent) = path.parent() {
+                if let Err(e) = std::fs::create_dir_all(parent) {
+                    eprintln!("failed to create {}: {e}", parent.display());
+                    process::exit(1);
+                }
+            }
+            if let Err(e) = std::fs::write(path, json) {
+                eprintln!("failed to write {}: {e}", path.display());
+                process::exit(1);
+            }
+            println!(
+                "fc-sim export-samples: exported 3 representative rows x 4 AIRs (12 rows) to {}",
+                path.display()
             );
         }
         Some(other) => {

@@ -408,7 +408,7 @@ private def buildRecMap (env : Environment) : NameMap (List RecursorVal) :=
       | none => acc
     | _ => acc
 
-/-- All 32 audited Phase 1 + Phase 6 `FormalCash` headline theorems exported for `nanoda_lib`. -/
+/-- All 33 audited Phase 1 + Phase 6 `FormalCash` headline theorems exported for `nanoda_lib`. -/
 def headlineTargets : List Name :=
   [ `FormalCash.HashCall.encode_injective
   , `FormalCash.HashCall.encode_domain_disjoint
@@ -442,6 +442,7 @@ def headlineTargets : List Name :=
   , `FormalCash.AirBridge.boundary_bytes_lt_equiv
   , `FormalCash.AirBridge.boundary_is_sorted_unique_equiv
   , `FormalCash.AirBridge.boundary_verify_merkle_proof_equiv
+  , `FormalCash.AirBridge.translate_sound
   ]
 
 def exportCert (outPath : System.FilePath) : IO Unit := do

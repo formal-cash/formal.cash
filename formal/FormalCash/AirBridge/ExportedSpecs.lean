@@ -131,13 +131,13 @@ def policyAirSpec : AirMetadata :=
   { name := "PolicyAir"
     fieldPrime := KOALABEAR_P
     height := 1024
-    mainCols := 362
+    mainCols := 369
     prepCols := 52
     publicWidth := 41
-    constraintCount := 1614
-    busSendCount := 230
+    constraintCount := 1642
+    busSendCount := 234
     maxDegree := 4
-    irOpCount := 4709 }
+    irOpCount := 4781 }
 
 /-- Exported `FoldAir` specification dimensions (from `fc-air::export_air_spec`). -/
 def foldAirSpec : AirMetadata :=
@@ -333,6 +333,8 @@ structure PolicyAirState where
   reqUnvestedLimbs : Limbs4
   excessLockedLimbs : Limbs4
   cLock : Carries3
+  scheduleSpanLimbs : Limbs4
+  cScheduleSpan : Carries3
   elapsedLimbs : Limbs4
   remBlocksLimbs : Limbs4
   durationLimbs : Limbs4
@@ -419,6 +421,8 @@ def PolicyAirSatisfied (st : PolicyAirState) : Prop :=
     (st.prodBytes k + (if hk15 : k.val < 15 then 256 * st.mulCarryR ⟨k.val, hk15⟩ else 0)) % KOALABEAR_P) ∧
   (st.mode = 0 →
     U64AddNoOverflowProp st.reqUnvestedLimbs st.excessLockedLimbs st.out0Limbs 0 st.cLock) ∧
+  (st.mode = 0 →
+    U64AddNoOverflowProp st.cliffLimbs st.scheduleSpanLimbs st.endLimbs 0 st.cScheduleSpan) ∧
   (st.isRefundBit = 1 →
     U64AddNoOverflowProp st.timeoutLimbs st.diffTimeoutLimbs st.blockHeightLimbs 0 st.cTimeout) ∧
   (st.isClaimBit = 1 →

@@ -309,6 +309,54 @@ mod tests {
         let inst_a = PolicyAir::build_trace(&after_ok).expect("after end full unlock");
         verify_step_air(&PolicyAir, &inst_a.trace, &inst_a.public_values)
             .expect("after end passes");
+
+        // 4. Forged vesting schedule with cliff_height > end_height (3000 > 2000) must be rejected!
+        let mut bad_sched = sample_vesting_witness(999, 10_000_000_000, 0);
+        bad_sched.policy = PolicyModeWitness::Vesting {
+            grant_id: mk_digest(70),
+            cliff_height: 3000,
+            end_height: 2000,
+        };
+        assert!(PolicyAir::build_trace(&bad_sched).is_err());
+
+        // 4a. Forged raw trace attempting 64-bit wraparound (cliff=3000, span=2^64-1000, end=2000)
+        let mut bad_wrap = inst_b.trace.clone();
+        for row in 0..policy::POLICY_ACTIVE_ROWS {
+            let r = bad_wrap.row_mut(row);
+            r[177] = Kb::new(3000); // cliff_limbs[0] = 3000 (> end_limbs[0] = 2000)
+            r[212] = Kb::new(2000); // diff_cliff[0] = 2000 so 999 + 1 + 2000 == 3000 holds
+            r[362] = Kb::new(64_536); // schedule_span = 2^64 - 1000
+            r[363] = Kb::new(65_535);
+            r[364] = Kb::new(65_535);
+            r[365] = Kb::new(65_535);
+            r[366] = Kb::ONE; // c_schedule_span = [1, 1, 1]
+            r[367] = Kb::ONE;
+            r[368] = Kb::ONE;
+        }
+        assert!(matches!(
+            verify_step_air(&PolicyAir, &bad_wrap, &inst_b.public_values),
+            Err(AirEvalError::ConstraintViolation {
+                row: 0,
+                name: "vest_schedule_cliff_le_end",
+                ..
+            })
+        ));
+
+        // 4b. Forged raw trace attempting modular negative schedule_span = P - 1000
+        let mut bad_mod = inst_b.trace.clone();
+        for row in 0..policy::POLICY_ACTIVE_ROWS {
+            let r = bad_mod.row_mut(row);
+            r[177] = Kb::new(3000);
+            r[212] = Kb::new(2000);
+            r[362] = Kb::new(P - 1000);
+            r[366] = Kb::ZERO;
+            r[367] = Kb::ZERO;
+            r[368] = Kb::ZERO;
+        }
+        assert!(matches!(
+            verify_step_air(&PolicyAir, &bad_mod, &inst_b.public_values),
+            Err(AirEvalError::RangeU16BusOutOfBounds { row: 0, .. })
+        ));
     }
 
     #[test]
