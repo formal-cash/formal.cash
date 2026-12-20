@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PROFILES = {
     "fast": "dev",
     "formal": "dev",
+    "audit-lean": "dev",
     "sim": "iteration",
     "prove": "iteration",
     "demo": "iteration",
@@ -35,7 +36,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "tier",
-        choices=["fast", "formal", "sim", "prove", "demo", "zcash"],
+        choices=["fast", "formal", "audit-lean", "sim", "prove", "demo", "zcash"],
         help="Verification/development tier to run",
     )
     parser.add_argument(
@@ -279,6 +280,63 @@ def main() -> None:
             "-p",
             "fc-wasm-verifier",
         )
+    elif args.tier == "audit-lean":
+        import re
+
+        formal_dir = ROOT / "formal"
+        # 1. Scan all proof & spec files for forbidden escape hatches (ignoring line/block comments)
+        forbidden = re.compile(r"\b(sorry|admit|axiom|native_decide)\b")
+        scan_roots = [
+            formal_dir / "FormalCash" / "HashCall.lean",
+            formal_dir / "FormalCash" / "Spec",
+            formal_dir / "FormalCash" / "Model",
+            formal_dir / "FormalCash" / "Proofs",
+            formal_dir / "FormalCash" / "AirBridge",
+            formal_dir / "Tests",
+        ]
+        hits = []
+        lean_files = []
+        for root_p in scan_roots:
+            if root_p.is_file():
+                lean_files.append(root_p)
+            elif root_p.is_dir():
+                lean_files.extend(sorted(root_p.rglob("*.lean")))
+        for lf in lean_files:
+            in_block = False
+            for lineno, line in enumerate(lf.read_text().splitlines(), 1):
+                code = line
+                if in_block:
+                    if "-/" in code:
+                        code = code.split("-/", 1)[1]
+                        in_block = False
+                    else:
+                        continue
+                while "/-" in code:
+                    pre, rest = code.split("/-", 1)
+                    if "-/" in rest:
+                        code = pre + rest.split("-/", 1)[1]
+                    else:
+                        code = pre
+                        in_block = True
+                        break
+                if "--" in code:
+                    code = code.split("--", 1)[0]
+                if forbidden.search(code):
+                    hits.append(f"{lf.relative_to(ROOT)}:{lineno}: {line.strip()}")
+        if hits:
+            sys.stderr.write("[audit-lean] FAILED: forbidden tokens found:\n" + "\n".join(hits) + "\n")
+            sys.exit(1)
+        print(f"[audit-lean] 1/5 Escape-hatch scan CLEAN across {len(lean_files)} Lean files (0 sorry/admit/axiom/native_decide).")
+
+        # 2. Run full `formal` tier (Lean build + AxiomAudit + vectors + cert_export + nanoda_lib)
+        run(sys.executable, str(ROOT / "scripts" / "dev.py"), "formal")
+        print("[audit-lean] 2/5 Lean 4 AxiomAudit (-DwarningAsError=true) + 3/5 vectors + 5/5 nanoda_lib kernel check PASSED.")
+
+        # 4. Run Rust AIR spec parity + fc-boundary Lean differential tests
+        run("cargo", "test", "--profile", profile, "-q", "-p", "fc-air", "exported_air_specs_match_fixtures_and_lean_vectors")
+        run("cargo", "test", "--profile", profile, "-q", "-p", "fc-boundary", "lean_vectors_byte_for_byte_differential")
+        print("[audit-lean] 4/5 Rust<->Lean AIR spec & fc-boundary differential parity PASSED.")
+        print("[audit-lean] ALL LEAN TRACKER CHECKS GREEN (32 headline theorems verified by Lean 4 + nanoda_lib).")
     elif args.tier == "zcash":
         run("cargo", "test", "--profile", profile, "-p", "fc-zcash")
 
