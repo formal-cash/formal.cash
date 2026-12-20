@@ -26,7 +26,7 @@ pub use bundle::{
     tamper_folded_swap_claim_digest, tamper_folded_swap_opret_root, tamper_legacy_ecdsa_carrier,
     tamper_swap_public_input, tamper_wrong_carrier_opret, tamper_wrong_step_kind,
     verify_folded_bundle, verify_folded_pcd_proof, verify_folded_whir_only, verify_proof_bundle,
-    verify_whir_only,
+    verify_proof_chain_hop_whir, verify_whir_only,
 };
 pub use whir_pcs::{
     Challenge, FC_TRANSCRIPT_DOMAIN_TAG, P2Challenger, P2Commitment, P2Digest, P2Perm,
@@ -314,5 +314,129 @@ mod tests {
         let mut bad_csv = consignment.clone();
         bad_csv.claim.pcd_claim_digest[0] = (bad_csv.claim.pcd_claim_digest[0] + 1) % fc_boundary::KOALABEAR_P;
         assert!(fc_csv::verify_folded_consignment(&bad_csv, verify_folded_pcd_proof).is_err());
+    }
+
+    #[test]
+    fn proof_chain_consignment_multi_hop_whir_and_intermediate_tamper_suite() {
+        let f = build_shielded_flow_fixtures();
+        let mut asset_pre = Vec::with_capacity(15 + 4);
+        asset_pre.extend_from_slice(b"fc-pcd-asset-v1");
+        asset_pre.extend_from_slice(&1u32.to_le_bytes());
+        let asset_id = fc_boundary::pure_hash(&asset_pre);
+
+        // Build 4 real single-hop 120-bit KoalaBear Poseidon2-16 WHIR + Zcash NU8 v7 PQ Bonsai bundles:
+        // MintAir -> TransferAir -> PolicyAir (Vesting) -> TransferAir (Burn)
+        let mint_bundle = prove_bundle_with_carrier(
+            StepKind::Mint,
+            &f.mint_inst.trace,
+            &f.mint_inst.public_values,
+            f.mint_inst.opret_bytes,
+            &f.mint_carrier,
+        )
+        .expect("MintAir WHIR prove");
+        let transfer_bundle = prove_bundle_with_carrier(
+            StepKind::Transfer,
+            &f.transfer_inst.trace,
+            &f.transfer_inst.public_values,
+            f.transfer_inst.opret_bytes,
+            &f.transfer_carrier,
+        )
+        .expect("TransferAir WHIR prove");
+        let policy_bundle = prove_bundle_with_carrier(
+            StepKind::Policy,
+            &f.vesting_inst.trace,
+            &f.vesting_inst.public_values,
+            f.vesting_inst.opret_bytes,
+            &f.vesting_carrier,
+        )
+        .expect("PolicyAir WHIR prove");
+        let burn_bundle = prove_bundle_with_carrier(
+            StepKind::Transfer,
+            &f.burn_inst.trace,
+            &f.burn_inst.public_values,
+            f.burn_inst.opret_bytes,
+            &f.burn_carrier,
+        )
+        .expect("TransferAir Burn WHIR prove");
+
+        let bundles = [mint_bundle, transfer_bundle, policy_bundle, burn_bundle];
+        let hops: Vec<fc_csv::ProofChainHop> = bundles
+            .iter()
+            .map(|b| b.to_proof_chain_hop(asset_id).expect("package ProofChainHop"))
+            .collect();
+
+        let genesis = fc_csv::AssetGenesis {
+            genesis_id: fc_boundary::pure_hash(b"fc-pcd-proof-chain-genesis-v1"),
+            asset_id,
+            cap: 10_000_000_000,
+            initial_mint_seal: fc_boundary::pure_hash(b"fc-pcd-initial-mint-seal-v1"),
+        };
+        let chain = fc_csv::ProofChainConsignment { genesis, hops };
+
+        // Positive end-to-end verification of the 4-hop P2P ProofChainConsignment!
+        let verified_hops =
+            fc_csv::verify_proof_chain_consignment(&chain, verify_proof_chain_hop_whir)
+                .expect("4-hop ProofChainConsignment must verify with real WHIR proofs");
+        assert_eq!(verified_hops, 4);
+
+        // Tampering with ANY single hop's WHIR proof OR OP_RETURN MUST fail verification!
+        for idx in 0..bundles.len() {
+            // 1. Corrupt 1 bit inside hop `idx`'s WHIR proof bytes
+            let bad_whir_bundle = tamper_corrupt_whir_proof_bit(&bundles[idx]);
+            let mut bad_whir_chain = chain.clone();
+            bad_whir_chain.hops[idx].proof_bundle_bytes = bad_whir_bundle.to_bytes().unwrap();
+            assert!(
+                matches!(
+                    fc_csv::verify_proof_chain_consignment(
+                        &bad_whir_chain,
+                        verify_proof_chain_hop_whir
+                    ),
+                    Err(fc_csv::CsvError::ProofChainHopVerifyFailed {
+                        hop_index,
+                        ..
+                    }) if hop_index == idx
+                ),
+                "Tampered WHIR proof at hop {idx} MUST fail verification"
+            );
+
+            // 2. Corrupt hop `idx`'s Zcash NU8 v7 carrier OP_RETURN commitment
+            let bad_opret_bundle = tamper_wrong_carrier_opret(&bundles[idx]);
+            let wrong_carrier_txid = Nu8V7WireTx::from_wire_bytes(&bad_opret_bundle.carrier_tx_wire)
+                .unwrap()
+                .txid();
+            let mut bad_opret_chain = chain.clone();
+            bad_opret_chain.hops[idx].carrier_txid = wrong_carrier_txid;
+            bad_opret_chain.hops[idx].proof_bundle_bytes = bad_opret_bundle.to_bytes().unwrap();
+            assert!(
+                matches!(
+                    fc_csv::verify_proof_chain_consignment(
+                        &bad_opret_chain,
+                        verify_proof_chain_hop_whir
+                    ),
+                    Err(fc_csv::CsvError::ProofChainHopVerifyFailed {
+                        hop_index,
+                        ..
+                    }) if hop_index == idx
+                ),
+                "Tampered carrier OP_RETURN at hop {idx} MUST fail verification"
+            );
+
+            // 3. Mismatched ProofChainHop::opret_root metadata at hop `idx`
+            let mut bad_meta_chain = chain.clone();
+            bad_meta_chain.hops[idx].opret_root[0] ^= 0x01;
+            assert!(
+                matches!(
+                    fc_csv::verify_proof_chain_consignment(
+                        &bad_meta_chain,
+                        verify_proof_chain_hop_whir
+                    ),
+                    Err(fc_csv::CsvError::ProofChainHopVerifyFailed {
+                        hop_index,
+                        ..
+                    }) if hop_index == idx
+                ),
+                "Tampered hop opret_root metadata at hop {idx} MUST fail verification"
+            );
+        }
     }
 }

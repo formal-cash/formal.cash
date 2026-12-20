@@ -49,7 +49,10 @@ use fc_boundary::{
     CoinKind, Hash32, KOALABEAR_P, KoalaRoot, ZcashOutpoint, extract_unique_opret, pack_koala_root,
     pure_hash, unpack_koala_root, valid_carrier_output,
 };
-use fc_csv::{FoldedConsignment, FoldedPcdClaim, ZcashV7Tx};
+use fc_csv::{
+    FoldedConsignment, FoldedPcdClaim, PROOF_CHAIN_STEP_MINT, PROOF_CHAIN_STEP_POLICY,
+    PROOF_CHAIN_STEP_TRANSFER, ProofChainHop, ZcashV7Tx,
+};
 use fc_zcash::{
     FINAL_SEQUENCE, NU8_CONSENSUS_BRANCH_ID, Nu8InputAuth, Nu8TxIn, Nu8TxOut, Nu8V7TxBuilder,
     Nu8V7WireTx, ZcashError, derive_bonsai_pubkey,
@@ -168,6 +171,33 @@ impl ProofBundle {
         } else {
             None
         }
+    }
+
+    /// Package this single-hop `ProofBundle` into an `fc_csv::ProofChainHop` bound to `asset_id`
+    /// (`1 = Mint`, `2 = Transfer`, `3 = Policy`).
+    pub fn to_proof_chain_hop(&self, asset_id: Hash32) -> Result<ProofChainHop, String> {
+        let step_kind_tag = match self.step_kind {
+            StepKind::Mint => PROOF_CHAIN_STEP_MINT,
+            StepKind::Transfer => PROOF_CHAIN_STEP_TRANSFER,
+            StepKind::Policy => PROOF_CHAIN_STEP_POLICY,
+            StepKind::Fold => {
+                return Err("StepKind::Fold cannot be packaged as a single-hop ProofChainHop".into());
+            }
+        };
+        let expected_asset = kb8_to_words(&bytes32_to_digest_lossy(&asset_id));
+        if self.public_inputs.len() < 8 || self.public_inputs[0..8] != expected_asset {
+            return Err("ProofBundle public_inputs[0..8] does not match asset_id".into());
+        }
+        let carrier_tx = Nu8V7WireTx::from_wire_bytes(&self.carrier_tx_wire)
+            .map_err(|e| format!("ProofBundle carrier_tx_wire decode failed: {e:?}"))?;
+        let proof_bundle_bytes = self.to_bytes()?;
+        Ok(ProofChainHop {
+            step_kind_tag,
+            asset_id,
+            opret_root: self.opret_bytes,
+            carrier_txid: carrier_tx.txid(),
+            proof_bundle_bytes,
+        })
     }
 }
 
@@ -1267,6 +1297,59 @@ pub fn verify_folded_pcd_proof(
     let whir_proof: BatchProof<FcStarkConfig> = postcard::from_bytes(proof_bytes)
         .map_err(|e| format!("decode FoldAir WHIR proof failed: {e}"))?;
     verify_step_whir(StepKind::Fold, &whir_proof, &pvs_kb)
+}
+
+/// Pluggable hop verifier passed to `fc_csv::verify_proof_chain_consignment` (Task R-01).
+///
+/// Deserializes `ProofBundle::from_bytes(&hop.proof_bundle_bytes)`, runs full
+/// `verify_proof_bundle` (120-bit KoalaBear Poseidon2-16 WHIR + Zcash NU8 v7 PQ Bonsai carrier +
+/// 32-byte `OP_RETURN` bijection), and enforces exact binding of:
+/// - `bundle.step_kind` <-> `hop.step_kind_tag` (`1 = Mint`, `2 = Transfer`, `3 = Policy`),
+/// - `bundle.public_inputs[0..8]` <-> `bytes32_to_digest_lossy(&hop.asset_id)`,
+/// - `bundle.opret_bytes == hop.opret_root`, and
+/// - Zcash NU8 v7 carrier `txid == hop.carrier_txid`.
+pub fn verify_proof_chain_hop_whir(hop: &ProofChainHop) -> Result<(), String> {
+    let expected_kind = match hop.step_kind_tag {
+        PROOF_CHAIN_STEP_MINT => StepKind::Mint,
+        PROOF_CHAIN_STEP_TRANSFER => StepKind::Transfer,
+        PROOF_CHAIN_STEP_POLICY => StepKind::Policy,
+        other => {
+            return Err(format!(
+                "invalid ProofChainHop step_kind_tag {other} (expected 1=Mint, 2=Transfer, 3=Policy)"
+            ));
+        }
+    };
+
+    let bundle = ProofBundle::from_bytes(&hop.proof_bundle_bytes)
+        .map_err(|e| format!("ProofBundle::from_bytes failed: {e:?}"))?;
+
+    if bundle.step_kind != expected_kind {
+        return Err(format!(
+            "ProofChainHop step_kind mismatch: hop tag={} ({expected_kind:?}), bundle={:?}",
+            hop.step_kind_tag, bundle.step_kind
+        ));
+    }
+
+    let expected_asset = kb8_to_words(&bytes32_to_digest_lossy(&hop.asset_id));
+    if bundle.public_inputs.len() < 8 || bundle.public_inputs[0..8] != expected_asset {
+        return Err("ProofBundle public_inputs[0..8] asset_id mismatch with ProofChainHop".into());
+    }
+
+    if bundle.opret_bytes != hop.opret_root {
+        return Err("ProofBundle opret_bytes mismatch with ProofChainHop::opret_root".into());
+    }
+
+    let rep = verify_proof_bundle(&bundle)
+        .map_err(|e| format!("verify_proof_bundle failed: {e:?}"))?;
+
+    if rep.opret_bytes != hop.opret_root {
+        return Err("verified opret_bytes mismatch with ProofChainHop::opret_root".into());
+    }
+    if rep.carrier_txid != hop.carrier_txid {
+        return Err("verified carrier_txid mismatch with ProofChainHop::carrier_txid".into());
+    }
+
+    Ok(())
 }
 
 // ============================================================================

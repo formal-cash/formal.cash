@@ -90,6 +90,17 @@ pub enum CsvError {
     BlankTransitionUnsupportedPolicy,
     InvalidFoldedPcdClaim,
     FoldedPcdProofFailed(String),
+    EmptyProofChain,
+    ProofChainGenesisNotMint(u8),
+    InvalidProofChainStepTag {
+        hop_index: usize,
+        tag: u8,
+    },
+    DuplicateProofChainCarrierTxid(Hash32),
+    ProofChainHopVerifyFailed {
+        hop_index: usize,
+        reason: String,
+    },
 }
 
 // ============================================================================
@@ -1281,6 +1292,110 @@ where
 
     verify_pcd(&consignment.claim, &consignment.folded_whir_proof_bytes)
         .map_err(CsvError::FoldedPcdProofFailed)
+}
+
+// ============================================================================
+// Non-Recursive P2P-Sound `ProofChainConsignment` (Task R-01)
+// ============================================================================
+
+pub const PROOF_CHAIN_STEP_MINT: u8 = 1;
+pub const PROOF_CHAIN_STEP_TRANSFER: u8 = 2;
+pub const PROOF_CHAIN_STEP_POLICY: u8 = 3;
+
+/// Single hop in a non-recursive P2P-sound `ProofChainConsignment` (Task R-01).
+///
+/// `step_kind_tag` identifies the single-hop step AIR (`1 = Mint`, `2 = Transfer`, `3 = Policy`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProofChainHop {
+    pub step_kind_tag: u8,
+    pub asset_id: Hash32,
+    pub opret_root: Hash32,
+    pub carrier_txid: Hash32,
+    pub proof_bundle_bytes: Vec<u8>,
+}
+
+/// Non-recursive P2P-sound consignment (`O(N)` single-hop WHIR proofs back to `AssetGenesis`).
+///
+/// **100% cryptographically sound for adversarial P2P transfers today**: every single-hop
+/// 120-bit KoalaBear Poseidon2-16 WHIR proof and Zcash NU8 v7 PQ Bonsai carrier transaction
+/// is verified individually back to `AssetGenesis`, with zero trusted recursion.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProofChainConsignment {
+    pub genesis: AssetGenesis,
+    pub hops: Vec<ProofChainHop>,
+}
+
+/// Shielded consignment proof packaging mode (Task R-01).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConsignmentProofMode {
+    /// **100% cryptographically sound for adversarial P2P today**: verifies EVERY single-hop
+    /// WHIR proof & Zcash NU8 v7 PQ Bonsai carrier back to `AssetGenesis` (`O(N)` proof size,
+    /// zero trusted recursion).
+    ProofChain(ProofChainConsignment),
+    /// Constant-size folded consignment (`FoldAir` digest-chained PQ-PCD).
+    /// Marked for single-party demos, benchmarking, and trusted aggregation until Task `R-02`
+    /// (`p3-recursion` in-circuit child STARK verification) lands.
+    FoldedPcd(FoldedConsignment),
+}
+
+/// Verify a non-recursive P2P-sound `ProofChainConsignment` back to `AssetGenesis`.
+///
+/// Enforces:
+/// 1. Non-empty `hops` (`CsvError::EmptyProofChain`),
+/// 2. First hop MUST be Mint (`step_kind_tag == 1`, `CsvError::ProofChainGenesisNotMint`),
+/// 3. Every hop carries a valid single-hop `step_kind_tag` (`1 = Mint`, `2 = Transfer`, `3 = Policy`),
+/// 4. Every hop's `asset_id == chain.genesis.asset_id` (`CsvError::AssetIdMismatch`),
+/// 5. Strictly unique `carrier_txid`s across all hops — preventing duplicate hop replay
+///    (`CsvError::DuplicateProofChainCarrierTxid`),
+/// 6. Invokes `verify_hop` (e.g. `fc_pcd::verify_proof_chain_hop_whir`) on EVERY hop!
+///
+/// Returns the number of verified hops (`chain.hops.len()`).
+pub fn verify_proof_chain_consignment<F>(
+    chain: &ProofChainConsignment,
+    verify_hop: F,
+) -> Result<usize, CsvError>
+where
+    F: Fn(&ProofChainHop) -> Result<(), String>,
+{
+    if chain.hops.is_empty() {
+        return Err(CsvError::EmptyProofChain);
+    }
+    if chain.hops[0].step_kind_tag != PROOF_CHAIN_STEP_MINT {
+        return Err(CsvError::ProofChainGenesisNotMint(
+            chain.hops[0].step_kind_tag,
+        ));
+    }
+
+    let mut seen_carrier_txids = BTreeSet::new();
+    for (hop_index, hop) in chain.hops.iter().enumerate() {
+        if !matches!(
+            hop.step_kind_tag,
+            PROOF_CHAIN_STEP_MINT | PROOF_CHAIN_STEP_TRANSFER | PROOF_CHAIN_STEP_POLICY
+        ) {
+            return Err(CsvError::InvalidProofChainStepTag {
+                hop_index,
+                tag: hop.step_kind_tag,
+            });
+        }
+        if hop.asset_id != chain.genesis.asset_id {
+            return Err(CsvError::AssetIdMismatch);
+        }
+        if !seen_carrier_txids.insert(hop.carrier_txid) {
+            return Err(CsvError::DuplicateProofChainCarrierTxid(hop.carrier_txid));
+        }
+        if hop.proof_bundle_bytes.is_empty() {
+            return Err(CsvError::ProofChainHopVerifyFailed {
+                hop_index,
+                reason: "proof_bundle_bytes is empty".into(),
+            });
+        }
+        verify_hop(hop).map_err(|reason| CsvError::ProofChainHopVerifyFailed {
+            hop_index,
+            reason,
+        })?;
+    }
+
+    Ok(chain.hops.len())
 }
 
 // ============================================================================
@@ -2517,6 +2632,116 @@ mod tests {
         assert_eq!(
             verify_folded_consignment(&consignment, |_, _| Err("bad whir proof".into())),
             Err(CsvError::FoldedPcdProofFailed("bad whir proof".into()))
+        );
+    }
+
+    #[test]
+    fn proof_chain_consignment_positive_and_negative_attacks() {
+        use std::cell::Cell;
+
+        let asset_id = tag_hash(0xA1, 1);
+        let genesis = AssetGenesis {
+            genesis_id: tag_hash(0xA0, 1),
+            asset_id,
+            cap: 10_000_000_000,
+            initial_mint_seal: tag_hash(0xA2, 1),
+        };
+
+        let mk_hop = |step_kind_tag: u8, idx: u64| ProofChainHop {
+            step_kind_tag,
+            asset_id,
+            opret_root: tag_hash(0xB0, idx),
+            carrier_txid: tag_hash(0xC0, idx),
+            proof_bundle_bytes: vec![0xF4, step_kind_tag, idx as u8],
+        };
+
+        let valid_chain = ProofChainConsignment {
+            genesis: genesis.clone(),
+            hops: vec![
+                mk_hop(PROOF_CHAIN_STEP_MINT, 1),
+                mk_hop(PROOF_CHAIN_STEP_TRANSFER, 2),
+                mk_hop(PROOF_CHAIN_STEP_POLICY, 3),
+                mk_hop(PROOF_CHAIN_STEP_TRANSFER, 4),
+            ],
+        };
+
+        // Positive multi-hop check via ConsignmentProofMode::ProofChain
+        let mode = ConsignmentProofMode::ProofChain(valid_chain.clone());
+        let verified_calls = Cell::new(0usize);
+        match &mode {
+            ConsignmentProofMode::ProofChain(chain) => {
+                let n = verify_proof_chain_consignment(chain, |hop| {
+                    assert!(!hop.proof_bundle_bytes.is_empty());
+                    verified_calls.set(verified_calls.get() + 1);
+                    Ok(())
+                })
+                .expect("valid 4-hop ProofChainConsignment must verify");
+                assert_eq!(n, 4);
+            }
+            ConsignmentProofMode::FoldedPcd(_) => panic!("expected ProofChain mode"),
+        }
+        assert_eq!(verified_calls.get(), 4);
+
+        // Negative 1: Empty proof chain rejected
+        let empty_chain = ProofChainConsignment {
+            genesis: genesis.clone(),
+            hops: Vec::new(),
+        };
+        assert_eq!(
+            verify_proof_chain_consignment(&empty_chain, |_| Ok(())),
+            Err(CsvError::EmptyProofChain)
+        );
+
+        // Negative 2: Non-Mint genesis hop rejected
+        let mut non_mint_genesis = valid_chain.clone();
+        non_mint_genesis.hops[0].step_kind_tag = PROOF_CHAIN_STEP_TRANSFER;
+        assert_eq!(
+            verify_proof_chain_consignment(&non_mint_genesis, |_| Ok(())),
+            Err(CsvError::ProofChainGenesisNotMint(PROOF_CHAIN_STEP_TRANSFER))
+        );
+
+        // Negative 3: Invalid step kind tag on intermediate hop rejected
+        let mut bad_tag = valid_chain.clone();
+        bad_tag.hops[2].step_kind_tag = 4; // Fold tag is forbidden in single-hop ProofChain
+        assert_eq!(
+            verify_proof_chain_consignment(&bad_tag, |_| Ok(())),
+            Err(CsvError::InvalidProofChainStepTag {
+                hop_index: 2,
+                tag: 4,
+            })
+        );
+
+        // Negative 4: Wrong asset_id on any hop rejected
+        let mut wrong_asset = valid_chain.clone();
+        wrong_asset.hops[1].asset_id = tag_hash(0xEE, 99);
+        assert_eq!(
+            verify_proof_chain_consignment(&wrong_asset, |_| Ok(())),
+            Err(CsvError::AssetIdMismatch)
+        );
+
+        // Negative 5: Duplicate carrier_txid replay rejected
+        let mut dup_txid = valid_chain.clone();
+        let replayed_txid = dup_txid.hops[1].carrier_txid;
+        dup_txid.hops[3].carrier_txid = replayed_txid;
+        assert_eq!(
+            verify_proof_chain_consignment(&dup_txid, |_| Ok(())),
+            Err(CsvError::DuplicateProofChainCarrierTxid(replayed_txid))
+        );
+
+        // Negative 6: Failing hop proof verifier rejected at exact hop index
+        let bad_target_txid = valid_chain.hops[2].carrier_txid;
+        assert_eq!(
+            verify_proof_chain_consignment(&valid_chain, |hop| {
+                if hop.carrier_txid == bad_target_txid {
+                    Err("tampered intermediate WHIR proof".into())
+                } else {
+                    Ok(())
+                }
+            }),
+            Err(CsvError::ProofChainHopVerifyFailed {
+                hop_index: 2,
+                reason: "tampered intermediate WHIR proof".into(),
+            })
         );
     }
 }

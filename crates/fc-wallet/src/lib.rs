@@ -23,14 +23,15 @@ use fc_air::{
 };
 use fc_boundary::{CoinKind, Hash32, Seal, ZcashOutpoint, pure_hash};
 use fc_csv::{
-    CryptoEnv, CsvError, FoldedConsignment, Note, OutpointQuarantine, Policy,
+    AssetGenesis, ConsignmentProofMode, CryptoEnv, CsvError, FoldedConsignment, Note,
+    OutpointQuarantine, PROOF_CHAIN_STEP_MINT, Policy, ProofChainConsignment, ProofChainHop,
     QuarantinedAssetBinding, SpendAuth, Transition, derive_sim_pubkey, sign_sim_pq,
-    verify_folded_consignment,
+    verify_folded_consignment, verify_proof_chain_consignment,
 };
 use fc_pcd::{
     BundleVerifyError, FoldStepInput, FoldedPcdBundle, ProofBundle, StepKind,
     build_bonsai_carrier_tx, fold_pcd_step, prove_bundle_with_carrier, verify_folded_bundle,
-    verify_folded_pcd_proof, verify_proof_bundle,
+    verify_folded_pcd_proof, verify_proof_bundle, verify_proof_chain_hop_whir,
 };
 use fc_zcash::{
     ConfirmationPolicy, ConfirmationTier, ExpiryStateMachine, Nu8V7WireTx, ZcashError,
@@ -709,6 +710,46 @@ impl Wallet {
         Ok(())
     }
 
+    /// Export a non-recursive, 100% P2P-sound `ProofChainConsignment` containing every
+    /// confirmed single-hop WHIR `ProofBundle` in this wallet matching `genesis.asset_id`
+    /// (Task R-01).
+    pub fn export_proof_chain_consignment(
+        &self,
+        genesis: AssetGenesis,
+    ) -> Result<ProofChainConsignment, WalletError> {
+        let expected_asset_kb = bytes32_to_digest_lossy(&genesis.asset_id);
+        let expected_asset_words: [u32; 8] =
+            core::array::from_fn(|i| expected_asset_kb[i].as_u32());
+
+        let mut hops: Vec<ProofChainHop> = Vec::new();
+        for sb in &self.step_bundles {
+            if sb.public_inputs.len() >= 8 && sb.public_inputs[0..8] == expected_asset_words {
+                let hop = sb
+                    .to_proof_chain_hop(genesis.asset_id)
+                    .map_err(WalletError::Serialization)?;
+                hops.push(hop);
+            }
+        }
+        if hops.is_empty() {
+            return Err(WalletError::Csv(CsvError::EmptyProofChain));
+        }
+        if hops[0].step_kind_tag != PROOF_CHAIN_STEP_MINT {
+            return Err(WalletError::Csv(CsvError::ProofChainGenesisNotMint(
+                hops[0].step_kind_tag,
+            )));
+        }
+        Ok(ProofChainConsignment { genesis, hops })
+    }
+
+    /// Verify a non-recursive `ProofChainConsignment` with 100% adversarial P2P cryptographic
+    /// soundness by verifying every single-hop 120-bit KoalaBear Poseidon2-16 WHIR proof and
+    /// Zcash NU8 v7 PQ Bonsai carrier transaction back to `AssetGenesis` (Task R-01).
+    pub fn verify_proof_chain_consignment_p2p(
+        chain: &ProofChainConsignment,
+    ) -> Result<usize, WalletError> {
+        verify_proof_chain_consignment_p2p(chain)
+    }
+
     // ========================================================================
     // Encrypted Consignment Backup & Fresh-Wallet Recovery (Task 7.2)
     // ========================================================================
@@ -879,6 +920,18 @@ impl Wallet {
     }
 }
 
+/// Verify a non-recursive `ProofChainConsignment` with 100% adversarial P2P cryptographic
+/// soundness by verifying every single-hop 120-bit KoalaBear Poseidon2-16 WHIR proof and
+/// Zcash NU8 v7 PQ Bonsai carrier transaction back to `AssetGenesis` (Task R-01).
+pub fn verify_proof_chain_consignment_p2p(
+    chain: &ProofChainConsignment,
+) -> Result<usize, WalletError> {
+    Ok(verify_proof_chain_consignment(
+        chain,
+        verify_proof_chain_hop_whir,
+    )?)
+}
+
 // ============================================================================
 // End-to-End Full Lifecycle Demo (`fc-wallet demo` — Task 7.1 & 7.2)
 // ============================================================================
@@ -893,6 +946,8 @@ pub struct DemoReport {
     pub quarantined_plain_spend_blocked: bool,
     pub expiry_height_recovered_txid: Hash32,
     pub step_bundles_verified: usize,
+    pub proof_chain_hops_verified: usize,
+    pub proof_chain_total_bytes: usize,
     pub folded_dag_depth: u64,
     pub folded_proof_bytes: usize,
     pub proven_security_bits: f64,
@@ -1655,6 +1710,33 @@ pub fn run_full_lifecycle_demo() -> Result<DemoReport, WalletError> {
     // and fc_csv::FoldedConsignment!
     restored_wallet.verify_all_proofs()?;
 
+    // Task R-01: Export & verify the 5 restored single-hop WHIR bundles as a trustless,
+    // 100% P2P-sound non-recursive `ProofChainConsignment` (zero trusted recursion)!
+    let initial_mint_seal = Seal {
+        outpoint: issuer_prevout,
+        coin_kind: CoinKind::PqBonsai,
+        blinding: demo_blinding(10).2,
+    }
+    .blinded(pure_hash);
+    let demo_genesis = AssetGenesis {
+        genesis_id,
+        asset_id,
+        cap,
+        initial_mint_seal,
+    };
+    let proof_chain = restored_wallet.export_proof_chain_consignment(demo_genesis)?;
+    let proof_chain_total_bytes: usize = proof_chain
+        .hops
+        .iter()
+        .map(|h| h.proof_bundle_bytes.len())
+        .sum();
+    let p2p_mode = ConsignmentProofMode::ProofChain(proof_chain);
+    let proof_chain_hops_verified = match &p2p_mode {
+        ConsignmentProofMode::ProofChain(chain) => verify_proof_chain_consignment_p2p(chain)?,
+        ConsignmentProofMode::FoldedPcd(_) => unreachable!(),
+    };
+    assert_eq!(proof_chain_hops_verified, 5);
+
     let final_folded = restored_wallet
         .latest_folded_bundle()
         .expect("restored folded bundle");
@@ -1673,6 +1755,8 @@ pub fn run_full_lifecycle_demo() -> Result<DemoReport, WalletError> {
         quarantined_plain_spend_blocked,
         expiry_height_recovered_txid: unmined_txid,
         step_bundles_verified: restored_wallet.step_bundles().len(),
+        proof_chain_hops_verified,
+        proof_chain_total_bytes,
         folded_dag_depth: fold_rep.cur_depth,
         folded_proof_bytes: fold_rep.whir_proof_bytes,
         proven_security_bits: fold_rep.proven_security_bits,

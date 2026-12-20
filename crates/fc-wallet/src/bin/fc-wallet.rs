@@ -65,6 +65,12 @@ fn main() {
                         rep.step_bundles_verified, rep.step_bundles_verified
                     );
                     println!(
+                        "  P2P ProofChain Mode      : {}/{} hops verified ({:.2} KB total, zero trusted recursion!)",
+                        rep.proof_chain_hops_verified,
+                        rep.step_bundles_verified,
+                        rep.proof_chain_total_bytes as f64 / 1024.0
+                    );
+                    println!(
                         "  Recursive Folded DAG     : depth={}, FoldAir WHIR proof={:.2} KB, security={:.2} bits PQ",
                         rep.folded_dag_depth,
                         rep.folded_proof_bytes as f64 / 1024.0,
