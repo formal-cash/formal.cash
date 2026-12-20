@@ -24,7 +24,6 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				AA0000020000000000000001 /* libfc_wallet.a in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -125,6 +124,32 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
+		CEDCB48F30D82150008A9D8B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/../../crates/fc-wallet/include",
+				);
+				INFOPLIST_FILE = FormalCashBench/Info.plist;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/../../target/aarch64-apple-ios/release/libfc_wallet.a",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = cash.formal.iosbench;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = "FormalCashBench/FormalCashBench-Bridging-Header.h";
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
 		FF0000100000000000000001 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -147,34 +172,6 @@
 			};
 			name = Release;
 		};
-		FF0000200000000000000001 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				GENERATE_INFOPLIST_FILE = NO;
-				HEADER_SEARCH_PATHS = (
-					"$(inherited)",
-					"$(PROJECT_DIR)/../../crates/fc-wallet/include",
-				);
-				INFOPLIST_FILE = FormalCashBench/Info.plist;
-				LIBRARY_SEARCH_PATHS = (
-					"$(inherited)",
-					"$(PROJECT_DIR)/../../target/aarch64-apple-ios/release",
-				);
-				MARKETING_VERSION = 0.1;
-				OTHER_LDFLAGS = (
-					"$(inherited)",
-					"-lfc_wallet",
-				);
-				PRODUCT_BUNDLE_IDENTIFIER = cash.formal.iosbench;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SUPPORTED_PLATFORMS = iphoneos;
-				SWIFT_OBJC_BRIDGING_HEADER = "FormalCashBench/FormalCashBench-Bridging-Header.h";
-				TARGETED_DEVICE_FAMILY = 1;
-			};
-			name = Debug;
-		};
 		FF0000210000000000000001 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -186,14 +183,9 @@
 					"$(PROJECT_DIR)/../../crates/fc-wallet/include",
 				);
 				INFOPLIST_FILE = FormalCashBench/Info.plist;
-				LIBRARY_SEARCH_PATHS = (
-					"$(inherited)",
-					"$(PROJECT_DIR)/../../target/aarch64-apple-ios/release",
-				);
-				MARKETING_VERSION = 0.1;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
-					"-lfc_wallet",
+					"$(PROJECT_DIR)/../../target/aarch64-apple-ios/release/libfc_wallet.a",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = cash.formal.iosbench;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -218,8 +210,8 @@
 		FF0000020000000000000001 /* Build configuration list for PBXNativeTarget "FormalCashBench" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				FF00002000000000000001 /* Debug */,
 				FF0000210000000000000001 /* Release */,
+				CEDCB48F30D82150008A9D8B /* Debug */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
