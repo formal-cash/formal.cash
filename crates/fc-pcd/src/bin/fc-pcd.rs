@@ -699,12 +699,13 @@ fn cmd_fold_bench(args: &[String]) {
 #[cfg(feature = "in-circuit-recursion")]
 fn cmd_recurse_exp(args: &[String]) {
     use fc_pcd::in_circuit_recursion::{
-        RecursionFriPolicy, prove_step_fri, run_in_circuit_experiment,
-        run_in_circuit_whir_experiment, run_two_layer_recursive_chain,
+        RecursionFriPolicy, aggregate_step_proofs_in_circuit_cached, prove_step_fri,
+        run_in_circuit_experiment, run_in_circuit_whir_experiment, run_two_layer_recursive_chain,
     };
 
     let policy_name = parse_flag(args, "--policy").unwrap_or_else(|| "dev".to_string());
     let outer_mode = parse_flag(args, "--outer").unwrap_or_else(|| "fri".to_string());
+    let use_cached = args.iter().any(|a| a == "--cached");
     let num_children: usize = parse_flag(args, "--children")
         .and_then(|s| s.parse().ok())
         .unwrap_or(2);
@@ -715,8 +716,12 @@ fn cmd_recurse_exp(args: &[String]) {
         "dev" | "dev_fast" => RecursionFriPolicy::dev_fast(),
         "pq100" | "pq_100" => RecursionFriPolicy::pq_100(),
         "pq120" | "pq_120" => RecursionFriPolicy::pq_120(),
+        "pq120_tuned" | "pq120-tuned" => RecursionFriPolicy::pq_120_tuned(),
+        "pq120_fast" | "pq120-fast" => RecursionFriPolicy::pq_120_fast(),
         other => {
-            eprintln!("[fc-pcd recurse-exp] unknown --policy '{other}' (use dev|pq100|pq120)");
+            eprintln!(
+                "[fc-pcd recurse-exp] unknown --policy '{other}' (use dev|pq100|pq120|pq120_tuned|pq120_fast)"
+            );
             exit(2);
         }
     };
@@ -749,6 +754,50 @@ fn cmd_recurse_exp(args: &[String]) {
             );
         }
         "fri" => {
+            if use_cached {
+                let f = build_shielded_flow_fixtures();
+                let mint_fri = prove_step_fri(
+                    StepKind::Mint,
+                    &f.mint_inst.trace,
+                    &f.mint_inst.public_values,
+                    policy,
+                )
+                .unwrap();
+                let transfer_fri = prove_step_fri(
+                    StepKind::Transfer,
+                    &f.transfer_inst.trace,
+                    &f.transfer_inst.public_values,
+                    policy,
+                )
+                .unwrap();
+                let children: Vec<&_> = if num_children >= 2 {
+                    vec![&mint_fri, &transfer_fri]
+                } else {
+                    vec![&transfer_fri]
+                };
+                // Cold call (populates cache)
+                let cold =
+                    aggregate_step_proofs_in_circuit_cached(&children, policy, true).unwrap();
+                // Warm call (0.0 ms circuit_build_ms!)
+                let t_warm = Instant::now();
+                let warm =
+                    aggregate_step_proofs_in_circuit_cached(&children, policy, true).unwrap();
+                let warm_total = t_warm.elapsed().as_secs_f64() * 1_000.0;
+                println!(
+                    "[fc-pcd recurse-exp] OK outer=fri(cached) policy={} children={} cold_build_ms={:.1} warm_build_ms={:.1} warm_run_ms={:.1} warm_prove_ms={:.1} warm_total_ms={:.1} verify_ms={:.2} proof_kb={:.1} max_trace_h={}",
+                    policy.label,
+                    num_children,
+                    cold.circuit_build_ms,
+                    warm.circuit_build_ms,
+                    warm.trace_run_ms,
+                    warm.prove_ms,
+                    warm_total,
+                    warm.verify_ms,
+                    warm.proof_bytes as f64 / 1024.0,
+                    warm.max_trace_height
+                );
+                return;
+            }
             let (inner_ms, node) =
                 run_in_circuit_experiment(num_children, policy).unwrap_or_else(|e| {
                     eprintln!("[fc-pcd recurse-exp] FRI ERROR: {e}");

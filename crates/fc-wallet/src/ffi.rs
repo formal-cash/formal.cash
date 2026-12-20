@@ -243,6 +243,22 @@ pub struct FcMobileBenchResult {
     pub verified_ok: u32,
 }
 
+/// Configure the global Rayon prover thread pool size (e.g. `2` on mobile P-cores to prevent
+/// thermal E-core throttling). Safe to call once at app startup before proving.
+#[no_mangle]
+pub extern "C" fn fc_set_prover_threads(num_threads: u32) -> i32 {
+    if num_threads == 0 {
+        return FC_FFI_ERR_BAD_ARG;
+    }
+    // Setting RAYON_NUM_THREADS before first Rayon initialization is portable without extra deps.
+    if std::env::var_os("RAYON_NUM_THREADS").is_none() {
+        std::env::set_var("RAYON_NUM_THREADS", num_threads.to_string());
+        FC_FFI_OK
+    } else {
+        FC_FFI_ERR_INVALID
+    }
+}
+
 /// Run an on-device proving + verification benchmark for one `formal_cash` circuit kind.
 ///
 /// # Safety

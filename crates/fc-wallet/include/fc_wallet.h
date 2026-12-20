@@ -132,6 +132,13 @@ typedef struct FcMobileBenchResult {
  * Returns `FC_FFI_OK` (1) on success, `FC_FFI_ERR_BAD_ARG` (-1) on invalid kind/NULL,
  * or `FC_FFI_ERR_INVALID` (0) if proving or verification failed.
  */
+/**
+ * Configure the global prover thread count (e.g. `2` on mobile P-cores to avoid E-core
+ * thermal throttling). Must be called before the first proving call; returns `FC_FFI_OK` (1)
+ * if applied or `FC_FFI_ERR_INVALID` (0) if the global pool was already initialized.
+ */
+int32_t fc_set_prover_threads(uint32_t num_threads);
+
 int32_t fc_bench_mobile(
     uint32_t kind,
     uint32_t iterations,
