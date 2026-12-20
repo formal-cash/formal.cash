@@ -1,0 +1,4 @@
+module FcWalletFFI {
+    header "fc_wallet.h"
+    export *
+}

@@ -1,0 +1,222 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		AA0000010000000000000001 /* FormalCashBenchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000001 /* FormalCashBenchApp.swift */; };
+		AA0000020000000000000001 /* libfc_wallet.a in Frameworks */ = {isa = PBXBuildFile; fileRef = BB0000020000000000000001 /* libfc_wallet.a */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		BB0000000000000000000001 /* FormalCashBench.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = FormalCashBench.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BB0000010000000000000001 /* FormalCashBenchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FormalCashBenchApp.swift; sourceTree = "<group>"; };
+		BB0000020000000000000001 /* libfc_wallet.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; name = libfc_wallet.a; path = "../../target/aarch64-apple-ios/release/libfc_wallet.a"; sourceTree = "<group>"; };
+		BB0000030000000000000001 /* FormalCashBench-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "FormalCashBench-Bridging-Header.h"; sourceTree = "<group>"; };
+		BB0000040000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		CC0000010000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		DD0000000000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				DD0000010000000000000001 /* FormalCashBench */,
+				DD0000020000000000000001 /* Frameworks */,
+				DD0000030000000000000001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		DD0000010000000000000001 /* FormalCashBench */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000010000000000000001 /* FormalCashBenchApp.swift */,
+				BB0000030000000000000001 /* FormalCashBench-Bridging-Header.h */,
+				BB0000040000000000000001 /* Info.plist */,
+			);
+			path = FormalCashBench;
+			sourceTree = "<group>";
+		};
+		DD0000020000000000000001 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000020000000000000001 /* libfc_wallet.a */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		DD0000030000000000000001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000000000000000000001 /* FormalCashBench.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		EE0000010000000000000001 /* FormalCashBench */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = FF0000020000000000000001 /* Build configuration list for PBXNativeTarget "FormalCashBench" */;
+			buildPhases = (
+				EE0000020000000000000001 /* Sources */,
+				CC0000010000000000000001 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = FormalCashBench;
+			productName = FormalCashBench;
+			productReference = BB0000000000000000000001 /* FormalCashBench.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		EE0000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = FF0000010000000000000001 /* Build configuration list for PBXProject "FormalCashBench" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = DD0000000000000000000001;
+			productRefGroup = DD0000030000000000000001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				EE0000010000000000000001 /* FormalCashBench */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		EE0000020000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000010000000000000001 /* FormalCashBenchApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		CEDCB48F30D82150008A9D8B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/../../crates/fc-wallet/include",
+				);
+				INFOPLIST_FILE = FormalCashBench/Info.plist;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/../../target/aarch64-apple-ios/release/libfc_wallet.a",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = cash.formal.iosbench;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = "FormalCashBench/FormalCashBench-Bridging-Header.h";
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		FF0000100000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		FF0000110000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		FF0000210000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/../../crates/fc-wallet/include",
+				);
+				INFOPLIST_FILE = FormalCashBench/Info.plist;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/../../target/aarch64-apple-ios/release/libfc_wallet.a",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = cash.formal.iosbench;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = "FormalCashBench/FormalCashBench-Bridging-Header.h";
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		FF0000010000000000000001 /* Build configuration list for PBXProject "FormalCashBench" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FF0000100000000000000001 /* Debug */,
+				FF0000110000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		FF0000020000000000000001 /* Build configuration list for PBXNativeTarget "FormalCashBench" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FF0000210000000000000001 /* Release */,
+				CEDCB48F30D82150008A9D8B /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = EE0000000000000000000001 /* Project object */;
+}

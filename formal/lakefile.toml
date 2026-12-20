@@ -1,0 +1,25 @@
+name = "formal-cash"
+defaultTargets = ["FormalCash", "Tests"]
+
+[[lean_lib]]
+name = "FormalCash"
+moreLeanArgs = ["-DwarningAsError=true"]
+
+[[lean_lib]]
+name = "Tests"
+moreLeanArgs = ["-DwarningAsError=true"]
+
+[[lean_exe]]
+name = "vectors"
+root = "FormalCash.Spec.Vectors"
+moreLeanArgs = ["-DwarningAsError=true"]
+
+[[lean_exe]]
+name = "cert_export"
+root = "FormalCash.CertExport"
+moreLeanArgs = ["-DwarningAsError=true"]
+
+[[lean_exe]]
+name = "prime_air_replay"
+root = "FormalCash.PrimeAirReplay"
+moreLeanArgs = ["-DwarningAsError=true"]

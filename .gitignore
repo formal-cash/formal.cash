@@ -1,0 +1,13 @@
+# Private working docs, local secrets & static pages (published separately to gh-pages)
+docs-private/
+site/
+.env
+.env.*
+
+# Build artifacts
+target/
+.lake/
+pkg/
+pkg-web/
+.ruff_cache/
+.DS_Store

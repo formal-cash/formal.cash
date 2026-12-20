@@ -1,0 +1,13 @@
+[package]
+name = "fc-cert-check"
+version = "0.1.0"
+edition = "2021"
+description = "Independent Rust Lean 4 kernel certificate verifier using nanoda_lib"
+
+[workspace]
+
+[dependencies]
+nanoda_lib = { git = "https://github.com/ammkrn/nanoda_lib", rev = "7aa17cf" }
+
+[profile.release]
+opt-level = 3
