@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>formal_cash — Formally Verified Post-Quantum Bearer Assets on Zcash</title>
+  <meta name="description" content="Client-side validated post-quantum bearer notes anchored to Zcash NU8 in 32 bytes, verified by 120-bit KoalaBear WHIR proofs and 33 Lean 4 theorems." />
+  <link rel="icon" type="image/svg+xml" href="./assets/brand/favicon.svg" />
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand-link" href="./">
+        <img src="./assets/brand/florin-coin.svg" width="24" height="24" alt="formal_cash mark" />
+        <span>formal_cash</span>
+      </a>
+      <nav class="site-nav">
+        <a href="./" class="active">Overview</a>
+        <a href="./demo/">Demo</a>
+        <a href="./paper/">Whitepaper</a>
+        <a href="./demo/" class="nav-cta">Try Alice → Bob → Carol</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Hero -->
+    <section class="hero-section">
+      <div class="hero-copy">
+        <div class="eyebrow">Zcash NU8 · KoalaBear WHIR · Lean 4.36</div>
+        <h1 class="hero-title">Bearer cash for Zcash,<br />proved in Lean.</h1>
+        <p class="lead">
+          Issue colored digital notes and pass them directly between wallets. Only 32 bytes ever touch Zcash. Every supply cap, transfer conservation law, and policy rule is machine-checked by a formal kernel and verified in milliseconds in your browser.
+        </p>
+        <div class="hero-actions">
+          <a href="./demo/" class="btn btn-primary">Open Alice → Bob → Carol Demo</a>
+          <a href="./paper/" class="btn btn-secondary">Read the Whitepaper</a>
+        </div>
+        <div class="hero-stats">
+          <span>33 Lean theorems</span>
+          <span>·</span>
+          <span>0 sorry</span>
+          <span>·</span>
+          <span>120-bit PQ WHIR</span>
+          <span>·</span>
+          <span>250 B live NU8 tx</span>
+        </div>
+      </div>
+
+      <!-- Engraved Bearer Note Specimen -->
+      <div class="note-desk">
+        <div class="bearer-note" id="hero-note">
+          <div class="note-top">
+            <div class="note-brand">
+              <div id="hero-note-mark"></div>
+              <div>
+                <div class="note-series" id="hero-note-series">ƒUSD · SERIES 01</div>
+                <div class="note-serial">BLOCK 4,766,028 · NU8 TESTNET</div>
+              </div>
+            </div>
+            <div style="text-align:right">
+              <div class="note-serial">ZCASH L1</div>
+              <div class="note-serial" style="color:var(--ink);font-weight:600">32B SEAL</div>
+            </div>
+          </div>
+
+          <div class="note-denom">
+            <div class="note-amount" id="hero-note-amount">ƒ 1,000,000</div>
+            <div class="note-color-label" id="hero-color-name">Primary Black</div>
+          </div>
+
+          <div class="note-meta-row">
+            <span>MintAir · 120-bit WHIR</span>
+            <span>OP_RETURN 327c24…e53429</span>
+          </div>
+
+          <div class="note-verify-bar">
+            <span class="note-status" id="hero-verify-status">Real 342 KB proof ready · 234 KB WASM</span>
+            <button type="button" class="btn btn-primary btn-sm" id="hero-verify-btn">Verify in Browser</button>
+          </div>
+        </div>
+
+        <div class="swatch-bar">
+          <span>Colored coins — preview asset tint:</span>
+          <div class="swatches" id="hero-swatches"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Protocol Specification Rows -->
+    <section class="spec-section">
+      <div class="spec-header">
+        <h2 class="section-title">How a Bearer Note Works</h2>
+        <span class="eyebrow">Client-Side Validated · Zero Global Bloat</span>
+      </div>
+
+      <div class="spec-list">
+        <div class="spec-row">
+          <div class="spec-idx">01 · L1 Anchor</div>
+          <div class="spec-name">32-byte Zcash NU8 OP_RETURN</div>
+          <div class="spec-desc">
+            Zcash never sees asset tickers, amounts, or policy rules. Each transition packs eight 31-bit KoalaBear field limbs directly into one opaque 32-byte <code>OP_RETURN</code> — eliminating SHA-256 inside the STARK circuit. Confirmed live on NU8 testnet at block <code>4,766,028</code> (tx <code>cb160de7…5e23</code>, 250 bytes).
+          </div>
+        </div>
+
+        <div class="spec-row">
+          <div class="spec-idx">02 · Post-Quantum</div>
+          <div class="spec-name">120-bit Hash-Based WHIR</div>
+          <div class="spec-desc">
+            <code>MintAir</code>, <code>TransferAir</code>, <code>PolicyAir</code>, and <code>FoldAir</code> prove validity over KoalaBear Poseidon2-16 with zero elliptic-curve or lattice assumptions in soundness. Native verification takes 3.25–6.16 ms; browser WASM verification takes ~12 ms.
+          </div>
+        </div>
+
+        <div class="spec-row">
+          <div class="spec-idx">03 · Formal Kernel</div>
+          <div class="spec-name">33 Lean 4 Theorems + nanoda_lib</div>
+          <div class="spec-desc">
+            Supply caps, conservation, distinct input seals, vesting cliffs, HTLC timeouts, and <code>no_std</code> boundary codecs are proved in Lean 4.36 with zero <code>sorry</code> and independently re-checked by the Rust <code>nanoda_lib</code> kernel admitting only <code>{propext, Quot.sound, Classical.choice}</code>.
+          </div>
+        </div>
+
+        <div class="spec-row">
+          <div class="spec-idx">04 · Off-Chain Privacy</div>
+          <div class="spec-name">X-Wing + Keccak Duplex AEAD</div>
+          <div class="spec-desc">
+            Consignments travel directly peer-to-peer or via encrypted cloud sync using zero-lattice <code>Keccak-f[1600]</code> Duplex AEAD for self-backup and IETF X-Wing (<code>X25519 + ML-KEM-768</code>) for wallet-to-wallet delivery.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Live NU8 Anchor & Audit Callout -->
+    <section class="spec-section" style="padding-top:36px">
+      <div class="callout" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px">
+        <div style="max-width:640px">
+          <div class="eyebrow" style="margin-bottom:4px">Reproducible Verification</div>
+          <div style="font-weight:600;font-size:15px;margin-bottom:4px">Don't trust a PDF audit — re-run the kernel check.</div>
+          <div style="font-size:13px;color:var(--ink-body)">
+            Run <code class="mono" style="background:#eae9e4;padding:2px 6px;border-radius:4px">python3 scripts/dev.py audit-lean</code> to verify all 33 theorems, 155 Rust↔Lean vectors, and independent <code>nanoda_lib</code> kernel certificates in ~5.5 seconds.
+          </div>
+        </div>
+        <a href="./paper/#verification" class="btn btn-secondary">Inspect Scorecard →</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div class="brand-link" style="font-size:13px">
+        <img src="./assets/brand/florin-ring.svg" width="18" height="18" alt="" />
+        <span>formal_cash</span>
+      </div>
+      <div class="mono" style="font-size:11.5px">
+        NU8 Testnet Anchor: cb160de7eecc99b9…ecfe5e23 (Block 4,766,028)
+      </div>
+    </div>
+  </footer>
+
+  <script type="module" src="./js/landing.js"></script>
+</body>
+</html>
