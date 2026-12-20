@@ -1,5 +1,6 @@
-# Private working docs & local secrets
+# Private working docs, local secrets & static pages (published separately to gh-pages)
 docs-private/
+site/
 .env
 .env.*
 

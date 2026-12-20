@@ -7,7 +7,7 @@ description = "Independent Rust Lean 4 kernel certificate verifier using nanoda_
 [workspace]
 
 [dependencies]
-nanoda_lib = { path = "/Users/user/.cargo/git/checkouts/nanoda_lib-f1d81d21c8c677f7/7aa17cf" }
+nanoda_lib = { git = "https://github.com/ammkrn/nanoda_lib", rev = "7aa17cf" }
 
 [profile.release]
 opt-level = 3
