@@ -71,7 +71,7 @@ fn main() {
                         rep.proven_security_bits
                     );
                     println!(
-                        "  Encrypted Backup/Restore : Symmetric256={:.2} KB, Hybrid ML-KEM-768={:.2} KB (fresh-wallet verified!)",
+                        "  Encrypted Backup/Restore : Symmetric256={:.2} KB, X-Wing (X25519+ML-KEM-768)={:.2} KB (fresh-wallet verified!)",
                         rep.symmetric_backup_bytes as f64 / 1024.0,
                         rep.hybrid_mlkem_backup_bytes as f64 / 1024.0
                     );

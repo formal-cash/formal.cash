@@ -13,8 +13,11 @@ fc-boundary = { path = "../fc-boundary" }
 fc-csv = { path = "../fc-csv" }
 fc-pcd = { path = "../fc-pcd" }
 fc-zcash = { path = "../fc-zcash" }
+getrandom = "0.2.17"
+ml-kem = { version = "0.3.7", features = ["hazmat"] }
 postcard = { version = "1", features = ["alloc"] }
 serde = { version = "1", features = ["derive"] }
+x25519-dalek = { version = "2.0.1", features = ["static_secrets"] }
 
 [[bin]]
 name = "fc-wallet"

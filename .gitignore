@@ -1,5 +1,7 @@
-# Private working docs (explicitly promote vetted docs into docs/)
+# Private working docs & local secrets
 docs-private/
+.env
+.env.*
 
 # Build artifacts
 target/

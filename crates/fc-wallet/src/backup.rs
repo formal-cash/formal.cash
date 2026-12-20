@@ -1,4 +1,4 @@
-//! Post-Quantum Authenticated Consignment Backup (`PqSpongeAead` + Hybrid ML-KEM-768 Envelope).
+//! Post-Quantum Authenticated Consignment Backup (`PqSpongeAead` + IETF X-Wing Envelope).
 //!
 //! Cryptographic construction (`#![forbid(unsafe_code)]`, zero external network dependencies):
 //! - **Permutation**: Standard 24-round NIST FIPS 202 `Keccak-f[1600]` (1600-bit state, verified
@@ -11,25 +11,40 @@
 //!   - **192-bit extended nonce** (`[u8; 24]`).
 //!   - **256-bit MAC tag** (`[u8; 32]`), verified in **constant time** before releasing any
 //!     decrypted plaintext.
-//! - **Hybrid Post-Quantum Key Encapsulation Envelope (`KemEnvelope`)**:
-//!   Supports both direct 256-bit pre-shared/derived keys (`KemSuite::Symmetric256`) and hybrid
-//!   **ML-KEM-768 (FIPS 203, 1,088-byte ciphertext) + 256-bit symmetric key** encapsulation
-//!   (`KemSuite::HybridMlKem768`) via the `MlKem768Provider` trait without changing a single byte
-//!   of the backup wire format.
+//! - **Key Encapsulation Modes (`KemEnvelope`)**:
+//!   1. `Symmetric256`: Zero-lattice default for **self-backup** (seed-derived 256-bit key +
+//!      Keccak Duplex AEAD; pure symmetric/hash assumption matching Bonsai & Poseidon2).
+//!   2. `XWing`: Real **IETF X-Wing (`X25519 + FIPS 203 ML-KEM-768`)** hybrid post-quantum KEM
+//!      (`1,216 B` public key, `1,120 B` ciphertext, `32 B` compact seed secret key) using audited
+//!      `ml-kem` + `x25519-dalek` crates for **public-key wallet-to-wallet consignment delivery**
+//!      and **cold-key backup**, aligned with Zcash's Tachyon/Epoch PQ note-encryption direction.
 
 use fc_boundary::{Hash32, u64_le};
+use ml_kem::{
+    Ciphertext as MlKemCiphertext, Decapsulate, DecapsulationKey, EncapsulationKey, KeyExport,
+    MlKem768, array::Array,
+};
 use serde::{Deserialize, Serialize};
+use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret as X25519StaticSecret};
 
 pub const BACKUP_BLOB_MAGIC: [u8; 4] = *b"FCBK";
-pub const BACKUP_BLOB_VERSION: u16 = 1;
+pub const BACKUP_BLOB_VERSION: u16 = 2;
 pub const MAX_BACKUP_BLOB_BYTES: usize = 32 * 1024 * 1024;
 
 /// Standard FIPS 203 ML-KEM-768 encapsulation key byte length.
 pub const ML_KEM_768_EK_LEN: usize = 1_184;
-/// Standard FIPS 203 ML-KEM-768 decapsulation key byte length.
-pub const ML_KEM_768_DK_LEN: usize = 2_400;
 /// Standard FIPS 203 ML-KEM-768 ciphertext byte length.
 pub const ML_KEM_768_CT_LEN: usize = 1_088;
+/// X25519 public key / ephemeral ciphertext byte length.
+pub const X25519_KEY_LEN: usize = 32;
+/// IETF X-Wing (`X25519 + ML-KEM-768`) public key length (`1,184 + 32 = 1,216 B`).
+pub const XWING_PK_LEN: usize = ML_KEM_768_EK_LEN + X25519_KEY_LEN;
+/// IETF X-Wing compact decapsulation seed length (`32 B`, expanded via `SHAKE256`).
+pub const XWING_SK_LEN: usize = 32;
+/// IETF X-Wing ciphertext length (`1,088 + 32 = 1,120 B`).
+pub const XWING_CT_LEN: usize = ML_KEM_768_CT_LEN + X25519_KEY_LEN;
+/// IETF `draft-connolly-cfrg-xwing-kem` Section 5.1 combiner label (`\./^\`, 6 bytes).
+pub const XWING_LABEL: [u8; 6] = [0x5c, 0x2e, 0x2f, 0x2f, 0x5e, 0x5c];
 
 /// Duplex AEAD rate in bytes (1024 bits; remaining 576 bits are capacity + frame domain byte).
 const DUPLEX_RATE: usize = 128;
@@ -44,7 +59,9 @@ pub enum BackupError {
     MissingKemProvider,
     UnexpectedKemEnvelope,
     InvalidKemKeyLength(usize),
+    InvalidKemPublicKey,
     InvalidKemCiphertextLength(usize),
+    RngFailed,
     AuthenticationFailed,
 }
 
@@ -147,6 +164,29 @@ pub fn sha3_256(data: &[u8]) -> [u8; 32] {
     out
 }
 
+/// Standard NIST FIPS 202 `SHAKE256(msg, 96)` XOF used by IETF X-Wing `ExpandDecapsulationKey`.
+pub fn shake256_96(msg: &[u8]) -> [u8; 96] {
+    const RATE: usize = 136; // 1088-bit rate for SHAKE256
+    let mut st = [0u64; 25];
+    let mut offset = 0usize;
+    while offset + RATE <= msg.len() {
+        xor_bytes_into_state(&mut st, &msg[offset..offset + RATE]);
+        keccak_f1600(&mut st);
+        offset += RATE;
+    }
+    let mut last = [0u8; RATE];
+    let rem = &msg[offset..];
+    last[..rem.len()].copy_from_slice(rem);
+    last[rem.len()] ^= 0x1f;
+    last[RATE - 1] ^= 0x80;
+    xor_bytes_into_state(&mut st, &last);
+    keccak_f1600(&mut st);
+
+    let mut out = [0u8; 96];
+    squeeze_bytes_from_state(&st, &mut out);
+    out
+}
+
 #[inline]
 fn xor_byte_at(st: &mut [u64; 25], byte_idx: usize, val: u8) {
     let lane = byte_idx / 8;
@@ -186,121 +226,139 @@ fn ct_eq_32(a: &[u8; 32], b: &[u8; 32]) -> bool {
 }
 
 // ============================================================================
-// Hybrid ML-KEM-768 Encapsulation Envelope & Key Derivation
+// IETF X-Wing (`X25519 + FIPS 203 ML-KEM-768`) Hybrid Post-Quantum KEM
 // ============================================================================
 
 /// Key encapsulation mode carried in the authenticated backup header.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KemEnvelope {
-    /// Direct 256-bit pre-shared / hardware-keychain backup key + 256-bit KDF salt.
+    /// Zero-lattice default for **self-backup**: direct 256-bit seed-derived key + 256-bit KDF salt.
     Symmetric256 { kdf_salt: [u8; 32] },
-    /// Hybrid FIPS 203 ML-KEM-768 (`1,088`-byte ciphertext) combined with a 256-bit
-    /// symmetric backup secret via the 256-bit post-quantum sponge KDF.
-    HybridMlKem768 {
+    /// Real **IETF X-Wing (`X25519 + FIPS 203 ML-KEM-768`)** (`1,120`-byte ciphertext) for
+    /// public-key wallet-to-wallet consignment delivery and cold-key backup.
+    XWing {
         kdf_salt: [u8; 32],
-        recipient_ek_fingerprint: [u8; 32],
+        recipient_pk_fingerprint: [u8; 32],
         kem_ciphertext: Vec<u8>,
     },
 }
 
-/// Pluggable FIPS 203 ML-KEM-768 provider interface (`ek = 1,184 B`, `dk = 2,400 B`,
-/// `ct = 1,088 B`, `shared_secret = 32 B`).
-pub trait MlKem768Provider {
-    fn encaps(&self, ek: &[u8]) -> Result<(Vec<u8>, [u8; 32]), BackupError>;
-    fn decaps(&self, dk: &[u8], ct: &[u8]) -> Result<[u8; 32], BackupError>;
-}
+/// Real IETF X-Wing (`draft-connolly-cfrg-xwing-kem`: `X25519 + ML-KEM-768`) keypair & KEM.
+#[derive(Clone, Copy, Debug)]
+pub struct XWingKem;
 
-/// Deterministic offline ML-KEM-768 envelope test provider matching exact FIPS 203 byte sizes
-/// (`1,184 B` `ek`, `2,400 B` `dk`, `1,088 B` `ct`, `32 B` `ss`) for zero-network verification.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct DeterministicMlKem768Sim {
-    pub encaps_seed: [u8; 32],
-}
-
-impl DeterministicMlKem768Sim {
-    /// Derive a matching `(ek: 1184 B, dk: 2400 B)` keypair from a 32-byte keygen seed.
-    pub fn keygen(seed: &[u8; 32]) -> (Vec<u8>, Vec<u8>) {
-        let mut ek = Vec::with_capacity(ML_KEM_768_EK_LEN);
-        let mut blk = 0u64;
-        while ek.len() < ML_KEM_768_EK_LEN {
-            let mut pre = [0u8; 56];
-            pre[..16].copy_from_slice(b"MLKEM768-SIM-EK1");
-            pre[16..48].copy_from_slice(seed);
-            pre[48..56].copy_from_slice(&u64_le(blk));
-            let h = sha3_256(&pre);
-            let take = (ML_KEM_768_EK_LEN - ek.len()).min(32);
-            ek.extend_from_slice(&h[..take]);
-            blk += 1;
-        }
-        let ek_hash = sha3_256(&ek);
-        let mut dk = vec![0u8; ML_KEM_768_DK_LEN];
-        dk[..32].copy_from_slice(seed);
-        dk[32..64].copy_from_slice(&ek_hash);
-        dk[64..64 + ML_KEM_768_EK_LEN].copy_from_slice(&ek);
-        (ek, dk)
-    }
-}
-
-impl MlKem768Provider for DeterministicMlKem768Sim {
-    fn encaps(&self, ek: &[u8]) -> Result<(Vec<u8>, [u8; 32]), BackupError> {
-        if ek.len() != ML_KEM_768_EK_LEN {
-            return Err(BackupError::InvalidKemKeyLength(ek.len()));
-        }
-        let ek_hash = sha3_256(ek);
-        let mut ss_pre = [0u8; 80];
-        ss_pre[..16].copy_from_slice(b"MLKEM768-SIM-SS1");
-        ss_pre[16..48].copy_from_slice(&ek_hash);
-        ss_pre[48..80].copy_from_slice(&self.encaps_seed);
-        let shared_secret = sha3_256(&ss_pre);
-
-        let mut ct = vec![0u8; ML_KEM_768_CT_LEN];
-        ct[..32].copy_from_slice(&self.encaps_seed);
-        let mut bind_pre = [0u8; 80];
-        bind_pre[..16].copy_from_slice(b"MLKEM768-SIM-CT1");
-        bind_pre[16..48].copy_from_slice(&ek_hash);
-        bind_pre[48..80].copy_from_slice(&self.encaps_seed);
-        let ct_tag = sha3_256(&bind_pre);
-        ct[32..64].copy_from_slice(&ct_tag);
-        for (idx, slot) in ct[64..].iter_mut().enumerate() {
-            *slot = ct_tag[idx % 32] ^ (idx as u8);
-        }
-        Ok((ct, shared_secret))
+impl XWingKem {
+    /// Generate a fresh X-Wing keypair `(pk: 1,216 B, sk_seed: 32 B)` using the OS CSPRNG.
+    pub fn generate_keypair() -> Result<(Vec<u8>, [u8; XWING_SK_LEN]), BackupError> {
+        let mut sk_seed = [0u8; XWING_SK_LEN];
+        getrandom::getrandom(&mut sk_seed).map_err(|_| BackupError::RngFailed)?;
+        Ok((Self::keygen_from_seed(&sk_seed), sk_seed))
     }
 
-    fn decaps(&self, dk: &[u8], ct: &[u8]) -> Result<[u8; 32], BackupError> {
-        if dk.len() != ML_KEM_768_DK_LEN {
-            return Err(BackupError::InvalidKemKeyLength(dk.len()));
+    /// Deterministic IETF X-Wing `GenerateKeyPairDerand(sk_seed)`:
+    /// expands `SHAKE256(sk_seed, 96)` -> `(d: 32 B, z: 32 B, sk_X: 32 B)` and returns
+    /// `pk = ek_M (1,184 B) || pk_X (32 B)` (`1,216 B`).
+    pub fn keygen_from_seed(sk_seed: &[u8; XWING_SK_LEN]) -> Vec<u8> {
+        let expanded = shake256_96(sk_seed);
+        let mlkem_seed: [u8; 64] = expanded[0..64].try_into().expect("64-byte ML-KEM seed");
+        let x25519_sk_bytes: [u8; 32] = expanded[64..96].try_into().expect("32-byte X25519 sk");
+
+        let dk_m = DecapsulationKey::<MlKem768>::from_seed(Array(mlkem_seed));
+        let ek_m_bytes = dk_m.encapsulation_key().to_bytes();
+
+        let sk_x = X25519StaticSecret::from(x25519_sk_bytes);
+        let pk_x = X25519PublicKey::from(&sk_x);
+
+        let mut pk = Vec::with_capacity(XWING_PK_LEN);
+        pk.extend_from_slice(ek_m_bytes.as_slice());
+        pk.extend_from_slice(pk_x.as_bytes());
+        pk
+    }
+
+    /// IETF X-Wing `Combiner(ss_M, ss_X, ct_X, pk_X) = SHA3-256(ss_M || ss_X || ct_X || pk_X || \./^\)`.
+    fn combiner(ss_m: &[u8; 32], ss_x: &[u8; 32], ct_x: &[u8; 32], pk_x: &[u8; 32]) -> [u8; 32] {
+        let mut buf = [0u8; 32 + 32 + 32 + 32 + 6];
+        buf[0..32].copy_from_slice(ss_m);
+        buf[32..64].copy_from_slice(ss_x);
+        buf[64..96].copy_from_slice(ct_x);
+        buf[96..128].copy_from_slice(pk_x);
+        buf[128..134].copy_from_slice(&XWING_LABEL);
+        sha3_256(&buf)
+    }
+
+    /// Encapsulate to an X-Wing public key (`1,216 B`) using the OS CSPRNG.
+    pub fn encaps(pk: &[u8]) -> Result<(Vec<u8>, [u8; 32]), BackupError> {
+        let mut eseed = [0u8; 64];
+        getrandom::getrandom(&mut eseed).map_err(|_| BackupError::RngFailed)?;
+        Self::encaps_derand(pk, &eseed)
+    }
+
+    /// Deterministic IETF X-Wing `EncapsulateDerand(pk, eseed)`:
+    /// `m = eseed[0..32]` (ML-KEM-768 coins), `ek_X = eseed[32..64]` (X25519 ephemeral secret).
+    pub fn encaps_derand(pk: &[u8], eseed: &[u8; 64]) -> Result<(Vec<u8>, [u8; 32]), BackupError> {
+        if pk.len() != XWING_PK_LEN {
+            return Err(BackupError::InvalidKemKeyLength(pk.len()));
         }
-        if ct.len() != ML_KEM_768_CT_LEN {
+        let ek_m_raw: [u8; ML_KEM_768_EK_LEN] = pk[0..ML_KEM_768_EK_LEN]
+            .try_into()
+            .expect("1184-byte ek_M");
+        let pk_x_raw: [u8; X25519_KEY_LEN] = pk[ML_KEM_768_EK_LEN..XWING_PK_LEN]
+            .try_into()
+            .expect("32-byte pk_X");
+
+        // Validates canonical ML-KEM-768 modulus per FIPS 203 Section 7.2
+        let ek_m = EncapsulationKey::<MlKem768>::new(&Array(ek_m_raw))
+            .map_err(|_| BackupError::InvalidKemPublicKey)?;
+        let m_coins: [u8; 32] = eseed[0..32].try_into().expect("32-byte m");
+        let (ct_m, ss_m) = ek_m.encapsulate_deterministic(&Array(m_coins));
+
+        let ek_x_bytes: [u8; 32] = eseed[32..64].try_into().expect("32-byte ek_X");
+        let ek_x = X25519StaticSecret::from(ek_x_bytes);
+        let ct_x = X25519PublicKey::from(&ek_x);
+        let pk_x = X25519PublicKey::from(pk_x_raw);
+        let ss_x = ek_x.diffie_hellman(&pk_x);
+
+        let ss_m_arr: [u8; 32] = ss_m.as_slice().try_into().expect("32-byte ss_M");
+        let ss = Self::combiner(&ss_m_arr, ss_x.as_bytes(), ct_x.as_bytes(), &pk_x_raw);
+
+        let mut ct = Vec::with_capacity(XWING_CT_LEN);
+        ct.extend_from_slice(ct_m.as_slice());
+        ct.extend_from_slice(ct_x.as_bytes());
+        Ok((ct, ss))
+    }
+
+    /// IETF X-Wing `Decapsulate(ct, sk_seed)` returning the 32-byte hybrid shared secret.
+    pub fn decaps(sk_seed: &[u8; XWING_SK_LEN], ct: &[u8]) -> Result<[u8; 32], BackupError> {
+        if ct.len() != XWING_CT_LEN {
             return Err(BackupError::InvalidKemCiphertextLength(ct.len()));
         }
-        let mut ek_hash = [0u8; 32];
-        ek_hash.copy_from_slice(&dk[32..64]);
-        let mut encaps_seed = [0u8; 32];
-        encaps_seed.copy_from_slice(&ct[..32]);
+        let expanded = shake256_96(sk_seed);
+        let mlkem_seed: [u8; 64] = expanded[0..64].try_into().expect("64-byte ML-KEM seed");
+        let x25519_sk_bytes: [u8; 32] = expanded[64..96].try_into().expect("32-byte X25519 sk");
 
-        let mut bind_pre = [0u8; 80];
-        bind_pre[..16].copy_from_slice(b"MLKEM768-SIM-CT1");
-        bind_pre[16..48].copy_from_slice(&ek_hash);
-        bind_pre[48..80].copy_from_slice(&encaps_seed);
-        let expected_ct_tag = sha3_256(&bind_pre);
-        let mut got_ct_tag = [0u8; 32];
-        got_ct_tag.copy_from_slice(&ct[32..64]);
+        let dk_m = DecapsulationKey::<MlKem768>::from_seed(Array(mlkem_seed));
+        let sk_x = X25519StaticSecret::from(x25519_sk_bytes);
+        let pk_x = X25519PublicKey::from(&sk_x);
 
-        // Implicit-rejection style fallback secret on corrupted KEM ciphertext (FIPS 203):
-        if !ct_eq_32(&expected_ct_tag, &got_ct_tag) {
-            let mut rej_pre = Vec::with_capacity(48 + ct.len());
-            rej_pre.extend_from_slice(b"MLKEM768-SIM-REJ");
-            rej_pre.extend_from_slice(&dk[..32]);
-            rej_pre.extend_from_slice(ct);
-            return Ok(sha3_256(&rej_pre));
-        }
+        let ct_m_raw: [u8; ML_KEM_768_CT_LEN] = ct[0..ML_KEM_768_CT_LEN]
+            .try_into()
+            .expect("1088-byte ct_M");
+        let ct_x_raw: [u8; X25519_KEY_LEN] = ct[ML_KEM_768_CT_LEN..XWING_CT_LEN]
+            .try_into()
+            .expect("32-byte ct_X");
 
-        let mut ss_pre = [0u8; 80];
-        ss_pre[..16].copy_from_slice(b"MLKEM768-SIM-SS1");
-        ss_pre[16..48].copy_from_slice(&ek_hash);
-        ss_pre[48..80].copy_from_slice(&encaps_seed);
-        Ok(sha3_256(&ss_pre))
+        let ct_m: MlKemCiphertext<MlKem768> = Array(ct_m_raw);
+        let ss_m = dk_m.decapsulate(&ct_m);
+        let ct_x = X25519PublicKey::from(ct_x_raw);
+        let ss_x = sk_x.diffie_hellman(&ct_x);
+
+        let ss_m_arr: [u8; 32] = ss_m.as_slice().try_into().expect("32-byte ss_M");
+        Ok(Self::combiner(
+            &ss_m_arr,
+            ss_x.as_bytes(),
+            &ct_x_raw,
+            pk_x.as_bytes(),
+        ))
     }
 }
 
@@ -592,7 +650,7 @@ pub fn decrypt_backup_blob(
     let backup = EncryptedWalletBackup::from_bytes(blob_bytes)?;
     let kdf_salt = match &backup.kem_envelope {
         KemEnvelope::Symmetric256 { kdf_salt } => kdf_salt,
-        KemEnvelope::HybridMlKem768 { .. } => return Err(BackupError::MissingKemProvider),
+        KemEnvelope::XWing { .. } => return Err(BackupError::MissingKemProvider),
     };
     let (enc_key, mac_subkey) = derive_backup_subkeys(master_key, None, kdf_salt);
     let bound_ad = EncryptedWalletBackup::compute_bound_ad(
@@ -611,27 +669,71 @@ pub fn decrypt_backup_blob(
     )
 }
 
-/// Encrypt `plaintext` using the **Hybrid ML-KEM-768 + 256-bit symmetric** backup envelope.
-pub fn encrypt_hybrid_mlkem_backup_blob<K: MlKem768Provider>(
+/// Encrypt `plaintext` using **IETF X-Wing (`X25519 + ML-KEM-768`)** + optional 256-bit
+/// symmetric root key (`master_key = None` for pure public-key wallet-to-wallet consignment
+/// delivery; `master_key = Some(k)` for defense-in-depth cold-key backup).
+pub fn encrypt_xwing_backup_blob(
     plaintext: &[u8],
-    master_key: &Hash32,
-    recipient_mlkem_ek: &[u8],
-    kem_provider: &K,
+    master_key: Option<&Hash32>,
+    recipient_xwing_pk: &[u8],
     nonce: &[u8; 24],
     associated_data: &[u8],
 ) -> Result<Vec<u8>, BackupError> {
-    let (kem_ciphertext, kem_ss) = kem_provider.encaps(recipient_mlkem_ek)?;
-    if kem_ciphertext.len() != ML_KEM_768_CT_LEN {
+    let (kem_ciphertext, kem_ss) = XWingKem::encaps(recipient_xwing_pk)?;
+    seal_xwing_with_kem(
+        plaintext,
+        master_key,
+        recipient_xwing_pk,
+        kem_ciphertext,
+        &kem_ss,
+        nonce,
+        associated_data,
+    )
+}
+
+/// Deterministic variant of [`encrypt_xwing_backup_blob`] taking explicit 64-byte X-Wing
+/// encapsulation coins `eseed` (for reproducible tests and KATs).
+pub fn encrypt_xwing_backup_blob_derand(
+    plaintext: &[u8],
+    master_key: Option<&Hash32>,
+    recipient_xwing_pk: &[u8],
+    eseed: &[u8; 64],
+    nonce: &[u8; 24],
+    associated_data: &[u8],
+) -> Result<Vec<u8>, BackupError> {
+    let (kem_ciphertext, kem_ss) = XWingKem::encaps_derand(recipient_xwing_pk, eseed)?;
+    seal_xwing_with_kem(
+        plaintext,
+        master_key,
+        recipient_xwing_pk,
+        kem_ciphertext,
+        &kem_ss,
+        nonce,
+        associated_data,
+    )
+}
+
+fn seal_xwing_with_kem(
+    plaintext: &[u8],
+    master_key: Option<&Hash32>,
+    recipient_xwing_pk: &[u8],
+    kem_ciphertext: Vec<u8>,
+    kem_ss: &[u8; 32],
+    nonce: &[u8; 24],
+    associated_data: &[u8],
+) -> Result<Vec<u8>, BackupError> {
+    if kem_ciphertext.len() != XWING_CT_LEN {
         return Err(BackupError::InvalidKemCiphertextLength(kem_ciphertext.len()));
     }
     let kdf_salt = derive_kdf_salt(nonce, associated_data);
-    let recipient_ek_fingerprint = sha3_256(recipient_mlkem_ek);
-    let kem_envelope = KemEnvelope::HybridMlKem768 {
+    let recipient_pk_fingerprint = sha3_256(recipient_xwing_pk);
+    let kem_envelope = KemEnvelope::XWing {
         kdf_salt,
-        recipient_ek_fingerprint,
+        recipient_pk_fingerprint,
         kem_ciphertext,
     };
-    let (enc_key, mac_subkey) = derive_backup_subkeys(master_key, Some(&kem_ss), &kdf_salt);
+    let root_key = master_key.copied().unwrap_or([0u8; 32]);
+    let (enc_key, mac_subkey) = derive_backup_subkeys(&root_key, Some(kem_ss), &kdf_salt);
     let bound_ad = EncryptedWalletBackup::compute_bound_ad(
         BACKUP_BLOB_VERSION,
         &kem_envelope,
@@ -650,25 +752,26 @@ pub fn encrypt_hybrid_mlkem_backup_blob<K: MlKem768Provider>(
     backup.to_bytes()
 }
 
-/// Authenticate and decrypt a **Hybrid ML-KEM-768 + 256-bit symmetric** backup blob.
-pub fn decrypt_hybrid_mlkem_backup_blob<K: MlKem768Provider>(
+/// Authenticate, decapsulate, and decrypt an **IETF X-Wing (`X25519 + ML-KEM-768`)** backup
+/// or wallet-to-wallet consignment blob.
+pub fn decrypt_xwing_backup_blob(
     blob_bytes: &[u8],
-    master_key: &Hash32,
-    recipient_mlkem_dk: &[u8],
-    kem_provider: &K,
+    master_key: Option<&Hash32>,
+    recipient_xwing_sk: &[u8; XWING_SK_LEN],
     associated_data: &[u8],
 ) -> Result<Vec<u8>, BackupError> {
     let backup = EncryptedWalletBackup::from_bytes(blob_bytes)?;
     let (kdf_salt, kem_ciphertext) = match &backup.kem_envelope {
-        KemEnvelope::HybridMlKem768 {
+        KemEnvelope::XWing {
             kdf_salt,
             kem_ciphertext,
             ..
         } => (kdf_salt, kem_ciphertext),
         KemEnvelope::Symmetric256 { .. } => return Err(BackupError::UnexpectedKemEnvelope),
     };
-    let kem_ss = kem_provider.decaps(recipient_mlkem_dk, kem_ciphertext)?;
-    let (enc_key, mac_subkey) = derive_backup_subkeys(master_key, Some(&kem_ss), kdf_salt);
+    let kem_ss = XWingKem::decaps(recipient_xwing_sk, kem_ciphertext)?;
+    let root_key = master_key.copied().unwrap_or([0u8; 32]);
+    let (enc_key, mac_subkey) = derive_backup_subkeys(&root_key, Some(&kem_ss), kdf_salt);
     let bound_ad = EncryptedWalletBackup::compute_bound_ad(
         backup.version,
         &backup.kem_envelope,
@@ -775,56 +878,69 @@ mod tests {
     }
 
     #[test]
-    fn hybrid_mlkem768_envelope_roundtrip_and_tamper_rejection() {
-        let key = sha3_256(b"hybrid-symmetric-root-key");
-        let (ek, dk) = DeterministicMlKem768Sim::keygen(&sha3_256(b"mlkem-keygen-seed-1"));
-        let (_, wrong_dk) = DeterministicMlKem768Sim::keygen(&sha3_256(b"mlkem-keygen-seed-2"));
-        assert_eq!(ek.len(), ML_KEM_768_EK_LEN);
-        assert_eq!(dk.len(), ML_KEM_768_DK_LEN);
+    fn xwing_hybrid_kem_roundtrip_and_tamper_rejection() {
+        let key = sha3_256(b"xwing-cold-backup-root-key");
+        let (pk, sk) = XWingKem::generate_keypair().expect("OS-RNG X-Wing keygen");
+        let (_, wrong_sk) = XWingKem::generate_keypair().expect("OS-RNG wrong X-Wing keygen");
+        assert_eq!(pk.len(), XWING_PK_LEN);
+        assert_eq!(sk.len(), XWING_SK_LEN);
 
-        let provider = DeterministicMlKem768Sim {
-            encaps_seed: sha3_256(b"ephemeral-encaps-coins"),
-        };
         let nonce = [0x77u8; 24];
-        let ad = b"wallet-hybrid-mlkem768-v1";
+        let ad = b"wallet-xwing-v2";
         let secret_consignment = b"shielded-folded-consignment-secret-state-bytes";
 
-        let blob = encrypt_hybrid_mlkem_backup_blob(
-            secret_consignment,
-            &key,
-            &ek,
-            &provider,
-            &nonce,
-            ad,
-        )
-        .expect("hybrid ML-KEM-768 backup seal");
-
-        // Attempting symmetric-only decrypt on a HybridMlKem768 envelope fails cleanly
+        // 1. Pure public-key X-Wing wallet-to-wallet consignment delivery (`master_key = None`)
+        let p2p_blob =
+            encrypt_xwing_backup_blob(secret_consignment, None, &pk, &nonce, ad)
+                .expect("X-Wing public-key consignment seal");
         assert_eq!(
-            decrypt_backup_blob(&blob, &key, ad),
+            decrypt_backup_blob(&p2p_blob, &key, ad),
             Err(BackupError::MissingKemProvider)
         );
+        let p2p_opened = decrypt_xwing_backup_blob(&p2p_blob, None, &sk, ad)
+            .expect("X-Wing public-key consignment open");
+        assert_eq!(p2p_opened, secret_consignment);
 
-        let opened = decrypt_hybrid_mlkem_backup_blob(&blob, &key, &dk, &provider, ad)
-            .expect("hybrid ML-KEM-768 backup open");
-        assert_eq!(opened, secret_consignment);
+        // 2. Cold-key X-Wing + 256-bit symmetric backup (`master_key = Some(&key)`)
+        let cold_blob =
+            encrypt_xwing_backup_blob(secret_consignment, Some(&key), &pk, &nonce, ad)
+                .expect("X-Wing cold-backup seal");
+        let cold_opened = decrypt_xwing_backup_blob(&cold_blob, Some(&key), &sk, ad)
+            .expect("X-Wing cold-backup open");
+        assert_eq!(cold_opened, secret_consignment);
 
-        // Wrong ML-KEM-768 decapsulation key MUST fail authentication!
+        // Wrong X-Wing decapsulation seed MUST fail authentication!
         assert_eq!(
-            decrypt_hybrid_mlkem_backup_blob(&blob, &key, &wrong_dk, &provider, ad),
+            decrypt_xwing_backup_blob(&p2p_blob, None, &wrong_sk, ad),
             Err(BackupError::AuthenticationFailed)
         );
 
-        // Corrupted 1,088-byte ML-KEM-768 ciphertext MUST fail authentication (both via
-        // implicit-rejection KDF mismatch AND bound header AD authentication)!
-        let mut tampered_env = EncryptedWalletBackup::from_bytes(&blob).unwrap();
-        if let KemEnvelope::HybridMlKem768 { kem_ciphertext, .. } = &mut tampered_env.kem_envelope {
+        // Corrupted ML-KEM-768 ciphertext byte (index 500) MUST fail!
+        let mut tampered_mlkem = EncryptedWalletBackup::from_bytes(&p2p_blob).unwrap();
+        if let KemEnvelope::XWing { kem_ciphertext, .. } = &mut tampered_mlkem.kem_envelope {
+            assert_eq!(kem_ciphertext.len(), XWING_CT_LEN);
             kem_ciphertext[500] ^= 0x01;
         }
-        let tampered_bytes = tampered_env.to_bytes().unwrap();
         assert_eq!(
-            decrypt_hybrid_mlkem_backup_blob(&tampered_bytes, &key, &dk, &provider, ad),
+            decrypt_xwing_backup_blob(&tampered_mlkem.to_bytes().unwrap(), None, &sk, ad),
             Err(BackupError::AuthenticationFailed)
+        );
+
+        // Corrupted X25519 ephemeral public key byte (index 1100) MUST fail!
+        let mut tampered_x25519 = EncryptedWalletBackup::from_bytes(&p2p_blob).unwrap();
+        if let KemEnvelope::XWing { kem_ciphertext, .. } = &mut tampered_x25519.kem_envelope {
+            kem_ciphertext[ML_KEM_768_CT_LEN + 12] ^= 0x01;
+        }
+        assert_eq!(
+            decrypt_xwing_backup_blob(&tampered_x25519.to_bytes().unwrap(), None, &sk, ad),
+            Err(BackupError::AuthenticationFailed)
+        );
+
+        // Invalid ML-KEM-768 public key (all 0xFF fails FIPS 203 modulus validation) MUST fail!
+        let bad_pk = vec![0xffu8; XWING_PK_LEN];
+        assert_eq!(
+            encrypt_xwing_backup_blob(secret_consignment, None, &bad_pk, &nonce, ad),
+            Err(BackupError::InvalidKemPublicKey)
         );
     }
 }

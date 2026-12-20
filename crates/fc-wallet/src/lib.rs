@@ -43,11 +43,12 @@ pub mod backup;
 pub mod ffi;
 
 pub use backup::{
-    BACKUP_BLOB_MAGIC, BACKUP_BLOB_VERSION, BackupError, DeterministicMlKem768Sim,
-    EncryptedWalletBackup, KemEnvelope, ML_KEM_768_CT_LEN, ML_KEM_768_DK_LEN, ML_KEM_768_EK_LEN,
-    MlKem768Provider, decrypt_backup_blob, decrypt_hybrid_mlkem_backup_blob, duplex_aead_open,
-    duplex_aead_seal, encrypt_backup_blob, encrypt_hybrid_mlkem_backup_blob, keccak_f1600,
-    sha3_256,
+    BACKUP_BLOB_MAGIC, BACKUP_BLOB_VERSION, BackupError, EncryptedWalletBackup, KemEnvelope,
+    MAX_BACKUP_BLOB_BYTES, ML_KEM_768_CT_LEN, ML_KEM_768_EK_LEN, X25519_KEY_LEN, XWING_CT_LEN,
+    XWING_LABEL, XWING_PK_LEN, XWING_SK_LEN, XWingKem, decrypt_backup_blob,
+    decrypt_xwing_backup_blob, duplex_aead_open, duplex_aead_seal, encrypt_backup_blob,
+    encrypt_xwing_backup_blob, encrypt_xwing_backup_blob_derand, keccak_f1600, sha3_256,
+    shake256_96,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -837,42 +838,39 @@ impl Wallet {
         Self::from_snapshot(snap, Some(expected_wallet_id))
     }
 
-    /// Encrypt the complete wallet state using the **Hybrid ML-KEM-768 + 256-bit symmetric**
-    /// post-quantum encapsulation envelope.
-    pub fn export_hybrid_mlkem_backup<K: MlKem768Provider>(
+    /// Encrypt the complete wallet state using **IETF X-Wing (`X25519 + ML-KEM-768`)** for
+    /// public-key wallet-to-wallet consignment delivery (`master_key = None`) or cold-key
+    /// backup (`master_key = Some(key)`).
+    pub fn export_xwing_backup(
         &self,
-        master_key: &Hash32,
-        recipient_mlkem_ek: &[u8],
-        kem_provider: &K,
+        master_key: Option<&Hash32>,
+        recipient_xwing_pk: &[u8],
         nonce: &[u8; 24],
     ) -> Result<Vec<u8>, WalletError> {
         let snap = self.to_snapshot();
         let bytes =
             postcard::to_allocvec(&snap).map_err(|e| WalletError::Serialization(e.to_string()))?;
-        Ok(encrypt_hybrid_mlkem_backup_blob(
+        Ok(encrypt_xwing_backup_blob(
             &bytes,
             master_key,
-            recipient_mlkem_ek,
-            kem_provider,
+            recipient_xwing_pk,
             nonce,
             &self.wallet_id,
         )?)
     }
 
-    /// Authenticate, decapsulate, decrypt, and restore a complete `Wallet` from a
-    /// **Hybrid ML-KEM-768 + 256-bit symmetric** encrypted backup blob.
-    pub fn restore_from_hybrid_mlkem_backup<K: MlKem768Provider>(
+    /// Authenticate, decapsulate, decrypt, and restore a complete `Wallet` from an
+    /// **IETF X-Wing (`X25519 + ML-KEM-768`)** encrypted backup or consignment blob.
+    pub fn restore_from_xwing_backup(
         blob_bytes: &[u8],
-        master_key: &Hash32,
-        recipient_mlkem_dk: &[u8],
-        kem_provider: &K,
+        master_key: Option<&Hash32>,
+        recipient_xwing_sk: &[u8; XWING_SK_LEN],
         expected_wallet_id: &Hash32,
     ) -> Result<Self, WalletError> {
-        let plaintext = decrypt_hybrid_mlkem_backup_blob(
+        let plaintext = decrypt_xwing_backup_blob(
             blob_bytes,
             master_key,
-            recipient_mlkem_dk,
-            kem_provider,
+            recipient_xwing_sk,
             expected_wallet_id,
         )?;
         let snap: WalletSnapshot = postcard::from_bytes(&plaintext)
@@ -1617,14 +1615,10 @@ pub fn run_full_lifecycle_demo() -> Result<DemoReport, WalletError> {
     let backup_nonce = [0x99u8; 24];
     let sym_backup_blob = wallet.export_encrypted_backup(&backup_key, &backup_nonce)?;
 
-    // Hybrid ML-KEM-768 backup + fresh-wallet restore
-    let (mlkem_ek, mlkem_dk) =
-        DeterministicMlKem768Sim::keygen(&sha3_256(b"demo-mlkem768-recipient-seed"));
-    let mlkem_sim = DeterministicMlKem768Sim {
-        encaps_seed: sha3_256(b"demo-mlkem768-ephemeral-seed"),
-    };
+    // Real IETF X-Wing (`X25519 + ML-KEM-768`) backup + fresh-wallet restore
+    let (xwing_pk, xwing_sk) = XWingKem::generate_keypair()?;
     let hybrid_backup_blob =
-        wallet.export_hybrid_mlkem_backup(&backup_key, &mlkem_ek, &mlkem_sim, &backup_nonce)?;
+        wallet.export_xwing_backup(Some(&backup_key), &xwing_pk, &backup_nonce)?;
 
     // Tampered encrypted backup MUST fail restore!
     let mut tampered_blob = sym_backup_blob.clone();
@@ -1635,14 +1629,13 @@ pub fn run_full_lifecycle_demo() -> Result<DemoReport, WalletError> {
         "tampered backup blob MUST be rejected"
     );
 
-    // Fresh-wallet restore from both Symmetric256 and Hybrid ML-KEM-768 backups!
+    // Fresh-wallet restore from both Symmetric256 and real IETF X-Wing backups!
     let mut restored_wallet =
         Wallet::restore_from_encrypted_backup(&sym_backup_blob, &backup_key, &wallet_id)?;
-    let restored_hybrid = Wallet::restore_from_hybrid_mlkem_backup(
+    let restored_hybrid = Wallet::restore_from_xwing_backup(
         &hybrid_backup_blob,
-        &backup_key,
-        &mlkem_dk,
-        &mlkem_sim,
+        Some(&backup_key),
+        &xwing_sk,
         &wallet_id,
     )?;
 
