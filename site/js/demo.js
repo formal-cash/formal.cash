@@ -102,8 +102,9 @@ function fmt(n) {
   return Number(n).toLocaleString("en-US");
 }
 
-function showBanner(kind, message) {
-  const el = document.getElementById("demo-banner");
+function setFeedback(elId, kind, message) {
+  const el = document.getElementById(elId);
+  if (!el) return;
   el.style.display = "block";
   el.className = kind === "err" ? "callout-err" : "callout";
   el.style.padding = "10px 14px";
@@ -111,8 +112,27 @@ function showBanner(kind, message) {
   el.innerHTML = message;
 }
 
-function clearBanner() {
-  document.getElementById("demo-banner").style.display = "none";
+function showBanner(kind, message) {
+  setFeedback("demo-banner", kind, message);
+}
+
+function showIssuerFeedback(kind, message) {
+  setFeedback("issuer-feedback", kind, message);
+}
+
+function showWalletFeedback(kind, message) {
+  setFeedback("wallet-feedback", kind, message);
+}
+
+function clearFeedback(elId) {
+  const el = document.getElementById(elId);
+  if (el) el.style.display = "none";
+}
+
+function clearAllFeedback() {
+  clearFeedback("demo-banner");
+  clearFeedback("issuer-feedback");
+  clearFeedback("wallet-feedback");
 }
 
 async function verifyProofKindInWasm(proofKind, tamper = false) {
@@ -132,13 +152,13 @@ async function verifyProofKindInWasm(proofKind, tamper = false) {
 }
 
 async function issueAsset(assetId, recipient, amount) {
-  clearBanner();
+  clearFeedback("issuer-feedback");
   const asset = assetById(assetId);
   const amt = Math.floor(Number(amount));
   if (!Number.isFinite(amt) || amt <= 0) return;
 
   if (mintedByAsset[assetId] + amt > asset.cap) {
-    showBanner(
+    showIssuerFeedback(
       "err",
       `<b>MintAir Cap Violation Blocked:</b> Issuing ${fmt(amt)} ${asset.ticker} would reach ${fmt(mintedByAsset[assetId] + amt)}, exceeding the hard cap of ${fmt(asset.cap)} (Lean theorem <code>mint_air_refines_cap_and_nonce</code>).`
     );
@@ -174,7 +194,7 @@ async function issueAsset(assetId, recipient, amount) {
   inspectorTampered = false;
   inspectorOverrideFold = false;
   lastVerifyResult = res;
-  showBanner(
+  showIssuerFeedback(
     "ok",
     `<b>Issued ${fmt(amt)} ${asset.ticker} to ${recipient}</b> — verified real <code>MintAir</code> 120-bit WHIR proof in <b>${res.ms.toFixed(2)} ms</b> (WASM). Only 32 bytes posted to Zcash block #${chainHeight}.`
   );
@@ -182,7 +202,7 @@ async function issueAsset(assetId, recipient, amount) {
 }
 
 async function sendNote(noteId, recipient, amount, mode) {
-  clearBanner();
+  clearFeedback("wallet-feedback");
   const idx = notes.findIndex((n) => n.id === noteId);
   if (idx === -1) return;
   const note = notes[idx];
@@ -190,7 +210,7 @@ async function sendNote(noteId, recipient, amount, mode) {
   const amt = Math.min(note.amount, Math.floor(Number(amount)));
 
   if (note.policy === "vesting" && chainHeight < note.cliffHeight) {
-    showBanner(
+    showWalletFeedback(
       "err",
       `<b>PolicyAir Vesting Cliff Enforced:</b> Zcash height <b>${chainHeight}</b> &lt; cliff <b>${note.cliffHeight}</b>. Click <b>+10 Blocks</b> at top right to unlock this ${asset.ticker} note (<code>policy_air_vesting_before_cliff_no_drain</code>).`
     );
@@ -257,7 +277,7 @@ async function sendNote(noteId, recipient, amount, mode) {
   inspectorTampered = false;
   inspectorOverrideFold = false;
   lastVerifyResult = res;
-  showBanner(
+  showWalletFeedback(
     "ok",
     `<b>${note.owner} → ${recipient} (${fmt(amt)} ${asset.ticker}, ${modeLabel})</b> — verified real <code>${PROOF_CATALOG[proofKind].circuit}</code> in <b>${res.ms.toFixed(2)} ms</b> (WASM).`
   );
@@ -265,16 +285,16 @@ async function sendNote(noteId, recipient, amount, mode) {
 }
 
 async function burnNote(noteId) {
-  clearBanner();
+  clearFeedback("wallet-feedback");
   const idx = notes.findIndex((n) => n.id === noteId);
   if (idx === -1) return;
   const note = notes[idx];
   const asset = assetById(note.assetId);
 
   if (note.policy === "vesting" && chainHeight < note.cliffHeight) {
-    showBanner(
+    showWalletFeedback(
       "err",
-      `<b>PolicyAir Vesting Cliff Enforced:</b> Cannot burn locked vesting note before height ${note.cliffHeight} (current height: ${chainHeight}).`
+      `<b>PolicyAir Vesting Cliff Enforced:</b> Cannot burn locked vesting note before block ${note.cliffHeight} (current height: ${chainHeight}).`
     );
     return;
   }
@@ -299,9 +319,9 @@ async function burnNote(noteId) {
   inspectorTampered = false;
   inspectorOverrideFold = false;
   lastVerifyResult = res;
-  showBanner(
+  showWalletFeedback(
     "ok",
-    `<b>Burned ${fmt(note.amount)} ${asset.ticker}</b> from ${note.owner}'s wallet — verified in <b>${res.ms.toFixed(2)} ms</b> (WASM).`
+    `<b>Burned ${fmt(note.amount)} ${asset.ticker}</b> from ${note.owner}'s wallet (permanently removed from circulation) — verified in <b>${res.ms.toFixed(2)} ms</b> (WASM).`
   );
   renderAll();
 }
@@ -338,7 +358,7 @@ function resetState(seedInitial = true) {
   inspectorTampered = false;
   inspectorOverrideFold = false;
   lastVerifyResult = null;
-  clearBanner();
+  clearAllFeedback();
   if (seedInitial) {
     issueAsset("red", "Alice", 10);
   } else {
@@ -460,10 +480,10 @@ function renderWallets() {
         const policyBadge =
           n.policy === "vesting"
             ? isLockedVesting
-              ? `LOCKED < h=${n.cliffHeight}`
-              : `VESTED ≥ h=${n.cliffHeight}`
+              ? `Locked until block ${n.cliffHeight}`
+              : `Vested (block ≥ ${n.cliffHeight})`
             : n.policy === "htlc"
-              ? `HTLC h=${n.timeoutHeight}`
+              ? `HTLC (block ${n.timeoutHeight})`
               : `NOTE #${n.id}`;
 
         const card = document.createElement("div");
@@ -495,7 +515,7 @@ function renderWallets() {
           <div class="mini-note-actions">
             <button type="button" class="btn btn-primary btn-sm" style="padding:4px 9px;font-size:11px" data-act="toggle-send">${isSendOpen ? "Cancel" : "Send →"}</button>
             <button type="button" class="btn btn-secondary btn-sm" style="padding:4px 9px;font-size:11px" data-act="inspect">Proof</button>
-            <button type="button" class="btn btn-danger btn-sm" style="padding:4px 9px;font-size:11px" data-act="burn">Burn</button>
+            <button type="button" class="btn btn-danger btn-sm" style="padding:4px 9px;font-size:11px" data-act="burn" title="Permanently destroy this note and remove it from circulation">Burn</button>
           </div>
 
           ${
@@ -702,7 +722,7 @@ function renderAll() {
 // Global Controls
 document.getElementById("btn-mine-block").addEventListener("click", () => {
   chainHeight += 10;
-  clearBanner();
+  clearFeedback("wallet-feedback");
   renderAll();
 });
 
