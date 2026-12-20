@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Whitepaper — formal_cash: Formally Verified Post-Quantum Bearer Assets on Zcash</title>
-  <meta name="description" content="Technical whitepaper for formal_cash: client-side validated post-quantum digital bearer assets on Zcash NU8 with 120-bit KoalaBear WHIR proofs and 33 Lean 4 theorems verified by nanoda_lib." />
+  <title>Whitepaper — formal.cash: Formally Verified Post-Quantum Bearer Assets on Zcash</title>
+  <meta name="description" content="Technical whitepaper for formal.cash: client-side validated post-quantum digital bearer assets on Zcash NU8 with 120-bit KoalaBear WHIR proofs and 33 Lean 4 theorems verified by nanoda_lib." />
   <link rel="icon" type="image/svg+xml" href="../assets/brand/favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -15,8 +15,8 @@
   <header class="site-header">
     <div class="header-inner">
       <a class="brand-link" href="../">
-        <img src="../assets/brand/fourier-coin.svg" width="24" height="24" alt="formal_cash mark" />
-        <span>formal_cash</span>
+        <img src="../assets/brand/fourier-coin.svg" width="24" height="24" alt="formal.cash mark" />
+        <span>formal.cash</span>
       </a>
       <nav class="site-nav">
         <a href="../">Overview</a>
@@ -49,7 +49,7 @@
     <!-- Main Technical Paper -->
     <article class="paper-article">
       <div class="eyebrow">Technical Whitepaper · Version 0.1 · December 2026</div>
-      <h1>formal_cash: Formally Verified Post-Quantum Bearer Assets on Zcash NU8</h1>
+      <h1>formal.cash: Formally Verified Post-Quantum Bearer Assets on Zcash NU8</h1>
       <p class="lead">
         A client-side validated (CSV) digital bearer asset protocol anchored to Zcash via a single opaque 32-byte Poseidon2 <code>OP_RETURN</code> commitment, backed by 120-bit KoalaBear WHIR proofs and 33 Lean 4 theorems independently verified by <code>nanoda_lib</code>.
       </p>
@@ -92,7 +92,7 @@
         Issuing private, programmable assets on a blockchain typically forces an unpleasant trade-off: either replicate every transfer and smart contract globally across all full nodes (sacrificing privacy and scalability), or rely on an unverified off-chain sequencer whose soundness rests on human audits and pre-quantum elliptic curves.
       </p>
       <p>
-        <b>formal_cash</b> takes a different path, combining three primitives:
+        <b>formal.cash</b> takes a different path, combining three primitives:
       </p>
       <ol>
         <li><b>Single-use seals on Zcash NU8:</b> Only a single opaque 32-byte <code>OP_RETURN</code> commitment touches L1. Asset identifiers, amounts, recipient keys, and covenants remain strictly off-chain as <i>colored bearer notes</i> passed directly between wallets.</li>
@@ -102,7 +102,7 @@
 
       <h2 id="anchoring">2. Zcash NU8 Single-Use Seals &amp; 32-Byte Packing</h2>
       <p>
-        Each bearer note is bound to a Zcash UTXO outpoint <code>(txid, vout)</code>. Spending that carrier outpoint closes the single-use seal exactly once under Zcash PoW consensus (<code>CanonicalZcashChain</code>). To eliminate SHA-256 inside the STARK circuit, formal_cash packs eight canonical 31-bit KoalaBear field elements directly into the 32-byte <code>OP_RETURN</code> payload:
+        Each bearer note is bound to a Zcash UTXO outpoint <code>(txid, vout)</code>. Spending that carrier outpoint closes the single-use seal exactly once under Zcash PoW consensus (<code>CanonicalZcashChain</code>). To eliminate SHA-256 inside the STARK circuit, formal.cash packs eight canonical 31-bit KoalaBear field elements directly into the 32-byte <code>OP_RETURN</code> payload:
       </p>
       <div class="math-block">
         p = 2<sup>31</sup> − 2<sup>24</sup> + 1 = 2,130,706,433 &nbsp;&nbsp;|&nbsp;&nbsp; pack : 𝔽<sub>p</sub><sup>8</sup> ⇄ [u8; 32]
@@ -115,7 +115,7 @@
       <ul>
         <li><b>PQ Carrier Enforcement (ZIP 273 / ZIP 248):</b> Production NU8 v7 verification enforces <code>CoinKind::PqBonsai</code> carriers and rejects legacy ECDSA downgrade inputs.</li>
         <li><b>ZIP 333 Outpoint Quarantine:</b> Carrier bindings are keyed by exact <code>(txid, vout)</code> outpoint rather than address, preventing plain-ZEC coin selection from burning co-located assets and automatically emitting blank rollover transitions.</li>
-        <li><b>No-RBF <code>expiry_height</code> State Machine:</b> Zcash forbids BIP 125 RBF; every formal_cash transaction sets an explicit <code>expiry_height &gt; 0</code> so pending locks automatically release if unmined past expiry.</li>
+        <li><b>No-RBF <code>expiry_height</code> State Machine:</b> Zcash forbids BIP 125 RBF; every formal.cash transaction sets an explicit <code>expiry_height &gt; 0</code> so pending locks automatically release if unmined past expiry.</li>
         <li><b>Live NU8 Testnet Verification:</b> On December 20, 2026, we broadcast and confirmed a real 250-byte NU8 v6 transaction carrying our <code>MintAir</code> 32-byte packed Poseidon2 <code>OP_RETURN</code> (<code>327c241a…7ee53429</code>) in block <code>4,766,028</code> via <code>testnet.zec.rocks:443</code> (<code>fixtures/zcash_nu8_testnet_live_opret.json</code>).</li>
       </ul>
 
@@ -138,7 +138,7 @@
 
       <h2 id="policies">4. Four-Stage Programmability</h2>
       <p>
-        Rather than deploying an unverified general-purpose VM on L1, formal_cash structures programmability into four progressive stages — all sharing the same 32-byte Zcash <code>OP_RETURN</code> seal and 120-bit WHIR prover:
+        Rather than deploying an unverified general-purpose VM on L1, formal.cash structures programmability into four progressive stages — all sharing the same 32-byte Zcash <code>OP_RETURN</code> seal and 120-bit WHIR prover:
       </p>
       <ol>
         <li><b>Stage 1 — Core Bearer Notes (Live):</b> Hard supply caps, rolling <code>MintSeal</code> nonces, exact 64-bit conservation, and provable burns via <code>MintAir</code> and <code>TransferAir</code> (e.g., private stablecoins <code>ƒBLACK</code>, tokenized T-bills <code>ƒTBILL</code>, redeemable gold <code>ƒGOLD</code>).</li>
@@ -155,7 +155,7 @@
 
       <h2 id="consignments">5. ProofChain vs. FoldAir &amp; Recursion Trust Boundary</h2>
       <p>
-        formal_cash explicitly distinguishes two consignment proof modes so security boundaries remain transparent:
+        formal.cash explicitly distinguishes two consignment proof modes so security boundaries remain transparent:
       </p>
       <ul>
         <li><b><code>ProofChainConsignment</code> (P2P-Sound Today):</b> Carries each single-hop WHIR proof back to genesis (<code>O(N)</code> size, ~3.4 ms/hop native verify). Every step is independently verified with zero trusted recursion — safe for adversarial peer-to-peer transfers immediately.</li>
@@ -164,7 +164,7 @@
 
       <h2 id="verification">6. Formal Verification (Lean 4.36 + nanoda_lib)</h2>
       <p>
-        Rather than relying on informal proofs, formal_cash maintains a Mathlib-free Lean 4.36 specification and proof suite (<code>formal/</code>) verified by both the Lean kernel (<code>-DwarningAsError=true</code>) and an independent Rust kernel checker (<code>tools/fc-cert-check</code> built on <code>nanoda_lib v3.1.0</code>).
+        Rather than relying on informal proofs, formal.cash maintains a Mathlib-free Lean 4.36 specification and proof suite (<code>formal/</code>) verified by both the Lean kernel (<code>-DwarningAsError=true</code>) and an independent Rust kernel checker (<code>tools/fc-cert-check</code> built on <code>nanoda_lib v3.1.0</code>).
       </p>
 
       <div class="callout-theorem">
@@ -190,13 +190,13 @@
 
       <h2 id="related">8. Client-Side Validation (CSV) Landscape &amp; Related Work</h2>
       <p>
-        formal_cash builds directly on the Client-Side Validation (CSV) and Proof-Carrying Data (PCD) research lineage, adapting it to Zcash NU8 with post-quantum hash-based proofs and machine-checked Lean 4 verification:
+        formal.cash builds directly on the Client-Side Validation (CSV) and Proof-Carrying Data (PCD) research lineage, adapting it to Zcash NU8 with post-quantum hash-based proofs and machine-checked Lean 4 verification:
       </p>
       <ul>
         <li><b>RGB (Bitcoin CSV):</b> Pioneered single-use seals and off-chain consignments on Bitcoin, keeping asset state off L1. However, RGB consignments grow linearly <code>O(N)</code> without ZK ancestry hiding, rely on pre-quantum Taproot/ECDSA seals, and lack formal kernel verification.</li>
         <li><b>Bitcoin Shielded CSV (Nick, Eagen, Linus):</b> Improves on RGB by adding ZK proofs to hide transaction graphs and compress history on Bitcoin, while still inheriting Bitcoin's pre-quantum L1 signature assumptions and without Lean-verified AIR refinement.</li>
-        <li><b>Ragu PCD &amp; Tachyon (Zcash):</b> Zcash's recursive Proof-Carrying Data architecture for scaling native shielded ZEC. formal_cash shares the same small-field PCD philosophy, applying it today to programmable colored bearer notes anchored in 32 bytes on NU8 without waiting for L1 consensus upgrades.</li>
-        <li><b>Zcash Shielded Assets (ZSA / ZIP 226–227):</b> Complementary native L1 fungible assets inside Zcash's shielded pool — offering seed-only chain-scan recovery and Zcash's global anonymity set, whereas formal_cash provides NU8-ready deployment today, 120-bit post-quantum STARKs, programmable covenants, and 33 Lean 4 + <code>nanoda_lib</code> theorems.</li>
+        <li><b>Ragu PCD &amp; Tachyon (Zcash):</b> Zcash's recursive Proof-Carrying Data architecture for scaling native shielded ZEC. formal.cash shares the same small-field PCD philosophy, applying it today to programmable colored bearer notes anchored in 32 bytes on NU8 without waiting for L1 consensus upgrades.</li>
+        <li><b>Zcash Shielded Assets (ZSA / ZIP 226–227):</b> Complementary native L1 fungible assets inside Zcash's shielded pool — offering seed-only chain-scan recovery and Zcash's global anonymity set, whereas formal.cash provides NU8-ready deployment today, 120-bit post-quantum STARKs, programmable covenants, and 33 Lean 4 + <code>nanoda_lib</code> theorems.</li>
       </ul>
 
       <table class="data-table">
@@ -211,7 +211,7 @@
         </thead>
         <tbody>
           <tr>
-            <td><b>formal_cash</b></td>
+            <td><b>formal.cash</b></td>
             <td>Zcash NU8 (32B <code>OP_RETURN</code>, live)</td>
             <td>120b WHIR STARKs + PQ Bonsai</td>
             <td>Off-chain 32B seal; ProofChain / FoldAir</td>
@@ -367,7 +367,7 @@
     <div class="footer-inner">
       <div class="brand-link" style="font-size:13px">
         <img src="../assets/brand/fourier-ring.svg" width="18" height="18" alt="" />
-        <span>formal_cash</span>
+        <span>formal.cash</span>
       </div>
       <div class="mono" style="font-size:11.5px">Whitepaper v0.1 · Lean 4.36 + nanoda_lib + Zcash NU8</div>
     </div>
