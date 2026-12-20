@@ -8,6 +8,8 @@ pub mod air_adapter;
 pub mod bundle;
 #[cfg(feature = "in-circuit-recursion")]
 pub mod in_circuit_recursion;
+#[cfg(feature = "pcd-fri")]
+pub mod pcd;
 pub mod whir_pcs;
 
 pub use air_adapter::{
