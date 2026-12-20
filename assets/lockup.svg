@@ -4,5 +4,5 @@
   <path d="M26.2 24.8C28.5 22 32.9 21 37.7 21.8C41.9 22.6 44.5 22 46.2 20.3" stroke="#FFFFFF" stroke-width="2.75" stroke-linecap="round"/>
   <path d="M36.2 22.1L31.6 41.3C30.8 44.1 28.9 45 26.2 44" stroke="#FFFFFF" stroke-width="2.75" stroke-linecap="round"/>
   <path d="M29.5 32.4H41.5" stroke="#FFFFFF" stroke-width="2.55" stroke-linecap="round"/>
-  <text x="69" y="39.5" fill="#111111" font-family="-apple-system, BlinkMacSystemFont, Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="25" font-weight="600" letter-spacing="-0.6">formal_cash</text>
+  <text x="69" y="39.5" fill="#111111" font-family="-apple-system, BlinkMacSystemFont, Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="25" font-weight="600" letter-spacing="-0.6">formal.cash</text>
 </svg>
