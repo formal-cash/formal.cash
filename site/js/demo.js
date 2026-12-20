@@ -102,14 +102,26 @@ function fmt(n) {
   return Number(n).toLocaleString("en-US");
 }
 
+const feedbackTimers = new Map();
+
 function setFeedback(elId, kind, message) {
   const el = document.getElementById(elId);
   if (!el) return;
+  if (feedbackTimers.has(elId)) {
+    clearTimeout(feedbackTimers.get(elId));
+  }
   el.style.display = "block";
   el.className = kind === "err" ? "callout-err" : "callout";
   el.style.padding = "10px 14px";
   el.style.fontSize = "12.5px";
   el.innerHTML = message;
+
+  const ttlMs = kind === "err" ? 6500 : 4500;
+  const tid = setTimeout(() => {
+    el.style.display = "none";
+    feedbackTimers.delete(elId);
+  }, ttlMs);
+  feedbackTimers.set(elId, tid);
 }
 
 function showBanner(kind, message) {
@@ -125,6 +137,10 @@ function showWalletFeedback(kind, message) {
 }
 
 function clearFeedback(elId) {
+  if (feedbackTimers.has(elId)) {
+    clearTimeout(feedbackTimers.get(elId));
+    feedbackTimers.delete(elId);
+  }
   const el = document.getElementById(elId);
   if (el) el.style.display = "none";
 }
@@ -515,7 +531,6 @@ function renderWallets() {
           <div class="mini-note-actions">
             <button type="button" class="btn btn-primary btn-sm" style="padding:4px 9px;font-size:11px" data-act="toggle-send">${isSendOpen ? "Cancel" : "Send →"}</button>
             <button type="button" class="btn btn-secondary btn-sm" style="padding:4px 9px;font-size:11px" data-act="inspect">Proof</button>
-            <button type="button" class="btn btn-danger btn-sm" style="padding:4px 9px;font-size:11px" data-act="burn" title="Permanently destroy this note and remove it from circulation">Burn</button>
           </div>
 
           ${
@@ -583,12 +598,16 @@ function renderWallets() {
           inspectorOverrideFold = false;
           const feedItem = l1Feed.find((f) => f.txId === n.txId);
           if (feedItem) {
-            lastVerifyResult = await verifyProofKindInWasm(feedItem.proofKind, false);
+            const res = await verifyProofKindInWasm(feedItem.proofKind, false);
+            lastVerifyResult = res;
+            const meta = PROOF_CATALOG[feedItem.proofKind];
+            showWalletFeedback(
+              res.ok ? "ok" : "err",
+              `<b>Proof Verified for ${person}'s ${fmt(n.amount)} ${asset.ticker} (Note #${n.id})</b> — <code>${meta.circuit}</code> · <b>${res.ms.toFixed(2)} ms</b> (WASM) · 32B OP_RETURN <code>${meta.opret.slice(0, 14)}…${meta.opret.slice(-8)}</code> · Lean: <code>${meta.theorem}</code>`
+            );
           }
           renderAll();
         });
-
-        card.querySelector('[data-act="burn"]').addEventListener("click", () => burnNote(n.id));
 
         if (isSendOpen) {
           card.querySelectorAll('[data-sg="to"] .seg-btn').forEach((b) => {
