@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 220" fill="none">
+  <rect x="0.5" y="0.5" width="899" height="219" fill="#FFFFFF" stroke="#E8E7E3"/>
+
+  <!-- Subtle Header -->
+  <text x="28" y="32" fill="#6B6A66" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" letter-spacing="1.2">HOW A BEARER NOTE WORKS · 01 SEAL → 02 HAND OFF → 03 VERIFY</text>
+
+  <!-- Step 1: Seal on Zcash -->
+  <rect x="28" y="48" width="260" height="146" fill="#FBFBFA" stroke="#D5D3CD"/>
+  <rect x="28" y="48" width="260" height="3" fill="#111111"/>
+  <text x="44" y="72" fill="#111111" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600">01 · SEAL ON ZCASH (PUBLIC L1)</text>
+  <rect x="44" y="84" width="228" height="58" fill="#F7F6F3" stroke="#E8E7E3"/>
+  <rect x="56" y="102" width="42" height="24" fill="#FFFFFF" stroke="#C7C5BE"/>
+  <text x="77" y="117" text-anchor="middle" fill="#9B9A95" font-family="ui-monospace, monospace" font-size="9">#490</text>
+  <line x1="98" y1="114" x2="112" y2="114" stroke="#111111" stroke-width="1.2"/>
+  <rect x="112" y="96" width="146" height="36" fill="#FFFFFF" stroke="#111111" stroke-width="1.5"/>
+  <rect x="120" y="103" width="130" height="22" fill="#111111"/>
+  <text x="185" y="117.5" text-anchor="middle" fill="#FFFFFF" font-family="ui-monospace, monospace" font-size="10" font-weight="600">32B OP_RETURN SEAL</text>
+  <text x="44" y="162" fill="#37352F" font-family="-apple-system, BlinkMacSystemFont, Inter, sans-serif" font-size="11.5">8 KoalaBear limbs packed in 32 B.</text>
+  <text x="44" y="179" fill="#6B6A66" font-family="-apple-system, BlinkMacSystemFont, Inter, sans-serif" font-size="11">Zero amounts, colors, or names on L1.</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="288" y1="121" x2="316" y2="121" stroke="#111111" stroke-width="1.5"/>
+  <polygon points="316,117 322,121 316,125" fill="#111111"/>
+
+  <!-- Step 2: Hand Off Off-Chain -->
+  <rect x="322" y="48" width="260" height="146" fill="#FBFBFA" stroke="#D5D3CD"/>
+  <rect x="322" y="48" width="260" height="3" fill="#1D4ED8"/>
+  <text x="338" y="72" fill="#1D4ED8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600">02 · HAND OFF (PRIVATE P2P)</text>
+  <rect x="338" y="84" width="228" height="58" fill="#F7F6F3" stroke="#E8E7E3"/>
+  <rect x="348" y="100" width="46" height="26" fill="#FFFFFF" stroke="#111111"/>
+  <text x="371" y="116" text-anchor="middle" fill="#111111" font-family="ui-monospace, monospace" font-size="9.5" font-weight="600">ALICE</text>
+  <line x1="394" y1="113" x2="510" y2="113" stroke="#9B9A95" stroke-width="1.2" stroke-dasharray="3 3"/>
+  <rect x="418" y="98" width="68" height="30" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="1.5"/>
+  <rect x="418" y="98" width="4" height="30" fill="#1D4ED8"/>
+  <text x="454" y="111.5" text-anchor="middle" fill="#1D4ED8" font-family="ui-monospace, monospace" font-size="9" font-weight="600">ƒ NOTE</text>
+  <text x="454" y="122" text-anchor="middle" fill="#6B6A66" font-family="ui-monospace, monospace" font-size="8">+ 120b WHIR</text>
+  <rect x="510" y="100" width="46" height="26" fill="#FFFFFF" stroke="#111111"/>
+  <text x="533" y="116" text-anchor="middle" fill="#111111" font-family="ui-monospace, monospace" font-size="9.5" font-weight="600">BOB</text>
+  <text x="338" y="162" fill="#37352F" font-family="-apple-system, BlinkMacSystemFont, Inter, sans-serif" font-size="11.5">Colored note + 120-bit WHIR proof.</text>
+  <text x="338" y="179" fill="#6B6A66" font-family="-apple-system, BlinkMacSystemFont, Inter, sans-serif" font-size="11">Encrypted via X-Wing + Keccak AEAD.</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="582" y1="121" x2="610" y2="121" stroke="#111111" stroke-width="1.5"/>
+  <polygon points="610,117 616,121 610,125" fill="#111111"/>
+
+  <!-- Step 3: Verify Locally -->
+  <rect x="616" y="48" width="256" height="146" fill="#FBFBFA" stroke="#D5D3CD"/>
+  <rect x="616" y="48" width="256" height="3" fill="#15803D"/>
+  <text x="632" y="72" fill="#15803D" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600">03 · VERIFY LOCALLY (3–12 MS)</text>
+  <rect x="632" y="84" width="224" height="58" fill="#F7F6F3" stroke="#E8E7E3"/>
+  <rect x="642" y="92" width="54" height="18" fill="#FFFFFF" stroke="#111111"/>
+  <text x="669" y="104" text-anchor="middle" fill="#111111" font-family="ui-monospace, monospace" font-size="8.5">32B L1</text>
+  <rect x="642" y="116" width="54" height="18" fill="#FFFFFF" stroke="#1D4ED8"/>
+  <text x="669" y="128" text-anchor="middle" fill="#1D4ED8" font-family="ui-monospace, monospace" font-size="8.5">WHIR</text>
+  <path d="M696 101H714V109H728" stroke="#111111" stroke-width="1.2"/>
+  <path d="M696 125H714V117H728" stroke="#1D4ED8" stroke-width="1.2"/>
+  <rect x="728" y="94" width="118" height="38" fill="#F0FDF4" stroke="#15803D" stroke-width="1.6"/>
+  <text x="787" y="111" text-anchor="middle" fill="#15803D" font-family="ui-monospace, monospace" font-size="10.5" font-weight="600">✓ VALID</text>
+  <text x="787" y="124" text-anchor="middle" fill="#37352F" font-family="ui-monospace, monospace" font-size="8.5">33 Lean · 0 sorry</text>
+  <text x="632" y="162" fill="#37352F" font-family="-apple-system, BlinkMacSystemFont, Inter, sans-serif" font-size="11.5">3.22 ms on iPhone 16e · ~12 ms WASM.</text>
+  <text x="632" y="179" fill="#6B6A66" font-family="-apple-system, BlinkMacSystemFont, Inter, sans-serif" font-size="11">Independent nanoda_lib kernel check.</text>
+</svg>
