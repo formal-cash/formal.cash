@@ -188,7 +188,7 @@
           <div class="spec-idx">01 · L1 Anchor</div>
           <div class="spec-name">32-byte Zcash NU8 OP_RETURN</div>
           <div class="spec-desc">
-            Zcash never sees asset tickers, amounts, or policy rules. Each transition packs eight 31-bit KoalaBear field limbs directly into one opaque 32-byte <code>OP_RETURN</code> — eliminating SHA-256 inside the STARK circuit. Confirmed live on NU8 testnet at block <code>4,766,028</code> (tx <code>cb160de7…5e23</code>, 250 bytes).
+            8 KoalaBear limbs packed directly into 32 bytes — zero SHA-256 in-circuit. Confirmed live on NU8 testnet block <code>4,766,028</code> (<code>250 B</code> tx).
           </div>
         </div>
 
@@ -196,7 +196,7 @@
           <div class="spec-idx">02 · Post-Quantum</div>
           <div class="spec-name">120-bit Hash-Based WHIR</div>
           <div class="spec-desc">
-            <code>MintAir</code>, <code>TransferAir</code>, <code>PolicyAir</code>, and <code>FoldAir</code> prove validity over KoalaBear Poseidon2-16 with zero elliptic-curve or lattice assumptions in soundness. Native verification takes 3.25–6.16 ms; browser WASM verification takes ~12 ms.
+            KoalaBear Poseidon2-16 STARKs with zero elliptic-curve or lattice assumptions in soundness; 3.25–6.16 ms native verify, ~12 ms in WASM.
           </div>
         </div>
 
@@ -204,7 +204,7 @@
           <div class="spec-idx">03 · Formal Kernel</div>
           <div class="spec-name">33 Lean 4 Theorems + nanoda_lib</div>
           <div class="spec-desc">
-            Supply caps, conservation, distinct input seals, vesting cliffs, HTLC timeouts, and <code>no_std</code> boundary codecs are proved in Lean 4.36 with zero <code>sorry</code> and independently re-checked by the Rust <code>nanoda_lib</code> kernel admitting only <code>{propext, Quot.sound, Classical.choice}</code>.
+            Caps, conservation, vesting, HTLCs, and boundary codecs proved with zero <code>sorry</code> and re-checked by an independent Rust kernel.
           </div>
         </div>
 
@@ -212,10 +212,55 @@
           <div class="spec-idx">04 · Off-Chain Privacy</div>
           <div class="spec-name">X-Wing + Keccak Duplex AEAD</div>
           <div class="spec-desc">
-            Consignments travel directly peer-to-peer or via encrypted cloud sync using zero-lattice <code>Keccak-f[1600]</code> Duplex AEAD for self-backup and IETF X-Wing (<code>X25519 + ML-KEM-768</code>) for wallet-to-wallet delivery.
+            Pure hash-based Keccak Duplex AEAD for self-backup and IETF X-Wing (<code>X25519 + ML-KEM-768</code>) for wallet-to-wallet delivery.
           </div>
         </div>
       </div>
+    </section>
+
+    <!-- Complementary Comparison: formal_cash vs. Zcash Shielded Assets (ZSA) -->
+    <section class="spec-section">
+      <div class="spec-header">
+        <h2 class="section-title">formal_cash vs. Zcash Shielded Assets (ZSA)</h2>
+        <span class="eyebrow">Complementary Trade-Offs</span>
+      </div>
+
+      <table class="data-table" style="margin-top:0">
+        <thead>
+          <tr>
+            <th>Property</th>
+            <th>formal_cash (CSV Bearer Notes)</th>
+            <th>Zcash Shielded Assets (ZSA)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="mono" style="font-weight:600">L1 Footprint</td>
+            <td>32-byte <code>OP_RETURN</code> (zero L1 state bloat; no consensus change)</td>
+            <td>Native L1 shielded pool actions</td>
+          </tr>
+          <tr>
+            <td class="mono" style="font-weight:600">Post-Quantum</td>
+            <td>120-bit hash-based WHIR STARKs today</td>
+            <td>Elliptic-curve Halo 2 (pre-quantum)</td>
+          </tr>
+          <tr>
+            <td class="mono" style="font-weight:600">Programmability</td>
+            <td>Vesting cliffs, HTLCs, multisig off-chain</td>
+            <td>Fungible issuance &amp; transfers only</td>
+          </tr>
+          <tr>
+            <td class="mono" style="font-weight:600">Formal Proofs</td>
+            <td>33 Lean 4 theorems + <code>nanoda_lib</code> kernel</td>
+            <td>ZIP specs + external audits</td>
+          </tr>
+          <tr>
+            <td class="mono" style="font-weight:600">Wallet Recovery</td>
+            <td>Seed + encrypted consignment backup (X-Wing / Keccak)</td>
+            <td>Seed-only via full chain scan</td>
+          </tr>
+        </tbody>
+      </table>
     </section>
 
     <!-- Live NU8 Anchor & Audit Callout -->
