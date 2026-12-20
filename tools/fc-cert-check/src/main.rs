@@ -38,6 +38,8 @@ const HEADLINE_THEOREMS: &[&str] = &[
     "FormalCash.AirBridge.boundary_is_sorted_unique_equiv",
     "FormalCash.AirBridge.boundary_verify_merkle_proof_equiv",
     "FormalCash.AirBridge.translate_sound",
+    "FormalCash.PCD.IndexFaithful.unique_spend",
+    "FormalCash.PCD.IndexFaithful.unique_asset_digest_of_shared_carrier",
 ];
 
 fn permitted_axioms() -> Vec<String> {

@@ -153,6 +153,7 @@ def main() -> None:
             "FormalCash",
             "Tests.AxiomAudit",
             "vectors",
+            "pcd_vectors",
             "cert_export",
             "prime_air_replay",
             cwd=ROOT / "formal",
@@ -175,6 +176,13 @@ def main() -> None:
         print(
             f"[formal] Verified `lake exe vectors` matches fixtures/lean_vectors.txt "
             f"({len(expected.splitlines())} lines)."
+        )
+
+        run(
+            lake, "--quiet", "exe", "pcd_vectors",
+            str(ROOT / "fixtures" / "pcd" / "v1" / "forward"),
+            str(ROOT / "fixtures" / "pcd" / "v1" / "reverse"),
+            cwd=ROOT / "formal",
         )
 
         cert_path = ROOT / "target" / "formal_cash_cert.export"
@@ -336,6 +344,7 @@ def main() -> None:
             formal_dir / "FormalCash" / "HashCall.lean",
             formal_dir / "FormalCash" / "Spec",
             formal_dir / "FormalCash" / "Model",
+            formal_dir / "FormalCash" / "PCD",
             formal_dir / "FormalCash" / "Proofs",
             formal_dir / "FormalCash" / "AirBridge",
             formal_dir / "Tests",
@@ -382,7 +391,7 @@ def main() -> None:
         run("cargo", "test", "--profile", profile, "-q", "-p", "fc-air", "exported_air_specs_match_fixtures_and_lean_vectors")
         run("cargo", "test", "--profile", profile, "-q", "-p", "fc-boundary", "lean_vectors_byte_for_byte_differential")
         print("[audit-lean] 4/5 Rust<->Lean AIR spec & fc-boundary differential parity PASSED.")
-        print("[audit-lean] ALL LEAN TRACKER CHECKS GREEN (33 headline theorems verified by Lean 4 + nanoda_lib, plus 4-AIR PrimeAirReplay).")
+        print("[audit-lean] ALL LEAN TRACKER CHECKS GREEN (35 headline theorems verified by Lean 4 + nanoda_lib, plus 4-AIR PrimeAirReplay).")
     elif args.tier == "zcash":
         run("cargo", "test", "--profile", profile, "-p", "fc-zcash")
         if args.live:

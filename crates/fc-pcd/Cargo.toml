@@ -12,7 +12,8 @@ parallel = [
     "p3-maybe-rayon/parallel",
 ]
 # Reduced-parameter FRI feasibility fixture. No wallet acceptance.
-pcd-fri = ["in-circuit-recursion"]
+pcd-v1 = []
+pcd-fri = ["pcd-v1", "in-circuit-recursion"]
 # Experimental R-02: true in-circuit FRI batch-STARK recursion via pinned Plonky3-recursion.
 in-circuit-recursion = [
     "dep:p3-circuit",
@@ -58,3 +59,7 @@ path = "src/bin/fc-pcd.rs"
 [[example]]
 name = "fri_feasibility"
 required-features = ["pcd-fri"]
+
+[[example]]
+name = "pcd_v1_vectors"
+required-features = ["pcd-v1"]

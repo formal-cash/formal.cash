@@ -9,6 +9,8 @@ crate-type = ["rlib", "staticlib", "cdylib"]
 
 [features]
 default = []
+pcd-v1 = ["fc-pcd/pcd-v1"]
+pcd-fri = ["pcd-v1", "fc-pcd/pcd-fri"]
 in-circuit-recursion = ["fc-pcd/in-circuit-recursion"]
 
 [dependencies]

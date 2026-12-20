@@ -1,0 +1,31 @@
+{
+  "ruleset": 1,
+  "scope": "single-asset unconditional PQ carrier fixture",
+  "network": 3,
+  "checkpoint_height": 200,
+  "checkpoint_block_id": "8080808080808080808080808080808080808080808080808080808080808080",
+  "fixed_records": {
+    "event_fact": {"tag": "FCE1", "bytes": 184, "slots": 2},
+    "block_entry": {"tag": "FCB1", "bytes": 109},
+    "note_claim": {"tag": "FCQ1", "bytes": 178},
+    "internal_pair": {"tag": "FCP1", "bytes": 360},
+    "continuation": {"tag": "FCW1", "purpose": 1, "max_bytes": 2097152}
+  },
+  "trees": {
+    "event": {"depth": 12, "capacity": 4096, "empty_domain": 6, "node_domain": 8, "root_domain": 10},
+    "history": {"depth": 24, "capacity": 16777216, "empty_domain": 7, "node_domain": 9, "root_domain": 11}
+  },
+  "record_domains": {"fact": 1, "block": 2, "checkpoint": 3, "event_id": 4, "transition": 5, "monetary": 12},
+  "settlement_hash": {
+    "permutation": "KoalaBear Poseidon2 width 16",
+    "rate_words": 8,
+    "capacity_words": 8,
+    "byte_packing": "u32 byte length in two little-endian u16 words, followed by little-endian u16 byte pairs",
+    "padding": "domain and word count prefix, zero padding to a multiple of eight words",
+    "absorption": "zero initial state, overwrite rate, then permute for each block"
+  },
+  "fixtures": {
+    "forward": {"merge_slots": [0, 1], "post_split_payments": [1, 2]},
+    "reverse": {"merge_slots": [1, 0], "post_split_payments": [1, 2]}
+  }
+}

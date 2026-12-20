@@ -41,3 +41,7 @@ import FormalCash
 #print axioms FormalCash.AirBridge.boundary_is_sorted_unique_equiv
 #print axioms FormalCash.AirBridge.boundary_verify_merkle_proof_equiv
 #print axioms FormalCash.AirBridge.translate_sound
+
+-- Revision 4 backend-independent settlement interface.
+#print axioms FormalCash.PCD.IndexFaithful.unique_spend
+#print axioms FormalCash.PCD.IndexFaithful.unique_asset_digest_of_shared_carrier

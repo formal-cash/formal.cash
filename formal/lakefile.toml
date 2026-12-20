@@ -23,3 +23,8 @@ moreLeanArgs = ["-DwarningAsError=true"]
 name = "prime_air_replay"
 root = "FormalCash.PrimeAirReplay"
 moreLeanArgs = ["-DwarningAsError=true"]
+
+[[lean_exe]]
+name = "pcd_vectors"
+root = "FormalCash.PCD.Vectors"
+moreLeanArgs = ["-DwarningAsError=true"]

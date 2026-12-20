@@ -2,6 +2,8 @@ import FormalCash.HashCall
 import FormalCash.Spec.ZcashV7
 import FormalCash.Spec.Policy
 import FormalCash.Model.ConsignmentDAG
+import FormalCash.PCD.Settlement
+import FormalCash.PCD.Header
 import FormalCash.Proofs.PolicySafety
 import FormalCash.Proofs.MintCap
 import FormalCash.Proofs.DAGSoundness
