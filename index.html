@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>formal_cash — Formally Verified Post-Quantum Bearer Assets on Zcash</title>
+  <meta name="description" content="Client-side validated post-quantum bearer notes anchored to Zcash NU8 in 32 bytes, verified by 120-bit KoalaBear WHIR proofs and 33 Lean 4 theorems." />
+  <link rel="icon" type="image/svg+xml" href="./assets/brand/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" />
+  <link rel="stylesheet" href="./css/style.css?v=6" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand-link" href="./">
+        <img src="./assets/brand/fourier-coin.svg" width="24" height="24" alt="formal_cash mark" />
+        <span>formal_cash</span>
+      </a>
+      <nav class="site-nav">
+        <a href="./" class="active">Overview</a>
+        <a href="./demo/">Demo</a>
+        <a href="./paper/">Whitepaper</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Hero -->
+    <section class="hero-section">
+      <div class="hero-copy">
+        <div class="eyebrow">Zcash NU8 · KoalaBear WHIR · Lean 4.36</div>
+        <h1 class="hero-title">Shielded bearer notes on Zcash,<br />formally verified.</h1>
+        <p class="lead">
+          Issue colored digital notes and pass them directly between wallets. Only 32 bytes ever touch Zcash. Every supply cap, transfer conservation law, and policy rule is machine-checked by a formal kernel and verified in milliseconds in your browser.
+        </p>
+        <div class="hero-actions">
+          <a href="./demo/" class="btn btn-primary">Open Alice → Bob → Carol Demo</a>
+          <a href="./paper/" class="btn btn-secondary">Read the Whitepaper</a>
+        </div>
+        <div class="hero-stats">
+          <span>33 Lean theorems</span>
+          <span>·</span>
+          <span>0 sorry</span>
+          <span>·</span>
+          <span>120-bit PQ WHIR</span>
+          <span>·</span>
+          <span>250 B live NU8 tx</span>
+        </div>
+      </div>
+
+      <!-- Engraved Bearer Note Specimen -->
+      <div class="note-desk">
+        <div class="bearer-note" id="hero-note">
+          <div class="note-top">
+            <div class="note-brand">
+              <div id="hero-note-mark"></div>
+              <div>
+                <div class="note-series" id="hero-note-series">ƒBLACK · SERIES 01</div>
+                <div class="note-serial">BLOCK 4,766,028 · NU8</div>
+              </div>
+            </div>
+            <div style="text-align:right;flex-shrink:0">
+              <div class="note-serial">ZCASH L1</div>
+              <div class="note-serial" style="color:var(--ink);font-weight:600">32B SEAL</div>
+            </div>
+          </div>
+
+          <div class="note-denom">
+            <div class="note-amount" id="hero-note-amount">ƒ&nbsp;1,000,000</div>
+            <div class="note-color-label" id="hero-color-name">Primary Black</div>
+          </div>
+
+          <div class="note-meta-row">
+            <span>MintAir · 120b WHIR</span>
+            <span>OPRET 327c24…53429</span>
+          </div>
+
+          <div class="note-verify-bar">
+            <span class="note-status" id="hero-verify-status">342 KB proof · 234 KB WASM</span>
+            <button type="button" class="btn btn-primary btn-sm" id="hero-verify-btn">Verify in Browser</button>
+          </div>
+        </div>
+
+        <div class="swatch-bar">
+          <span>Colored coins — preview asset tint:</span>
+          <div class="swatches" id="hero-swatches"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Protocol Specification Rows -->
+    <section class="spec-section">
+      <div class="spec-header">
+        <h2 class="section-title">How a Bearer Note Works</h2>
+        <span class="eyebrow">01 Seal → 02 Hand Off → 03 Verify</span>
+      </div>
+
+      <!-- 3-Step Animated Architectural Strip -->
+      <div class="flow-strip" id="flow-strip">
+        <!-- Step 1: Seal on Zcash -->
+        <div class="flow-step active" data-step="0" tabindex="0">
+          <div class="flow-step-head">
+            <span>01 · Seal</span>
+            <span>Public L1</span>
+          </div>
+          <div class="flow-stage">
+            <svg width="210" height="64" viewBox="0 0 210 64" fill="none" aria-hidden="true">
+              <!-- Zcash blocks -->
+              <rect x="14" y="24" width="38" height="24" stroke="#C7C5BE" stroke-width="1.2" fill="#FFFFFF"/>
+              <rect x="64" y="24" width="38" height="24" stroke="#C7C5BE" stroke-width="1.2" fill="#FFFFFF"/>
+              <line x1="52" y1="36" x2="64" y2="36" stroke="#C7C5BE" stroke-width="1.2"/>
+              <line x1="102" y1="36" x2="114" y2="36" stroke="#111111" stroke-width="1.2"/>
+              <!-- Active block receiving 32B seal -->
+              <rect x="114" y="20" width="82" height="32" stroke="var(--asset-accent)" stroke-width="1.6" fill="#FFFFFF"/>
+              <g class="anim-stamp">
+                <rect x="122" y="26" width="66" height="20" fill="var(--asset-accent)"/>
+                <text x="155" y="39.5" text-anchor="middle" fill="#FFFFFF" font-family="IBM Plex Mono, monospace" font-size="9.5" font-weight="600">32B OPRET</text>
+              </g>
+              <text x="33" y="39" text-anchor="middle" fill="#9B9A95" font-family="IBM Plex Mono, monospace" font-size="8.5">#490</text>
+              <text x="83" y="39" text-anchor="middle" fill="#9B9A95" font-family="IBM Plex Mono, monospace" font-size="8.5">#491</text>
+            </svg>
+          </div>
+          <div class="flow-step-title">Seal on Zcash</div>
+          <div class="flow-step-desc">Packs 8 KoalaBear limbs into one opaque 32B Zcash NU8 <code>OP_RETURN</code> — zero SHA-256 in-circuit, zero amounts on-chain. Confirmed live on NU8 block <code>4,766,028</code> (<code>250 B</code> tx).</div>
+        </div>
+
+        <!-- Step 2: Hand Off Off-Chain -->
+        <div class="flow-step" data-step="1" tabindex="0">
+          <div class="flow-step-head">
+            <span>02 · Hand Off</span>
+            <span>Private P2P</span>
+          </div>
+          <div class="flow-stage">
+            <svg width="210" height="64" viewBox="0 0 210 64" fill="none" aria-hidden="true">
+              <!-- Alice & Bob nodes -->
+              <rect x="12" y="18" width="44" height="28" stroke="#111111" stroke-width="1.3" fill="#FFFFFF"/>
+              <text x="34" y="35" text-anchor="middle" fill="#111111" font-family="IBM Plex Mono, monospace" font-size="9.5" font-weight="600">ALICE</text>
+              <rect x="154" y="18" width="44" height="28" stroke="#111111" stroke-width="1.3" fill="#FFFFFF"/>
+              <text x="176" y="35" text-anchor="middle" fill="#111111" font-family="IBM Plex Mono, monospace" font-size="9.5" font-weight="600">BOB</text>
+              <!-- Encrypted P2P line -->
+              <line x1="56" y1="32" x2="154" y2="32" stroke="#B7B5AE" stroke-width="1.3" stroke-dasharray="3 3"/>
+              <!-- Moving Bearer Note packet -->
+              <g class="anim-slide">
+                <rect x="78" y="19" width="54" height="26" fill="#FFFFFF" stroke="var(--asset-accent)" stroke-width="1.6"/>
+                <rect x="78" y="19" width="4" height="26" fill="var(--asset-accent)"/>
+                <text x="107" y="31" text-anchor="middle" fill="var(--asset-accent)" font-family="IBM Plex Mono, monospace" font-size="8.5" font-weight="600">ƒ NOTE</text>
+                <text x="107" y="40" text-anchor="middle" fill="#6B6A66" font-family="IBM Plex Mono, monospace" font-size="7.5">+ WHIR</text>
+              </g>
+            </svg>
+          </div>
+          <div class="flow-step-title">Hand Off Off-Chain</div>
+          <div class="flow-step-desc">The colored note and 120-bit hash-based WHIR proof travel directly to Bob via IETF X-Wing (<code>X25519 + ML-KEM-768</code>), with Keccak Duplex AEAD self-backup.</div>
+        </div>
+
+        <!-- Step 3: Verify Locally -->
+        <div class="flow-step" data-step="2" tabindex="0">
+          <div class="flow-step-head">
+            <span>03 · Verify</span>
+            <span>Local 12 ms</span>
+          </div>
+          <div class="flow-stage">
+            <svg width="210" height="64" viewBox="0 0 210 64" fill="none" aria-hidden="true">
+              <!-- Two inputs converging into Bob's verifier -->
+              <rect x="12" y="10" width="52" height="18" stroke="#111111" stroke-width="1.2" fill="#FFFFFF"/>
+              <text x="38" y="22" text-anchor="middle" fill="#111111" font-family="IBM Plex Mono, monospace" font-size="8">32B L1</text>
+              <rect x="12" y="36" width="52" height="18" stroke="var(--asset-accent)" stroke-width="1.2" fill="#FFFFFF"/>
+              <text x="38" y="48" text-anchor="middle" fill="var(--asset-accent)" font-family="IBM Plex Mono, monospace" font-size="8">WHIR</text>
+              <!-- Lines into gate -->
+              <path d="M64 19H84V28H96" stroke="#111111" stroke-width="1.2"/>
+              <path d="M64 45H84V36H96" stroke="var(--asset-accent)" stroke-width="1.2"/>
+              <!-- Verifier Box -->
+              <rect x="96" y="14" width="102" height="36" stroke="#15803D" stroke-width="1.6" fill="#F0FDF4"/>
+              <g class="anim-check">
+                <text x="147" y="30" text-anchor="middle" fill="#15803D" font-family="IBM Plex Mono, monospace" font-size="9.5" font-weight="600">✓ VALID</text>
+                <text x="147" y="42" text-anchor="middle" fill="#37352F" font-family="IBM Plex Mono, monospace" font-size="7.5">12 ms · 33 Lean</text>
+              </g>
+            </svg>
+          </div>
+          <div class="flow-step-title">Verify Locally</div>
+          <div class="flow-step-desc">Bob checks L1 match + 33 Lean 4 theorems (zero <code>sorry</code>, <code>nanoda_lib</code> kernel) locally in 3.4 ms native or ~12 ms in browser WASM.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4-Stage Programmability Section -->
+    <section class="spec-section">
+      <div class="spec-header">
+        <h2 class="section-title">Programmability in Four Stages</h2>
+        <span class="eyebrow">From Fixed-Cap Notes to Proof-Carrying Code</span>
+      </div>
+
+      <div class="tier-grid">
+        <div class="tier-card">
+          <div class="tier-head">
+            <span>Stage 01 · Core Bearer Notes</span>
+            <span class="tier-status live">Live</span>
+          </div>
+          <div class="tier-title">Capped Issuance, Splits &amp; Burns</div>
+          <div class="tier-desc">
+            Deterministic supply caps, rolling <code>MintSeal</code> nonces, exact 64-bit conservation, and provable burns enforced by <code>MintAir</code> and <code>TransferAir</code>.
+          </div>
+          <div class="tier-uses">
+            <b>Use cases:</b> Private stablecoins (<code>ƒBLACK</code>), tokenized T-bills (<code>ƒTBILL</code>), and redeemable gold or reserve notes (<code>ƒGOLD</code>).
+          </div>
+        </div>
+
+        <div class="tier-card">
+          <div class="tier-head">
+            <span>Stage 02 · Parameterized Covenants</span>
+            <span class="tier-status live">Live</span>
+          </div>
+          <div class="tier-title">Vesting, HTLCs &amp; PQ Multisig</div>
+          <div class="tier-desc">
+            Formally verified policy templates in <code>PolicyAir</code> — linear vesting cliffs with multi-input anti-drain, Poseidon2 hash-timelocks, and stateless PQ <code>k-of-n</code> multisig.
+          </div>
+          <div class="tier-uses">
+            <b>Use cases:</b> Team &amp; investor token grants (<code>ƒEQTY</code>), post-quantum atomic swaps (<code>ƒBTC</code>), corporate treasury sign-offs, and escrow.
+          </div>
+        </div>
+
+        <div class="tier-card is-roadmap">
+          <div class="tier-head">
+            <span>Stage 03 · Composable Circuits</span>
+            <span class="tier-status roadmap">Roadmap</span>
+          </div>
+          <div class="tier-title">Custom Policies via PrimeIR</div>
+          <div class="tier-desc">
+            User-authored policy predicates compiled into KoalaBear <code>PrimeIR</code> arithmetic constraints — reusing the same 32B Zcash seal and 120-bit WHIR prover without touching L1.
+          </div>
+          <div class="tier-uses">
+            <b>Use cases:</b> Clawbackable institutional bonds (<code>ƒBOND</code>), transfer allowlists, private limit orders, and scheduled dividend payouts.
+          </div>
+        </div>
+
+        <div class="tier-card is-roadmap">
+          <div class="tier-head">
+            <span>Stage 04 · Proof-Carrying Code</span>
+            <span class="tier-status roadmap">Roadmap</span>
+          </div>
+          <div class="tier-title">Kernel-Verified Custom Policies</div>
+          <div class="tier-desc">
+            Every custom policy ships with a Lean 4 safety certificate (conservation, no-drain) that recipient wallets verify in <code>nanoda_lib</code> before accepting a note.
+          </div>
+          <div class="tier-uses">
+            <b>Use cases:</b> Autonomous private DeFi vaults, cross-institution settlement rules, and zero-trust programmable bearer instruments.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Complementary Comparison: formal_cash vs. Zcash Shielded Assets (ZSA) -->
+    <section class="spec-section">
+      <div class="spec-header">
+        <h2 class="section-title">formal_cash vs. Zcash Shielded Assets (ZSA)</h2>
+        <span class="eyebrow">Complementary Trade-Offs</span>
+      </div>
+
+      <table class="data-table" style="margin-top:0">
+        <thead>
+          <tr>
+            <th>Property</th>
+            <th>formal_cash (CSV Bearer Notes)</th>
+            <th>Zcash Shielded Assets (ZSA)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="mono" style="font-weight:600">NU8 Ready</td>
+            <td><b>Live today</b> (block <code>4,766,028</code>; no consensus upgrade needed)</td>
+            <td>Pending L1 consensus upgrade (ZIP 226/227)</td>
+          </tr>
+          <tr>
+            <td class="mono" style="font-weight:600">L1 Footprint</td>
+            <td>32-byte <code>OP_RETURN</code> (zero L1 state bloat)</td>
+            <td>Native L1 shielded pool actions</td>
+          </tr>
+          <tr>
+            <td class="mono" style="font-weight:600">Post-Quantum</td>
+            <td>120-bit hash-based WHIR STARKs today</td>
+            <td>Elliptic-curve Halo 2 (pre-quantum)</td>
+          </tr>
+          <tr>
+            <td class="mono" style="font-weight:600">Programmability</td>
+            <td>Vesting cliffs, HTLCs, multisig off-chain</td>
+            <td>Fungible issuance &amp; transfers only</td>
+          </tr>
+          <tr>
+            <td class="mono" style="font-weight:600">Privacy Model</td>
+            <td>Amounts, colors &amp; rules stay off-chain (32B opaque seal)</td>
+            <td>Global on-chain shielded anonymity set</td>
+          </tr>
+          <tr>
+            <td class="mono" style="font-weight:600">Formal Proofs</td>
+            <td>33 Lean 4 theorems + <code>nanoda_lib</code> kernel</td>
+            <td>ZIP specs + external audits</td>
+          </tr>
+          <tr>
+            <td class="mono" style="font-weight:600">Wallet Recovery</td>
+            <td>Seed + encrypted consignment backup (X-Wing / Keccak)</td>
+            <td>Seed-only via full chain scan</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- Measured Benchmarks Highlight Row -->
+    <section class="spec-section">
+      <div class="spec-header">
+        <h2 class="section-title">Measured Numbers</h2>
+        <a href="./paper/#benchmarks" class="eyebrow" style="text-decoration:underline;color:var(--ink)">Full Benchmarks →</a>
+      </div>
+
+      <div class="metric-strip">
+        <div class="metric-cell">
+          <span class="metric-label">iPhone 16e (A18)</span>
+          <span class="metric-val">38.8 ms</span>
+          <span class="metric-sub">TransferAir prove · 3.22 ms verify · 36.9 MB RAM</span>
+        </div>
+        <div class="metric-cell">
+          <span class="metric-label">Browser WASM</span>
+          <span class="metric-val">~12 ms</span>
+          <span class="metric-sub">234 KB gz verifier · live prover in /demo</span>
+        </div>
+        <div class="metric-cell">
+          <span class="metric-label">Live Zcash NU8 Tx</span>
+          <span class="metric-val">250 B</span>
+          <span class="metric-sub">32B OP_RETURN · mined block 4,766,028</span>
+        </div>
+        <div class="metric-cell">
+          <span class="metric-label">Formal Kernel</span>
+          <span class="metric-val">33 / 0</span>
+          <span class="metric-sub">Lean 4 theorems / sorry · nanoda_lib checked</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Live NU8 Anchor & Audit Callout -->
+    <section class="spec-section" style="padding-top:36px">
+      <div class="callout" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px">
+        <div style="max-width:640px">
+          <div class="eyebrow" style="margin-bottom:4px">Reproducible Verification</div>
+          <div style="font-weight:600;font-size:15px;margin-bottom:4px">Don't trust a PDF audit — re-run the kernel check.</div>
+          <div style="font-size:13px;color:var(--ink-body)">
+            Run <code class="mono" style="background:#eae9e4;padding:2px 6px">python3 scripts/dev.py audit-lean</code> to verify all 33 theorems, 155 Rust↔Lean vectors, and independent <code>nanoda_lib</code> kernel certificates in ~5.5 seconds.
+          </div>
+        </div>
+        <a href="./paper/#verification" class="btn btn-secondary">Inspect Scorecard →</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div class="brand-link" style="font-size:13px">
+        <img src="./assets/brand/fourier-ring.svg" width="18" height="18" alt="" />
+        <span>formal_cash</span>
+      </div>
+      <div class="mono" style="font-size:11.5px">
+        NU8 Testnet Anchor: cb160de7eecc99b9…ecfe5e23 (Block 4,766,028)
+      </div>
+    </div>
+  </footer>
+
+  <script type="module" src="./js/landing.js?v=3"></script>
+</body>
+</html>

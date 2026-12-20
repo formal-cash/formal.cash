@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Whitepaper — formal_cash: Formally Verified Post-Quantum Bearer Assets on Zcash</title>
+  <meta name="description" content="Technical whitepaper for formal_cash: client-side validated post-quantum digital bearer assets on Zcash NU8 with 120-bit KoalaBear WHIR proofs and 33 Lean 4 theorems verified by nanoda_lib." />
+  <link rel="icon" type="image/svg+xml" href="../assets/brand/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" />
+  <link rel="stylesheet" href="../css/style.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand-link" href="../">
+        <img src="../assets/brand/fourier-coin.svg" width="24" height="24" alt="formal_cash mark" />
+        <span>formal_cash</span>
+      </a>
+      <nav class="site-nav">
+        <a href="../">Overview</a>
+        <a href="../demo/">Demo</a>
+        <a href="./" class="active">Whitepaper</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="paper-layout">
+    <!-- Sticky Outline -->
+    <aside class="paper-toc">
+      <div class="eyebrow">Contents</div>
+      <ul>
+        <li><a href="#abstract">1. Abstract &amp; Motivation</a></li>
+        <li><a href="#anchoring">2. Zcash NU8 32-Byte Seals</a></li>
+        <li><a href="#circuits">3. KoalaBear WHIR Circuits</a></li>
+        <li><a href="#policies">4. 4-Stage Programmability</a></li>
+        <li><a href="#consignments">5. ProofChain vs. FoldAir</a></li>
+        <li><a href="#verification">6. Lean 4 &amp; nanoda_lib Audit</a></li>
+        <li><a href="#privacy">7. Off-Chain Privacy &amp; X-Wing</a></li>
+        <li><a href="#related">8. CSV Landscape &amp; Related Work</a></li>
+        <li><a href="#benchmarks">9. TCB &amp; Benchmarks</a></li>
+      </ul>
+      <button type="button" class="btn btn-secondary btn-sm no-print" style="width:100%" onclick="window.print()">
+        Print / Save PDF
+      </button>
+    </aside>
+
+    <!-- Main Technical Paper -->
+    <article class="paper-article">
+      <div class="eyebrow">Technical Whitepaper · Version 0.1 · December 2026</div>
+      <h1>formal_cash: Formally Verified Post-Quantum Bearer Assets on Zcash NU8</h1>
+      <p class="lead">
+        A client-side validated (CSV) digital bearer asset protocol anchored to Zcash via a single opaque 32-byte Poseidon2 <code>OP_RETURN</code> commitment, backed by 120-bit KoalaBear WHIR proofs and 33 Lean 4 theorems independently verified by <code>nanoda_lib</code>.
+      </p>
+
+      <!-- Verification Scorecard -->
+      <div class="callout" style="margin:24px 0">
+        <div class="eyebrow" style="margin-bottom:10px">Machine-Checked Verification Scorecard</div>
+        <table class="data-table" style="margin:0">
+          <tbody>
+            <tr>
+              <th>Formal Kernel</th>
+              <td><b>33</b> headline Lean 4.36 theorems · <b>0</b> <code>sorry</code> · <b>0</b> <code>native_decide</code> · axioms ⊆ <code>{propext, Quot.sound, Classical.choice}</code></td>
+            </tr>
+            <tr>
+              <th>Independent Checker</th>
+              <td><code>nanoda_lib v3.1.0</code> Rust kernel re-verifies 4,597 exported declarations (2,155 theorems) in ~1.0 s</td>
+            </tr>
+            <tr>
+              <th>Proof System</th>
+              <td>Plonky3 <code>0.9.0-rc.2</code> + <b>120-bit</b> Johnson-bound PQ KoalaBear Poseidon2-16 DEEP-WHIR</td>
+            </tr>
+            <tr>
+              <th>Live L1 Anchor</th>
+              <td>Zcash NU8 testnet block <code>4,766,028</code> · tx <code>cb160de7…5e23</code> · <b>250 B</b> wire tx · 32 B <code>OP_RETURN</code></td>
+            </tr>
+            <tr>
+              <th>iPhone 16e (A18)</th>
+              <td><b>38.8 ms</b> <code>TransferAir</code> prove · <b>3.22 ms</b> verify · <b>36.9 MB</b> RAM (<code>phys_footprint</code>, <code>libfc_wallet.a</code>)</td>
+            </tr>
+            <tr>
+              <th>Browser WASM</th>
+              <td><b>234.04 KB</b> gz verifier (<b>12.01 ms</b> <code>TransferAir</code>, <b>13.62 ms</b> 8-hop DAG) · <b>1.1 MB</b> full prover+verifier live in <code>/demo</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="abstract">1. Abstract &amp; Motivation</h2>
+      <p>
+        Issuing private, programmable assets on a blockchain typically forces an unpleasant trade-off: either replicate every transfer and smart contract globally across all full nodes (sacrificing privacy and scalability), or rely on an unverified off-chain sequencer whose soundness rests on human audits and pre-quantum elliptic curves.
+      </p>
+      <p>
+        <b>formal_cash</b> takes a different path, combining three primitives:
+      </p>
+      <ol>
+        <li><b>Single-use seals on Zcash NU8:</b> Only a single opaque 32-byte <code>OP_RETURN</code> commitment touches L1. Asset identifiers, amounts, recipient keys, and covenants remain strictly off-chain as <i>colored bearer notes</i> passed directly between wallets.</li>
+        <li><b>100% hash-based post-quantum soundness:</b> All transition validity proofs run in 120-bit KoalaBear Poseidon2-16 WHIR STARKs paired with Zcash NU8 post-quantum Bonsai carriers — zero elliptic-curve or lattice assumptions in value conservation.</li>
+        <li><b>Machine-checked formal verification:</b> Protocol conservation, mint caps, vesting cliffs, HTLCs, AIR-to-spec refinement, and <code>no_std</code> boundary codecs are formally proved in Lean 4 and independently re-checked by a separate Rust kernel (<code>nanoda_lib</code>).</li>
+      </ol>
+
+      <h2 id="anchoring">2. Zcash NU8 Single-Use Seals &amp; 32-Byte Packing</h2>
+      <p>
+        Each bearer note is bound to a Zcash UTXO outpoint <code>(txid, vout)</code>. Spending that carrier outpoint closes the single-use seal exactly once under Zcash PoW consensus (<code>CanonicalZcashChain</code>). To eliminate SHA-256 inside the STARK circuit, formal_cash packs eight canonical 31-bit KoalaBear field elements directly into the 32-byte <code>OP_RETURN</code> payload:
+      </p>
+      <div class="math-block">
+        p = 2<sup>31</sup> − 2<sup>24</sup> + 1 = 2,130,706,433 &nbsp;&nbsp;|&nbsp;&nbsp; pack : 𝔽<sub>p</sub><sup>8</sup> ⇄ [u8; 32]
+      </div>
+      <p>
+        Because every limb satisfies <code>0 ≤ x<sub>i</sub> &lt; p &lt; 2<sup>31</sup></code>, the 8 little-endian 32-bit words form a bijection with canonical 32-byte payloads (proved in <code>FormalCash/Spec/ZcashV7.lean</code>). Any transaction with zero or multiple <code>OP_RETURN</code> outputs, non-32-byte payloads, or out-of-range limbs is deterministically rejected by <code>fc-boundary</code>.
+      </p>
+
+      <h3>L1 Seam Hardening</h3>
+      <ul>
+        <li><b>PQ Carrier Enforcement (ZIP 273 / ZIP 248):</b> Production NU8 v7 verification enforces <code>CoinKind::PqBonsai</code> carriers and rejects legacy ECDSA downgrade inputs.</li>
+        <li><b>ZIP 333 Outpoint Quarantine:</b> Carrier bindings are keyed by exact <code>(txid, vout)</code> outpoint rather than address, preventing plain-ZEC coin selection from burning co-located assets and automatically emitting blank rollover transitions.</li>
+        <li><b>No-RBF <code>expiry_height</code> State Machine:</b> Zcash forbids BIP 125 RBF; every formal_cash transaction sets an explicit <code>expiry_height &gt; 0</code> so pending locks automatically release if unmined past expiry.</li>
+        <li><b>Live NU8 Testnet Verification:</b> On December 20, 2026, we broadcast and confirmed a real 250-byte NU8 v6 transaction carrying our <code>MintAir</code> 32-byte packed Poseidon2 <code>OP_RETURN</code> (<code>327c241a…7ee53429</code>) in block <code>4,766,028</code> via <code>testnet.zec.rocks:443</code> (<code>fixtures/zcash_nu8_testnet_live_opret.json</code>).</li>
+      </ul>
+
+      <h2 id="circuits">3. KoalaBear Poseidon2-16 WHIR Circuits</h2>
+      <p>
+        All arithmetic constraints are written over the KoalaBear prime field 𝔽<sub>p</sub> and proven with Plonky3 <code>0.9.0-rc.2</code> DEEP-WHIR configured for ≥ 120.0 bits of proven Johnson-bound post-quantum security (16× initial blowup, <code>query_pow_bits = 20</code>, <code>lookup_pow_bits = 14</code>, <code>ood_pow_bits = 14</code>, <code>rlc_pow_bits = 10</code>).
+      </p>
+      <p>
+        To prevent field-wraparound attacks (where <code>a + b ≡ c (mod p)</code> despite 64-bit overflow), all 64-bit balances, timestamps, and supply caps are represented as four 16-bit limbs range-checked against a preprocessed <code>range_u16</code> LogUp table:
+      </p>
+      <div class="math-block">
+        v = ℓ<sub>0</sub> + 2<sup>16</sup>ℓ<sub>1</sub> + 2<sup>32</sup>ℓ<sub>2</sub> + 2<sup>48</sup>ℓ<sub>3</sub>, &nbsp;&nbsp; ℓ<sub>k</sub> ∈ [0, 2<sup>16</sup> − 1]
+      </div>
+      <ul>
+        <li><b><code>MintAir</code> (512 × 99):</b> Enforces rolling <code>MintSeal</code> nonce increment and <code>minted_after = minted_before + delta ≤ supply_cap</code>.</li>
+        <li><b><code>TransferAir</code> (512 × 156):</b> Enforces 2-in/2-out + burn conservation, distinct input seals (blocking duplicate-input inflation via <code>IsZero</code> inverse witness), and canonical 32-byte <code>OP_RETURN</code> packing.</li>
+        <li><b><code>PolicyAir</code> (1024 × 362):</b> Enforces programmable linear vesting (3 height regimes + 128-bit Euclidean division) and Poseidon2 HTLC claim/refund paths.</li>
+        <li><b><code>FoldAir</code> (512 × 203):</b> Folds 0, 1, or 2 child DAG claims into a constant 48-word claim digest with strict depth monotonicity and lifetime cap conservation.</li>
+      </ul>
+
+      <h2 id="policies">4. Four-Stage Programmability</h2>
+      <p>
+        Rather than deploying an unverified general-purpose VM on L1, formal_cash structures programmability into four progressive stages — all sharing the same 32-byte Zcash <code>OP_RETURN</code> seal and 120-bit WHIR prover:
+      </p>
+      <ol>
+        <li><b>Stage 1 — Core Bearer Notes (Live):</b> Hard supply caps, rolling <code>MintSeal</code> nonces, exact 64-bit conservation, and provable burns via <code>MintAir</code> and <code>TransferAir</code> (e.g., private stablecoins <code>ƒBLACK</code>, tokenized T-bills <code>ƒTBILL</code>, redeemable gold <code>ƒGOLD</code>).</li>
+        <li><b>Stage 2 — Parameterized Covenants (Live):</b> Formally verified policy templates in <code>PolicyAir</code>:
+          <ul>
+            <li><b>Linear Vesting:</b> Enforces <code>cliff_height ≤ end_height</code> in-circuit; zero unlock before cliff, exact 128-bit division <code>⌊grant × (h − cliff) / (end − cliff)⌋</code> thereafter, and multi-input <code>grant_id</code> aggregation to block drain attacks.</li>
+            <li><b>Poseidon2 HTLC:</b> Claimable with a 32-byte preimage before <code>timeout_height</code>, or refundable strictly at <code>block_height ≥ timeout_height</code> (PQ atomic swaps).</li>
+            <li><b>Stateless PQ Threshold Multisig:</b> <code>k-of-n</code> authorization over deterministic <code>bodyDigest</code> (one-time <code>WOTS+</code> keys are forbidden because L1 reorgs and mempool expiry require safe re-signing).</li>
+          </ul>
+        </li>
+        <li><b>Stage 3 — Composable Policy Circuits (Roadmap):</b> User-authored policy predicates compiled into KoalaBear <code>PrimeIR</code> arithmetic constraints without touching L1 (e.g., clawbackable bonds <code>ƒBOND</code>, transfer allowlists, private limit orders, scheduled dividends).</li>
+        <li><b>Stage 4 — Proof-Carrying Code / PCC (Roadmap):</b> Custom policies ship with a machine-checked Lean 4 safety certificate (conservation, no-drain) that recipient wallets verify in <code>nanoda_lib</code> before accepting a note.</li>
+      </ol>
+
+      <h2 id="consignments">5. ProofChain vs. FoldAir &amp; Recursion Trust Boundary</h2>
+      <p>
+        formal_cash explicitly distinguishes two consignment proof modes so security boundaries remain transparent:
+      </p>
+      <ul>
+        <li><b><code>ProofChainConsignment</code> (P2P-Sound Today):</b> Carries each single-hop WHIR proof back to genesis (<code>O(N)</code> size, ~3.4 ms/hop native verify). Every step is independently verified with zero trusted recursion — safe for adversarial peer-to-peer transfers immediately.</li>
+        <li><b><code>FoldedConsignment</code> (Constant-Size <code>432 KB</code>, <code>4.43 ms</code> Verify):</b> Demonstrates constant-size 8-hop and 32-hop DAG folding in <code>FoldAir</code>. In v0.1, child WHIR proofs are verified on the prover's host prior to folding rather than inside arithmetic constraints; trustless P2P folding requires wiring in-circuit FRI verification (<code>p3-recursion</code>) + outer WHIR normalization, tracked as our pre-v1.0 milestone.</li>
+      </ul>
+
+      <h2 id="verification">6. Formal Verification (Lean 4.36 + nanoda_lib)</h2>
+      <p>
+        Rather than relying on informal proofs, formal_cash maintains a Mathlib-free Lean 4.36 specification and proof suite (<code>formal/</code>) verified by both the Lean kernel (<code>-DwarningAsError=true</code>) and an independent Rust kernel checker (<code>tools/fc-cert-check</code> built on <code>nanoda_lib v3.1.0</code>).
+      </p>
+
+      <div class="callout-theorem">
+        <div style="color:var(--ink-muted);margin-bottom:4px">-- FormalCash/AirBridge/Refinement.lean (verified by Lean 4 + nanoda_lib)</div>
+        <div><b>theorem</b> transfer_air_refines_conservation (st : TransferWitness) :</div>
+        <div style="padding-left:16px">TransferAirSatisfied st → totalIn st = totalOut st + st.burnAmount</div>
+        <div style="margin-top:8px"><b>theorem</b> policy_air_vesting_before_cliff_no_drain (st : PolicyWitness) :</div>
+        <div style="padding-left:16px">PolicyAirSatisfied st → st.height &lt; st.cliffHeight → st.unlockedAmount = 0</div>
+      </div>
+
+      <p style="margin-top:14px">
+        All 33 headline theorems — spanning domain-separated <code>HashCall</code> injectivity, KoalaBear <code>OP_RETURN</code> bijection, causal DAG conservation and anti-double-spend, KoalaBear primality, AIR refinement, <code>PrimeTranslation.translate_sound</code>, and <code>fc-boundary</code> functional equivalence — are re-verified automatically via <code>python3 scripts/dev.py audit-lean</code> (~5.5 s) alongside 155 Rust↔Lean differential vectors and a 100,000-iteration witness-mutation fuzzer (<code>fc-sim</code>, 100% rejection).
+      </p>
+
+      <h2 id="privacy">7. Off-Chain Privacy &amp; Encrypted Backup</h2>
+      <p>
+        Because client-side consignments hold the user's proof history, losing local state means losing spendability. <code>fc-wallet::backup</code> provides two authenticated encryption envelopes:
+      </p>
+      <ul>
+        <li><b><code>Symmetric256</code> (Zero-Lattice Default for Self-Backup):</b> 24-round <code>Keccak-f[1600]</code> Duplex SpongeWrap AEAD (576-bit capacity, 256-bit key, 192-bit nonce, 256-bit constant-time tag, tested against NIST FIPS 202 KATs) — keeping self-backup on the exact same pure hash-based security assumption as Poseidon2/WHIR.</li>
+        <li><b><code>HybridMlKem768</code> (IETF X-Wing: <code>X25519 + ML-KEM-768</code>):</b> Used for public-key wallet-to-wallet consignment delivery and cold-key backup, ensuring confidentiality even if either classical curves or lattice cryptanalysis fails.</li>
+      </ul>
+
+      <h2 id="related">8. Client-Side Validation (CSV) Landscape &amp; Related Work</h2>
+      <p>
+        formal_cash builds directly on the Client-Side Validation (CSV) and Proof-Carrying Data (PCD) research lineage, adapting it to Zcash NU8 with post-quantum hash-based proofs and machine-checked Lean 4 verification:
+      </p>
+      <ul>
+        <li><b>RGB (Bitcoin CSV):</b> Pioneered single-use seals and off-chain consignments on Bitcoin, keeping asset state off L1. However, RGB consignments grow linearly <code>O(N)</code> without ZK ancestry hiding, rely on pre-quantum Taproot/ECDSA seals, and lack formal kernel verification.</li>
+        <li><b>Bitcoin Shielded CSV (Nick, Eagen, Linus):</b> Improves on RGB by adding ZK proofs to hide transaction graphs and compress history on Bitcoin, while still inheriting Bitcoin's pre-quantum L1 signature assumptions and without Lean-verified AIR refinement.</li>
+        <li><b>Ragu PCD &amp; Tachyon (Zcash):</b> Zcash's recursive Proof-Carrying Data architecture for scaling native shielded ZEC. formal_cash shares the same small-field PCD philosophy, applying it today to programmable colored bearer notes anchored in 32 bytes on NU8 without waiting for L1 consensus upgrades.</li>
+        <li><b>Zcash Shielded Assets (ZSA / ZIP 226–227):</b> Complementary native L1 fungible assets inside Zcash's shielded pool — offering seed-only chain-scan recovery and Zcash's global anonymity set, whereas formal_cash provides NU8-ready deployment today, 120-bit post-quantum STARKs, programmable covenants, and 33 Lean 4 + <code>nanoda_lib</code> theorems.</li>
+      </ul>
+
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Protocol</th>
+            <th>L1 Anchor</th>
+            <th>Post-Quantum</th>
+            <th>History / Privacy</th>
+            <th>Formal Kernel</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><b>formal_cash</b></td>
+            <td>Zcash NU8 (32B <code>OP_RETURN</code>, live)</td>
+            <td>120b WHIR STARKs + PQ Bonsai</td>
+            <td>Off-chain 32B seal; ProofChain / FoldAir</td>
+            <td>33 Lean 4 + <code>nanoda_lib</code></td>
+          </tr>
+          <tr>
+            <td><b>RGB</b></td>
+            <td>Bitcoin Tapret / Opret</td>
+            <td>No (ECDSA / Schnorr)</td>
+            <td>Plaintext <code>O(N)</code> consignment</td>
+            <td>None</td>
+          </tr>
+          <tr>
+            <td><b>Bitcoin Shielded CSV</b></td>
+            <td>Bitcoin L1 commitments</td>
+            <td>L1 pre-quantum</td>
+            <td>ZK-shielded off-chain</td>
+            <td>None</td>
+          </tr>
+          <tr>
+            <td><b>Ragu PCD / Tachyon</b></td>
+            <td>Future Zcash L1 upgrade</td>
+            <td>PQ-oriented PCD</td>
+            <td>Native L1 shielded scaling</td>
+            <td>In research</td>
+          </tr>
+          <tr>
+            <td><b>Zcash ZSA</b></td>
+            <td>Zcash L1 upgrade (ZIP 226/227)</td>
+            <td>No (Halo 2 curves)</td>
+            <td>Global L1 shielded pool</td>
+            <td>ZIP specs + audits</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h2 id="benchmarks">9. Trust Boundary (TCB) &amp; Measured Benchmarks</h2>
+      <p>
+        Every external cryptographic and consensus assumption is explicitly isolated from Lean proofs: Zcash PoW finality (<code>CanonicalZcashChain</code>), Bonsai L1 PQ signatures, Poseidon2-16 collision resistance, 120-bit WHIR soundness, and the Rust Plonky3 verifier runtime (<code>#![forbid(unsafe_code)]</code>).
+      </p>
+
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Circuit / Target</th>
+            <th>Prove (1c / mc)</th>
+            <th>Peak RAM</th>
+            <th>Proof Size</th>
+            <th>Verify</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>MintAir</code> (512 × 99)</td>
+            <td>64.5 / 52.6 ms</td>
+            <td>25.2 MB</td>
+            <td>326.5 KB</td>
+            <td>3.25 ms</td>
+          </tr>
+          <tr>
+            <td><code>TransferAir</code> (512 × 156)</td>
+            <td>394.2 / 46.2 ms</td>
+            <td>28.6 MB</td>
+            <td>372.9 KB</td>
+            <td>3.44 ms</td>
+          </tr>
+          <tr>
+            <td><code>PolicyAir</code> (1024 × 362)</td>
+            <td>373.7 / 115.8 ms</td>
+            <td>88.7 MB</td>
+            <td>645.9 KB</td>
+            <td>6.16 ms</td>
+          </tr>
+          <tr>
+            <td><code>FoldAir</code> 8-hop DAG</td>
+            <td>5,108 / 1,237 ms</td>
+            <td>94.0 MB</td>
+            <td>432.3 KB</td>
+            <td>4.43 ms</td>
+          </tr>
+          <tr>
+            <td><code>fc-wasm-verifier</code> (V8 WASM)</td>
+            <td>0.45–3.1 s (live <code>/demo</code>)</td>
+            <td>—</td>
+            <td>234 KB gz (1.1 MB w/ prover)</td>
+            <td>12.01 / 13.62 ms</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>Real-Device Mobile Benchmarks — iPhone 16e (Apple A18, iOS 26.5.2)</h3>
+      <p>
+        Measured directly on physical <b>iPhone 16e</b> (<code>iPhone17,5</code>, A18 6-core) via <code>tools/ios-bench/FormalCashBench</code> statically linked against <code>aarch64-apple-ios/release/libfc_wallet.a</code> (RAM measured via iOS <code>task_vm_info.phys_footprint</code>, Apple's Jetsam metric):
+      </p>
+
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Circuit (iPhone 16e, ≥120b PQ)</th>
+            <th>Prove (mean / min)</th>
+            <th>Peak RAM</th>
+            <th>Proof Size</th>
+            <th>Verify</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>MintAir</code> (512 × 99)</td>
+            <td>64.1 / 38.3 ms</td>
+            <td>28.5 MB</td>
+            <td>326.5 KB</td>
+            <td>2.90 ms</td>
+          </tr>
+          <tr>
+            <td><code>TransferAir</code> (512 × 156)</td>
+            <td><b>38.8 / 26.4 ms</b></td>
+            <td><b>36.9 MB</b></td>
+            <td>372.9 KB</td>
+            <td><b>3.22 ms</b></td>
+          </tr>
+          <tr>
+            <td><code>PolicyAir</code> (1024 × 362)</td>
+            <td>163.6 / 107.6 ms</td>
+            <td>99.8 MB</td>
+            <td>654.8 KB</td>
+            <td>5.74 ms</td>
+          </tr>
+          <tr>
+            <td><code>FoldAir</code> 2-hop / 8-hop DAG</td>
+            <td>313.1 / 1,457.1 ms</td>
+            <td>100.9 MB</td>
+            <td>432.3 KB</td>
+            <td>3.95 / 4.26 ms</td>
+          </tr>
+          <tr>
+            <td>In-Circuit <code>Plonky3-recursion</code> (exp)</td>
+            <td>523.8 ms (1c PQ100) / 1,153.3 ms (2c PQ120)</td>
+            <td>172.7 / 179.6 MB</td>
+            <td>32k / 65k rows</td>
+            <td>6.73 / 7.11 ms</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="callout no-print" style="margin-top:28px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap">
+        <div style="font-size:13.5px">Verify these exact 120-bit WHIR proofs live in your browser right now.</div>
+        <a href="../demo/" class="btn btn-primary btn-sm">Open /demo →</a>
+      </div>
+    </article>
+  </div>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div class="brand-link" style="font-size:13px">
+        <img src="../assets/brand/fourier-ring.svg" width="18" height="18" alt="" />
+        <span>formal_cash</span>
+      </div>
+      <div class="mono" style="font-size:11.5px">Whitepaper v0.1 · Lean 4.36 + nanoda_lib + Zcash NU8</div>
+    </div>
+  </footer>
+</body>
+</html>
