@@ -6,22 +6,28 @@ use p3_recursion::artifact::{
     PortableArtifactImport, TypedArtifactVerifier, VerifiedArtifactProof,
 };
 
-use crate::in_circuit_recursion::{make_fri_stark_config, FriStarkConfig};
+use crate::in_circuit_recursion::{make_fri_stark_config, FriStarkConfig, FriVal};
 
 use super::{prepared::POLICY, Certified, Note, WIDTH};
 
 const NOTE_TAG: &[u8; 4] = b"FCN1";
-const CLAIM_BYTES: usize = WIDTH * size_of::<u32>();
-const HEADER_BYTES: usize = NOTE_TAG.len() + CLAIM_BYTES;
 const MAX_WIRE_BYTES: usize = 2 * 1024 * 1024;
 
 pub(super) fn encode_note(note: &Certified<Note>) -> Result<Vec<u8>, String> {
-    let mut data = Vec::with_capacity(HEADER_BYTES + note.proof_bytes.len());
-    data.extend(NOTE_TAG);
-    for word in &note.claim {
+    encode_continuation(NOTE_TAG, &note.claim, &note.proof_bytes)
+}
+
+pub(super) fn encode_continuation(
+    tag: &[u8; 4],
+    statement: &[FriVal],
+    proof: &[u8],
+) -> Result<Vec<u8>, String> {
+    let mut data = Vec::new();
+    data.extend(tag);
+    for word in statement {
         data.extend(word.as_canonical_u32().to_le_bytes());
     }
-    data.extend(&note.proof_bytes);
+    data.extend(proof);
     if data.len() > MAX_WIRE_BYTES {
         return Err(format!("note exceeds {MAX_WIRE_BYTES} bytes"));
     }
@@ -39,23 +45,48 @@ pub(super) fn open_note(
     ),
     String,
 > {
-    if bytes.len() <= HEADER_BYTES || bytes.len() > MAX_WIRE_BYTES || !bytes.starts_with(NOTE_TAG) {
-        return Err("unrecognized counter note envelope".into());
+    use p3_field::PrimeCharacteristicRing;
+    open_continuation(
+        NOTE_TAG,
+        trusted_verifier,
+        bytes,
+        &expected.map(FriVal::from_u32),
+    )
+}
+
+pub(super) fn open_continuation(
+    tag: &[u8; 4],
+    trusted_verifier: &[u8],
+    bytes: &[u8],
+    expected: &[FriVal],
+) -> Result<
+    (
+        TypedArtifactVerifier<FriStarkConfig>,
+        VerifiedArtifactProof<FriStarkConfig>,
+    ),
+    String,
+> {
+    let header_len = tag.len() + expected.len() * size_of::<u32>();
+    if bytes.len() <= header_len || bytes.len() > MAX_WIRE_BYTES || !bytes.starts_with(tag) {
+        return Err("unrecognized FRI continuation envelope".into());
     }
-    let expected = expected.map(u32::to_le_bytes).concat();
-    if bytes[NOTE_TAG.len()..HEADER_BYTES] != expected {
-        return Err("unexpected counter note claim".into());
+    let canonical: Vec<u8> = expected
+        .iter()
+        .flat_map(|word| word.as_canonical_u32().to_le_bytes())
+        .collect();
+    if bytes[tag.len()..header_len] != canonical {
+        return Err("unexpected FRI continuation claim".into());
     }
     let authority = decode_verifier(trusted_verifier)?;
-    if authority.schema().base_len() != WIDTH {
-        return Err("verifier is outside the counter note profile".into());
+    if authority.schema().base_len() != expected.len() {
+        return Err("verifier is outside the continuation profile".into());
     }
     let verified = authority
         .import_proof(
-            &bytes[HEADER_BYTES..],
-            CanonicalStatement::new(&expected, WIDTH),
+            &bytes[header_len..],
+            CanonicalStatement::new(&canonical, expected.len()),
         )
-        .map_err(|e| format!("verify serialized counter note: {e:?}"))?;
+        .map_err(|e| format!("verify serialized continuation: {e:?}"))?;
     Ok((authority, verified))
 }
 

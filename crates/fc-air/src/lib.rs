@@ -19,6 +19,7 @@ pub mod ir;
 pub mod mint;
 pub mod policy;
 pub mod poseidon2;
+pub mod pcd_v1;
 pub mod transfer;
 
 pub use builder::{

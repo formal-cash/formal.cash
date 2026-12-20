@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use fc_boundary::pcd::{BlockEntryV1, EventFactV1};
-use fc_boundary::{pack_koala_root, HashCall, KoalaRoot, DOMAIN_OPRET};
+use fc_boundary::{pack_koala_root, KoalaRoot, DOMAIN_MERKLE_LEAF, DOMAIN_OPRET};
 use p3_circuit::{CircuitBuilder, ExprId, StatementExport};
 use p3_field::{BasedVectorSpace, PrimeCharacteristicRing};
 
@@ -14,18 +14,25 @@ use crate::pcd::settlement::{
 
 use super::{prepared, Certified};
 
-type Digest = [ExprId; 2];
+pub(super) type Digest = [ExprId; 2];
 
-struct BudgetCircuit {
-    builder: CircuitBuilder<FriChallenge>,
-    witness: Vec<FriChallenge>,
-    exports: Vec<StatementExport>,
-    statement: Vec<FriVal>,
+pub(super) struct BudgetCircuit {
+    pub(super) builder: CircuitBuilder<FriChallenge>,
+    pub(super) witness: Vec<FriChallenge>,
+    pub(super) exports: Vec<StatementExport>,
+    pub(super) statement: Vec<FriVal>,
     permutations: usize,
 }
 
+pub(super) struct AuthenticatedPaths {
+    pub(super) fact: Vec<ExprId>,
+    pub(super) current_root: Digest,
+    pub(super) parent_entries: Vec<Vec<ExprId>>,
+    event_root: Digest,
+}
+
 impl BudgetCircuit {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             builder: prepared::builder(),
             witness: Vec::new(),
@@ -35,23 +42,23 @@ impl BudgetCircuit {
         }
     }
 
-    fn constant(&mut self, value: u32) -> ExprId {
+    pub(super) fn constant(&mut self, value: u32) -> ExprId {
         self.builder.define_const(FriChallenge::from_u32(value))
     }
 
-    fn constants(&mut self, bytes: &[u8]) -> Vec<ExprId> {
+    pub(super) fn constants(&mut self, bytes: &[u8]) -> Vec<ExprId> {
         bytes
             .iter()
             .map(|&byte| self.constant(u32::from(byte)))
             .collect()
     }
 
-    fn input(&mut self, value: FriChallenge) -> ExprId {
+    pub(super) fn input(&mut self, value: FriChallenge) -> ExprId {
         self.witness.push(value);
         self.builder.alloc_private_input("settlement witness")
     }
 
-    fn bytes(&mut self, value: &[u8]) -> Result<Vec<ExprId>, String> {
+    pub(super) fn bytes(&mut self, value: &[u8]) -> Result<Vec<ExprId>, String> {
         value
             .iter()
             .map(|&byte| {
@@ -64,7 +71,7 @@ impl BudgetCircuit {
             .collect()
     }
 
-    fn equal(&mut self, left: &[ExprId], right: &[ExprId]) {
+    pub(super) fn equal(&mut self, left: &[ExprId], right: &[ExprId]) {
         assert_eq!(left.len(), right.len(), "fixed settlement schema");
         for (&left, &right) in left.iter().zip(right) {
             if left != right {
@@ -76,7 +83,7 @@ impl BudgetCircuit {
         }
     }
 
-    fn equal_bytes(&mut self, left: &[ExprId], expected: &[u8]) {
+    pub(super) fn equal_bytes(&mut self, left: &[ExprId], expected: &[u8]) {
         let expected = self.constants(expected);
         self.equal(left, &expected);
     }
@@ -103,7 +110,7 @@ impl BudgetCircuit {
             .collect()
     }
 
-    fn digest_bytes(&mut self, digest: Digest) -> Result<Vec<ExprId>, String> {
+    pub(super) fn digest_bytes(&mut self, digest: Digest) -> Result<Vec<ExprId>, String> {
         let mut bytes = Vec::with_capacity(32);
         for word in digest {
             let limbs = self
@@ -128,7 +135,7 @@ impl BudgetCircuit {
         Ok(bytes)
     }
 
-    fn hash_bytes(&mut self, domain: u32, bytes: &[ExprId]) -> Result<Digest, String> {
+    pub(super) fn hash_bytes(&mut self, domain: u32, bytes: &[ExprId]) -> Result<Digest, String> {
         let radix = self.constant(256);
         let length = u32_words(bytes.len() as u32);
         let mut words = length.map(|word| self.constant(word)).to_vec();
@@ -213,11 +220,7 @@ impl BudgetCircuit {
         self.statement.extend(expected.limbs.map(FriVal::from_u32));
     }
 
-    fn history(
-        &mut self,
-        opening: &HistoryOpening,
-        tip: KoalaRoot,
-    ) -> Result<(Vec<ExprId>, Digest), String> {
+    fn history(&mut self, opening: &HistoryOpening) -> Result<(Vec<ExprId>, Digest), String> {
         let bytes = opening.entry.encode().map_err(|e| format!("{e:?}"))?;
         let targets = self.bytes(&bytes)?;
         self.equal_bytes(&targets[..5], &bytes[..5]);
@@ -236,18 +239,60 @@ impl BudgetCircuit {
         }
         let leaf = self.hash_bytes(HASH_BLOCK, &targets)?;
         let root = self.path(TreeKind::History, &opening.path, leaf)?;
-        self.export_digest(root, tip);
         Ok((targets, root))
     }
 
-    fn asset_map(&mut self, fact: &[ExprId], event: &Event) -> Result<(), String> {
-        let transition = event.projected.transition_digest;
-        let call = HashCall::MerkleLeaf {
-            asset_id: CONTEXT.asset,
-            tx_digest: transition,
-        };
-        let call_bytes = call.encode();
-        let leaf = self.constants(&call_bytes);
+    pub(super) fn authenticate(&mut self, event: &Event) -> Result<AuthenticatedPaths, String> {
+        let opening = &event.projected.settlement;
+        opening
+            .verify(CHECKPOINT, event.tip, &event.parent_points)
+            .map_err(|e| format!("{e:?}"))?;
+        let (entry, current_root) = self.history(&opening.current)?;
+        let mut parent_entries = Vec::with_capacity(event.parents.len());
+        let mut blocks = vec![(opening.current.path.index, entry.clone())];
+        for slot in &opening.parents {
+            let (bytes, root) = self.history(slot)?;
+            self.equal(&root, &current_root);
+            for (_, other) in blocks.iter().filter(|(index, _)| *index == slot.path.index) {
+                self.equal(&bytes, other);
+            }
+            parent_entries.push(bytes.clone());
+            blocks.push((slot.path.index, bytes));
+        }
+
+        let fact_record = opening.fact.encode().map_err(|e| format!("{e:?}"))?;
+        debug_assert_eq!(fact_record.len(), EventFactV1::LEN);
+        debug_assert_eq!(entry.len(), BlockEntryV1::LEN);
+        let fact = self.bytes(&fact_record)?;
+        self.equal_bytes(&fact[..4], b"FCE1");
+        self.equal(&fact[4..41], &entry[4..41]);
+        self.equal_bytes(&fact[41..45], &opening.fact.tx_position.to_le_bytes());
+        self.equal_bytes(&entry[73..77], &opening.event.count.to_le_bytes());
+        self.equal_bytes(&fact[109..110], &[event.spent.len() as u8]);
+        if event.spent.len() == 1 {
+            self.equal_bytes(&fact[147..], &[0; 37]);
+        }
+        let leaf = self.hash_bytes(HASH_FACT, &fact)?;
+        let event_root = self.path(TreeKind::Event, &opening.event, leaf)?;
+        let root_bytes = self.digest_bytes(event_root)?;
+        self.equal(&entry[77..109], &root_bytes);
+        Ok(AuthenticatedPaths {
+            fact,
+            current_root,
+            parent_entries,
+            event_root,
+        })
+    }
+
+    pub(super) fn asset_map(
+        &mut self,
+        fact: &[ExprId],
+        asset: &[ExprId],
+        transition: &[ExprId],
+    ) -> Result<(), String> {
+        let mut leaf = self.constants(&[DOMAIN_MERKLE_LEAF]);
+        leaf.extend_from_slice(asset);
+        leaf.extend_from_slice(transition);
         let map_root = self.hash_bytes(HASH_MONETARY, &leaf)?;
         let root_bytes = self.digest_bytes(map_root)?;
         let mut anchor = self.constants(&[DOMAIN_OPRET]);
@@ -278,50 +323,28 @@ pub(super) fn run() -> Result<(), String> {
 fn prove_paths(stage: &str, event: &Event) -> Result<(), String> {
     let start = Instant::now();
     let opening = &event.projected.settlement;
-    opening
-        .verify(CHECKPOINT, event.tip, &event.parent_points)
-        .map_err(|e| format!("{e:?}"))?;
     let mut circuit = BudgetCircuit::new();
-    let (entry, current_root) = circuit.history(&opening.current, event.tip.prefix)?;
-    let mut blocks = vec![(opening.current.path.index, entry.clone())];
-    for (parent, slot) in event.parent_points.iter().zip(&opening.parents) {
-        let (bytes, root) = circuit.history(slot, event.tip.prefix)?;
-        circuit.equal(&root, &current_root);
+    let paths = circuit.authenticate(event)?;
+    let fact = &paths.fact;
+    circuit.export_digest(paths.current_root, event.tip.prefix);
+    for (parent, entry) in event.parent_points.iter().zip(&paths.parent_entries) {
         circuit.equal_bytes(
-            &bytes[41..73],
+            &entry[41..73],
             &pack_koala_root(&parent.prefix).ok_or("parent root")?,
         );
-        for (_, other) in blocks.iter().filter(|(index, _)| *index == slot.path.index) {
-            circuit.equal(&bytes, other);
-        }
-        blocks.push((slot.path.index, bytes));
+        circuit.export_digest(paths.current_root, event.tip.prefix);
     }
-
-    let fact_record = opening.fact.encode().map_err(|e| format!("{e:?}"))?;
-    debug_assert_eq!(fact_record.len(), EventFactV1::LEN);
-    debug_assert_eq!(entry.len(), BlockEntryV1::LEN);
-    let fact = circuit.bytes(&fact_record)?;
-    circuit.equal_bytes(&fact[..4], b"FCE1");
-    circuit.equal(&fact[4..41], &entry[4..41]);
-    circuit.equal_bytes(&fact[41..45], &opening.fact.tx_position.to_le_bytes());
-    circuit.equal_bytes(&entry[73..77], &opening.event.count.to_le_bytes());
-    circuit.equal_bytes(&fact[109..110], &[event.spent.len() as u8]);
     for (spent, &slot) in event.spent.iter().zip(&event.projected.wire_slots) {
         let start = 110 + 37 * usize::from(slot);
         circuit.equal_bytes(&fact[start..start + 32], &spent.txid);
         circuit.equal_bytes(&fact[start + 32..start + 36], &spent.vout.to_le_bytes());
         circuit.equal_bytes(&fact[start + 36..start + 37], &[1]);
     }
-    if event.spent.len() == 1 {
-        circuit.equal_bytes(&fact[147..], &[0; 37]);
-    }
-    let leaf = circuit.hash_bytes(HASH_FACT, &fact)?;
-    let event_root = circuit.path(TreeKind::Event, &opening.event, leaf)?;
-    let root_bytes = circuit.digest_bytes(event_root)?;
-    circuit.equal(&entry[77..109], &root_bytes);
-    circuit.export_digest(event_root, opening.current.entry.event_root);
+    circuit.export_digest(paths.event_root, opening.current.entry.event_root);
     let path_permutations = circuit.permutations;
-    circuit.asset_map(&fact, event)?;
+    let asset = circuit.constants(&CONTEXT.asset);
+    let digest = circuit.constants(&event.projected.transition_digest);
+    circuit.asset_map(fact, &asset, &digest)?;
     let asset_permutations = circuit.permutations - path_permutations;
 
     let prepared = prepared::prepare_exports(circuit.builder, &circuit.exports, true)?;

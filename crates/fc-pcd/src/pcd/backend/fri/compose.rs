@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use p3_circuit::{CircuitBuilder, ExprId, NonPrimitiveOpId};
 use p3_circuit_prover::{BatchStarkProof, CircuitVerifier};
-use p3_field::PrimeCharacteristicRing;
+use p3_field::{PrimeCharacteristicRing, PrimeField32};
 use p3_lookup::logup::LogUpGadget;
 use p3_recursion::backend::transcript::replay_trusted_batch_layer_transcript;
 use p3_recursion::verifier::trusted_batch_tables;
@@ -13,6 +13,7 @@ use crate::in_circuit_recursion::{
     FriStarkConfig, FriVal, P2_REC_CFG,
 };
 
+use super::monetary::{MonetaryNote, MonetaryPair, MonetaryStep, CLAIM_WORDS};
 use super::{prepared, Certified, Note, Pair, Step, WIDTH};
 
 #[derive(Clone, Copy)]
@@ -82,32 +83,113 @@ impl<'a> Allocated<'a> {
     }
 }
 
+enum Composition {
+    Link(usize),
+    CounterPair,
+    MonetaryPair,
+}
+
 pub(super) fn advance(
     parent: Input<'_>,
     step: &Certified<Step>,
 ) -> Result<Certified<Note>, String> {
-    compose(parent, step.input(), WIDTH, Some(WIDTH))
+    compose(parent, step.input(), WIDTH, Composition::Link(WIDTH))
+}
+
+pub(super) fn monetary_advance(
+    parent: Input<'_>,
+    step: &Certified<MonetaryStep>,
+) -> Result<Certified<MonetaryNote>, String> {
+    compose(
+        parent,
+        step.input(),
+        CLAIM_WORDS,
+        Composition::Link(CLAIM_WORDS),
+    )
+}
+
+pub(super) fn monetary_pair(
+    left: Input<'_>,
+    right: Input<'_>,
+) -> Result<Certified<MonetaryPair>, String> {
+    compose(left, right, CLAIM_WORDS, Composition::MonetaryPair)
+}
+
+pub(super) fn monetary_merge(
+    pair: &Certified<MonetaryPair>,
+    step: &Certified<MonetaryStep>,
+) -> Result<Certified<MonetaryNote>, String> {
+    compose(
+        pair.input(),
+        step.input(),
+        2 * CLAIM_WORDS,
+        Composition::Link(CLAIM_WORDS),
+    )
 }
 
 pub(super) fn pair(
     left: &Certified<Note>,
     right: &Certified<Note>,
 ) -> Result<Certified<Pair>, String> {
-    compose(left.input(), right.input(), WIDTH, None)
+    compose(left.input(), right.input(), WIDTH, Composition::CounterPair)
 }
 
 pub(super) fn merge(
     pair: &Certified<Pair>,
     step: &Certified<Step>,
 ) -> Result<Certified<Note>, String> {
-    compose(pair.input(), step.input(), WIDTH * 2, Some(WIDTH))
+    compose(
+        pair.input(),
+        step.input(),
+        WIDTH * 2,
+        Composition::Link(WIDTH),
+    )
+}
+
+fn pin_ordered_pair(
+    builder: &mut CircuitBuilder<FriChallenge>,
+    left: Input<'_>,
+    right: Input<'_>,
+    left_targets: &[ExprId],
+    right_targets: &[ExprId],
+) -> Result<(), String> {
+    use fc_boundary::pcd::{NoteClaim, PairClaim};
+    let decode = |words: &[FriVal]| {
+        let mut bytes = Vec::with_capacity(NoteClaim::LEN);
+        for word in words {
+            bytes.extend(
+                u16::try_from(word.as_canonical_u32())
+                    .map_err(|_| "noncanonical monetary claim word")?
+                    .to_le_bytes(),
+            );
+        }
+        NoteClaim::decode(&bytes).map_err(|_| "invalid monetary pair claim")
+    };
+    PairClaim::new([decode(left.claim)?, decode(right.claim)?])
+        .map_err(|_| "monetary pair is not canonically ordered")?;
+    // Pin the ordered output-ID words to the fixture's locally approved pair.
+    // Both complete statements are exported from their verified child targets.
+    for (targets, claim) in [(left_targets, left.claim), (right_targets, right.claim)] {
+        for (&target, &word) in targets[35..52].iter().zip(&claim[35..52]) {
+            let constant = builder.define_const(FriChallenge::from(word));
+            link_equal(builder, target, constant);
+        }
+    }
+    Ok(())
+}
+
+fn link_equal(builder: &mut CircuitBuilder<FriChallenge>, left: ExprId, right: ExprId) {
+    let difference = builder.sub(left, right);
+    let negative = builder.sub(ExprId::ZERO, left);
+    let zero = builder.add(left, negative);
+    builder.connect(difference, zero);
 }
 
 fn compose<K>(
     left: Input<'_>,
     right: Input<'_>,
     left_width: usize,
-    successor_width: Option<usize>,
+    composition: Composition,
 ) -> Result<Certified<K>, String> {
     let start = Instant::now();
     let mut builder = prepared::builder();
@@ -115,25 +197,34 @@ fn compose<K>(
     let right_child = Allocated::new(&mut builder, right)?;
     let left_targets = left_child.statement();
     let right_targets = right_child.statement();
-    if left_targets.len() != left_width
-        || right_targets.len() != left_width + successor_width.unwrap_or_default()
-    {
+    let successor_width = match composition {
+        Composition::Link(width) => width,
+        Composition::CounterPair | Composition::MonetaryPair => 0,
+    };
+    if left_targets.len() != left_width || right_targets.len() != left_width + successor_width {
         return Err("child statement widths do not match composition".into());
     }
-    let (exports, claim) = if successor_width.is_some() {
+    let (exports, claim) = if let Composition::Link(_) = composition {
         for (&parent, &before) in left_targets.iter().zip(right_targets) {
-            constrain_equal(&mut builder, parent, before);
+            link_equal(&mut builder, parent, before);
         }
         (
             right_targets[left_width..].to_vec(),
             right.claim[left_width..].to_vec(),
         )
     } else {
-        // The fixture's two distinct output identities are their fixed branch tags.
-        let left_tag = builder.define_const(FriChallenge::ONE);
-        let right_tag = builder.define_const(FriChallenge::from_u8(2));
-        constrain_equal(&mut builder, left_targets[0], left_tag);
-        constrain_equal(&mut builder, right_targets[0], right_tag);
+        match composition {
+            Composition::CounterPair => {
+                let left_tag = builder.define_const(FriChallenge::ONE);
+                let right_tag = builder.define_const(FriChallenge::from_u8(2));
+                constrain_equal(&mut builder, left_targets[0], left_tag);
+                constrain_equal(&mut builder, right_targets[0], right_tag);
+            }
+            Composition::MonetaryPair => {
+                pin_ordered_pair(&mut builder, left, right, left_targets, right_targets)?;
+            }
+            Composition::Link(_) => unreachable!(),
+        }
         (
             left_targets.iter().chain(right_targets).copied().collect(),
             left.claim.iter().chain(right.claim).copied().collect(),

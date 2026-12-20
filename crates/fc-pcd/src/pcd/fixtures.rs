@@ -30,6 +30,10 @@ pub const CONTEXT: Context = Context {
 
 pub struct Event {
     pub label: &'static str,
+    pub action: Action,
+    pub body_height: u32,
+    pub inputs: Vec<Delivery>,
+    pub outputs: Vec<Delivery>,
     pub parents: Vec<NoteClaim>,
     pub parent_points: Vec<ChainPoint>,
     pub spent: Vec<ZcashOutpoint>,
@@ -86,13 +90,9 @@ fn delivery(number: u32, amount: u64) -> Delivery {
 
 pub fn build(reverse_merge: bool) -> Result<Fixture, ApplicationError> {
     let mint = delivery(1, 100);
-    let authority = seal(0);
-    let mut ledger = ReferenceLedger::new(Genesis {
-        context: CONTEXT,
-        cap: 100,
-        authority,
-        initial_note: mint.note.commitment(monetary_hash),
-    });
+    let genesis = fork_genesis();
+    let authority = genesis.authority;
+    let mut ledger = ReferenceLedger::new(genesis);
     let mut fixture = Fixture {
         index: SettlementIndex::new(CHECKPOINT),
         blocks: Vec::new(),
@@ -200,6 +200,67 @@ pub fn build(reverse_merge: bool) -> Result<Fixture, ApplicationError> {
     Ok(fixture)
 }
 
+/// Build the independent reference ledger for a mint followed by fresh receiver
+/// carriers. The amount is workload data, not a payment circuit parameter.
+pub fn linear(layers: u32, amount: u64) -> Result<(Genesis, Fixture), ApplicationError> {
+    if !(1..=64).contains(&layers) || amount == 0 {
+        return Err(ApplicationError::Layout);
+    }
+    let mint = delivery(1, amount);
+    let genesis = Genesis {
+        context: CONTEXT,
+        cap: amount,
+        authority: seal(0),
+        initial_note: mint.note.commitment(monetary_hash),
+    };
+    let mut ledger = ReferenceLedger::new(genesis.clone());
+    let mut fixture = Fixture {
+        index: SettlementIndex::new(CHECKPOINT),
+        blocks: Vec::new(),
+        events: Vec::new(),
+    };
+    apply(
+        &mut fixture,
+        &mut ledger,
+        &genesis.authority,
+        "authority",
+        Action::Mint,
+        &[],
+        &[mint],
+        false,
+    )?;
+    for hop in 1..=layers {
+        let parent = fixture
+            .events
+            .last()
+            .expect("mint already applied")
+            .projected
+            .claims[0];
+        apply(
+            &mut fixture,
+            &mut ledger,
+            &genesis.authority,
+            "pay",
+            Action::Pay,
+            &[parent],
+            &[delivery(hop + 1, amount)],
+            false,
+        )?;
+        assert_eq!(ledger.active_balance(), u128::from(amount));
+        assert_eq!(ledger.claims().count(), 1);
+    }
+    Ok((genesis, fixture))
+}
+
+pub(crate) fn fork_genesis() -> Genesis {
+    Genesis {
+        context: CONTEXT,
+        cap: 100,
+        authority: seal(0),
+        initial_note: delivery(1, 100).note.commitment(monetary_hash),
+    }
+}
+
 fn next_block(fixture: &Fixture, alternate: bool) -> ValidatedBlock {
     let height = fixture.index.tip().height + 1;
     ValidatedBlock {
@@ -251,10 +312,12 @@ fn apply(
         height: u64::from(block.height),
     });
     let mut inputs = Vec::with_capacity(parents.len());
+    let mut input_deliveries = Vec::with_capacity(parents.len());
     for parent in parents {
         let delivery = ledger
             .delivery(parent.output)
             .ok_or(ApplicationError::Parent)?;
+        input_deliveries.push(delivery.clone());
         let outpoint = delivery.opening.outpoint;
         inputs.push(TransitionInput {
             note: delivery.note.clone(),
@@ -327,6 +390,7 @@ fn apply(
     fixture.index.append(block.clone())?;
     fixture.blocks.push(block);
     let tip = fixture.index.tip();
+    let block_height = body.body_height;
     let projected = ledger.apply(&fixture.index, 0, body, transition.as_ref(), &anchor)?;
     let parent_points = parents
         .iter()
@@ -337,6 +401,10 @@ fn apply(
         .collect();
     fixture.events.push(Event {
         label,
+        action,
+        body_height: block_height,
+        inputs: input_deliveries,
+        outputs: outputs.to_vec(),
         parents: parents.to_vec(),
         parent_points,
         spent,

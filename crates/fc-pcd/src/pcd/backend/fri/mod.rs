@@ -1,4 +1,6 @@
-//! Reduced-parameter FRI counter fixture. This experiment has no wallet entry point.
+//! Experimental FRI counter and PCD v1 monetary fixtures.
+mod monetary;
+pub use monetary::{run_monetary_fork, run_monetary_prefix};
 
 mod compose;
 mod leaf;
