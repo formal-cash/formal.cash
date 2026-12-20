@@ -1,0 +1,38 @@
+[package]
+name = "fc-pcd"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+default = ["parallel"]
+parallel = [
+    "p3-batch-stark/parallel",
+    "p3-uni-stark/parallel",
+    "p3-dft/parallel",
+    "p3-maybe-rayon/parallel",
+]
+
+[dependencies]
+fc-air = { path = "../fc-air" }
+fc-boundary = { path = "../fc-boundary" }
+fc-zcash = { path = "../fc-zcash" }
+p3-air = "0.9.0-rc.2"
+p3-batch-stark = "0.9.0-rc.2"
+p3-challenger = "0.9.0-rc.2"
+p3-commit = "0.9.0-rc.2"
+p3-dft = "0.9.0-rc.2"
+p3-field = "0.9.0-rc.2"
+p3-koala-bear = "0.9.0-rc.2"
+p3-lookup = "0.9.0-rc.2"
+p3-matrix = "0.9.0-rc.2"
+p3-maybe-rayon = "0.9.0-rc.2"
+p3-poseidon2 = "0.9.0-rc.2"
+p3-symmetric = "0.9.0-rc.2"
+p3-uni-stark = "0.9.0-rc.2"
+p3-util = "0.9.0-rc.2"
+postcard = { version = "1", features = ["alloc"] }
+serde = { version = "1", features = ["derive"] }
+
+[[bin]]
+name = "fc-pcd"
+path = "src/bin/fc-pcd.rs"

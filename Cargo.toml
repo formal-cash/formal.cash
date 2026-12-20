@@ -6,6 +6,7 @@ members = [
     "crates/fc-air",
     "crates/fc-sim",
     "crates/fc-zcash",
+    "crates/fc-pcd",
 ]
 
 [profile.iteration]

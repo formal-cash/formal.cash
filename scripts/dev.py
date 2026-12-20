@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -63,7 +64,24 @@ def main() -> None:
         subprocess.run(command, cwd=cwd, env=env, check=True)
 
     if args.tier == "fast":
-        run("cargo", "test", "--profile", profile, "--workspace", "--lib", "--bins")
+        run(
+            "cargo",
+            "test",
+            "--profile",
+            profile,
+            "-p",
+            "fc-boundary",
+            "-p",
+            "fc-csv",
+            "-p",
+            "fc-air",
+            "-p",
+            "fc-sim",
+            "-p",
+            "fc-zcash",
+            "--lib",
+            "--bins",
+        )
     elif args.tier == "formal":
         lake = resolve_lake()
         run(lake, "build", "FormalCash", "Tests.AxiomAudit", "vectors", cwd=ROOT / "formal")
@@ -112,10 +130,59 @@ def main() -> None:
             "100000",
         )
     elif args.tier == "prove":
-        print(
-            f"[prove] Placeholder (profile={profile}): "
-            "Plonky3 + WHIR proving via fc-pcd will be enabled in Phase 4."
-        )
+        run("cargo", "test", "--profile", profile, "-p", "fc-pcd")
+        run("cargo", "build", "--profile", profile, "-q", "-p", "fc-pcd", "--bin", "fc-pcd")
+        target_dir = "debug" if profile == "dev" else profile
+        fc_pcd_bin = ROOT / "target" / target_dir / "fc-pcd"
+
+        with tempfile.TemporaryDirectory(prefix="fc_pcd_prove_") as tmp:
+            tmpdir = Path(tmp)
+            honest_kinds = ["mint", "transfer", "burn", "policy-vesting", "policy-htlc"]
+            for kind in honest_kinds:
+                out_file = tmpdir / f"{kind}.bin"
+                run(str(fc_pcd_bin), "prove", "--kind", kind, "--out", str(out_file))
+                # Fresh child-process verification of serialized ProofBundle + Zcash NU8 v7 carrier
+                run(str(fc_pcd_bin), "verify", "--in", str(out_file))
+
+            tamper_dir = tmpdir / "tampers"
+            run(
+                str(fc_pcd_bin),
+                "emit-tampers",
+                "--in",
+                str(tmpdir / "transfer.bin"),
+                "--out-dir",
+                str(tamper_dir),
+            )
+            tamper_files = [
+                "tamper_1_corrupt_proof_bit.bin",
+                "tamper_2_swapped_public_input.bin",
+                "tamper_3_wrong_carrier_opret.bin",
+                "tamper_4_legacy_ecdsa_carrier.bin",
+                "tamper_5_wrong_step_kind.bin",
+            ]
+            for tf in tamper_files:
+                tpath = tamper_dir / tf
+                res = subprocess.run(
+                    [str(fc_pcd_bin), "verify", "--in", str(tpath)],
+                    cwd=ROOT,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                if res.returncode == 0:
+                    sys.stderr.write(
+                        f"[prove] SOUNDNESS FAILURE: tampered bundle {tf} unexpectedly VERIFIED!\n"
+                    )
+                    sys.exit(1)
+                print(
+                    f"[prove] Fresh-process tamper check REJECTED as expected: {tf} -> "
+                    f"{res.stderr.strip()}"
+                )
+
+            print(
+                f"[prove] All {len(honest_kinds)}/5 fresh-process honest proofs VERIFIED and "
+                f"{len(tamper_files)}/5 tampered bundles REJECTED (profile={profile})."
+            )
     elif args.tier == "zcash":
         run("cargo", "test", "--profile", profile, "-p", "fc-zcash")
 
