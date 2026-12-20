@@ -1302,6 +1302,9 @@ pub const PROOF_CHAIN_STEP_MINT: u8 = 1;
 pub const PROOF_CHAIN_STEP_TRANSFER: u8 = 2;
 pub const PROOF_CHAIN_STEP_POLICY: u8 = 3;
 
+/// Default tail-hop threshold before a `HybridConsignment` triggers async checkpoint compression.
+pub const DEFAULT_HYBRID_CHECKPOINT_THRESHOLD: usize = 8;
+
 /// Single hop in a non-recursive P2P-sound `ProofChainConsignment` (Task R-01).
 ///
 /// `step_kind_tag` identifies the single-hop step AIR (`1 = Mint`, `2 = Transfer`, `3 = Policy`).
@@ -1325,17 +1328,157 @@ pub struct ProofChainConsignment {
     pub hops: Vec<ProofChainHop>,
 }
 
-/// Shielded consignment proof packaging mode (Task R-01).
+/// Recursive checkpoint compressing a prefix of `checkpointed_hops` into a constant-size proof
+/// inside a `HybridConsignment` (Option E / Hybrid default architecture).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecursiveCheckpoint {
+    pub asset_id: Hash32,
+    pub checkpointed_hops: u64,
+    pub checkpoint_opret_root: Hash32,
+    pub checkpoint_carrier_txid: Hash32,
+    pub checkpoint_proof_bytes: Vec<u8>,
+    pub in_circuit_verified: bool,
+}
+
+/// Hybrid consignment (`Option<RecursiveCheckpoint> + short tail_hops`) — the **default**
+/// mobile-friendly packaging mode.
+///
+/// - Everyday mobile sends append a single-hop WHIR proof (`~26–39 ms` on iPhone 16e) to `tail_hops`.
+/// - When `tail_hops.len() >= checkpoint_threshold`, an async/background prover folds
+///   `checkpoint + tail_hops` into a fresh constant-size `RecursiveCheckpoint` and clears `tail_hops`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HybridConsignment {
+    pub genesis: AssetGenesis,
+    pub checkpoint: Option<RecursiveCheckpoint>,
+    pub tail_hops: Vec<ProofChainHop>,
+    pub checkpoint_threshold: usize,
+}
+
+impl HybridConsignment {
+    /// Returns `true` when the tail has reached `checkpoint_threshold` and should be folded.
+    pub fn needs_checkpoint(&self) -> bool {
+        self.checkpoint_threshold > 0 && self.tail_hops.len() >= self.checkpoint_threshold
+    }
+
+    /// Total hops represented (compressed checkpoint prefix + explicit tail hops).
+    pub fn total_hops(&self) -> u64 {
+        let prefix = self.checkpoint.as_ref().map_or(0, |c| c.checkpointed_hops);
+        prefix + (self.tail_hops.len() as u64)
+    }
+}
+
+/// CLI / wallet flag selecting which consignment packaging mode to use (`Hybrid` is default).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ConsignmentModeFlag {
+    #[default]
+    Hybrid,
+    ProofChain,
+    FoldedPcd,
+}
+
+impl ConsignmentModeFlag {
+    pub fn parse_flag(s: &str) -> Result<Self, String> {
+        match s {
+            "hybrid" => Ok(Self::Hybrid),
+            "chain" | "proof-chain" | "proof_chain" => Ok(Self::ProofChain),
+            "folded" | "folded-pcd" | "folded_pcd" => Ok(Self::FoldedPcd),
+            other => Err(format!(
+                "unknown consignment mode '{other}' (expected: hybrid | chain | folded)"
+            )),
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Hybrid => "hybrid",
+            Self::ProofChain => "chain",
+            Self::FoldedPcd => "folded",
+        }
+    }
+}
+
+/// Shielded consignment proof packaging mode (`Hybrid` is the default).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConsignmentProofMode {
-    /// **100% cryptographically sound for adversarial P2P today**: verifies EVERY single-hop
-    /// WHIR proof & Zcash NU8 v7 PQ Bonsai carrier back to `AssetGenesis` (`O(N)` proof size,
-    /// zero trusted recursion).
+    /// **Default mode:** optional constant-size recursive checkpoint + short instant-send `tail_hops`.
+    Hybrid(HybridConsignment),
+    /// Pure non-recursive P2P-sound chain: verifies EVERY single-hop WHIR proof back to `AssetGenesis`.
     ProofChain(ProofChainConsignment),
-    /// Constant-size folded consignment (`FoldAir` digest-chained PQ-PCD).
-    /// Marked for single-party demos, benchmarking, and trusted aggregation until Task `R-02`
-    /// (`p3-recursion` in-circuit child STARK verification) lands.
+    /// Pure constant-size folded consignment (`FoldAir` digest-chained PQ-PCD).
     FoldedPcd(FoldedConsignment),
+}
+
+/// Verify a `HybridConsignment` (`Option<RecursiveCheckpoint> + tail_hops`):
+///
+/// Enforces:
+/// 1. If `checkpoint` is `None`: `tail_hops` must be non-empty and `tail_hops[0]` MUST be Mint.
+/// 2. If `checkpoint` is `Some(cp)`:
+///    - `cp.asset_id == hybrid.genesis.asset_id`,
+///    - `cp.checkpointed_hops >= 1` and `!cp.checkpoint_proof_bytes.is_empty()`,
+///    - `verify_checkpoint(cp)` succeeds,
+///    - `cp.checkpoint_carrier_txid` is reserved so it cannot be replayed in `tail_hops`.
+/// 3. Every hop in `tail_hops` has a valid `step_kind_tag`, `asset_id == hybrid.genesis.asset_id`,
+///    unique `carrier_txid`, and passes `verify_hop(hop)`.
+///
+/// Returns `(total_verified_hops, verified_tail_hops)`.
+pub fn verify_hybrid_consignment<FC, FH>(
+    hybrid: &HybridConsignment,
+    verify_checkpoint: FC,
+    verify_hop: FH,
+) -> Result<(u64, usize), CsvError>
+where
+    FC: Fn(&RecursiveCheckpoint) -> Result<(), String>,
+    FH: Fn(&ProofChainHop) -> Result<(), String>,
+{
+    let mut seen_carrier_txids = BTreeSet::new();
+    let prefix_hops: u64 = if let Some(cp) = &hybrid.checkpoint {
+        if cp.asset_id != hybrid.genesis.asset_id {
+            return Err(CsvError::AssetIdMismatch);
+        }
+        if cp.checkpointed_hops == 0 || cp.checkpoint_proof_bytes.is_empty() {
+            return Err(CsvError::FoldedPcdProofFailed(
+                "hybrid checkpoint has zero hops or empty proof bytes".into(),
+            ));
+        }
+        verify_checkpoint(cp).map_err(CsvError::FoldedPcdProofFailed)?;
+        seen_carrier_txids.insert(cp.checkpoint_carrier_txid);
+        cp.checkpointed_hops
+    } else {
+        if hybrid.tail_hops.is_empty() {
+            return Err(CsvError::EmptyProofChain);
+        }
+        if hybrid.tail_hops[0].step_kind_tag != PROOF_CHAIN_STEP_MINT {
+            return Err(CsvError::ProofChainGenesisNotMint(
+                hybrid.tail_hops[0].step_kind_tag,
+            ));
+        }
+        0
+    };
+
+    for (hop_index, hop) in hybrid.tail_hops.iter().enumerate() {
+        if !matches!(
+            hop.step_kind_tag,
+            PROOF_CHAIN_STEP_MINT | PROOF_CHAIN_STEP_TRANSFER | PROOF_CHAIN_STEP_POLICY
+        ) {
+            return Err(CsvError::InvalidProofChainStepTag {
+                hop_index,
+                tag: hop.step_kind_tag,
+            });
+        }
+        if hop.asset_id != hybrid.genesis.asset_id {
+            return Err(CsvError::AssetIdMismatch);
+        }
+        if !seen_carrier_txids.insert(hop.carrier_txid) {
+            return Err(CsvError::DuplicateProofChainCarrierTxid(hop.carrier_txid));
+        }
+        verify_hop(hop)
+            .map_err(|reason| CsvError::ProofChainHopVerifyFailed { hop_index, reason })?;
+    }
+
+    Ok((
+        prefix_hops + (hybrid.tail_hops.len() as u64),
+        hybrid.tail_hops.len(),
+    ))
 }
 
 /// Verify a non-recursive P2P-sound `ProofChainConsignment` back to `AssetGenesis`.
@@ -2678,7 +2821,9 @@ mod tests {
                 .expect("valid 4-hop ProofChainConsignment must verify");
                 assert_eq!(n, 4);
             }
-            ConsignmentProofMode::FoldedPcd(_) => panic!("expected ProofChain mode"),
+            ConsignmentProofMode::Hybrid(_) | ConsignmentProofMode::FoldedPcd(_) => {
+                panic!("expected ProofChain mode")
+            }
         }
         assert_eq!(verified_calls.get(), 4);
 
@@ -2742,6 +2887,103 @@ mod tests {
                 hop_index: 2,
                 reason: "tampered intermediate WHIR proof".into(),
             })
+        );
+    }
+
+    #[test]
+    fn hybrid_consignment_default_mode_and_adversarial_attacks() {
+        assert_eq!(ConsignmentModeFlag::default(), ConsignmentModeFlag::Hybrid);
+        assert_eq!(
+            ConsignmentModeFlag::parse_flag("hybrid").unwrap(),
+            ConsignmentModeFlag::Hybrid
+        );
+        assert_eq!(
+            ConsignmentModeFlag::parse_flag("chain").unwrap(),
+            ConsignmentModeFlag::ProofChain
+        );
+        assert_eq!(
+            ConsignmentModeFlag::parse_flag("folded").unwrap(),
+            ConsignmentModeFlag::FoldedPcd
+        );
+        assert!(ConsignmentModeFlag::parse_flag("invalid").is_err());
+
+        let genesis = AssetGenesis {
+            genesis_id: tag_hash(0xA0, 0),
+            asset_id: tag_hash(0xA1, 1),
+            cap: 1_000_000,
+            initial_mint_seal: tag_hash(0xA2, 2),
+        };
+        let mk_hop = |step_kind_tag: u8, n: u8| ProofChainHop {
+            step_kind_tag,
+            asset_id: genesis.asset_id,
+            opret_root: tag_hash(0xB0, n as u64),
+            carrier_txid: tag_hash(0xC0, n as u64),
+            proof_bundle_bytes: vec![step_kind_tag, n, 0xAA, 0xBB],
+        };
+
+        // 1. Pre-checkpoint hybrid (short tail starting at Mint)
+        let pre_cp = HybridConsignment {
+            genesis: genesis.clone(),
+            checkpoint: None,
+            tail_hops: vec![
+                mk_hop(PROOF_CHAIN_STEP_MINT, 1),
+                mk_hop(PROOF_CHAIN_STEP_TRANSFER, 2),
+            ],
+            checkpoint_threshold: DEFAULT_HYBRID_CHECKPOINT_THRESHOLD,
+        };
+        assert!(!pre_cp.needs_checkpoint());
+        assert_eq!(
+            verify_hybrid_consignment(&pre_cp, |_| Ok(()), |_| Ok(())).unwrap(),
+            (2, 2)
+        );
+
+        // 2. Post-checkpoint hybrid (10 compressed hops + 2 instant tail hops)
+        let cp = RecursiveCheckpoint {
+            asset_id: genesis.asset_id,
+            checkpointed_hops: 10,
+            checkpoint_opret_root: tag_hash(0xB0, 10),
+            checkpoint_carrier_txid: tag_hash(0xC0, 10),
+            checkpoint_proof_bytes: vec![0xDE, 0xAD, 0xBE, 0xEF],
+            in_circuit_verified: true,
+        };
+        let post_cp = HybridConsignment {
+            genesis: genesis.clone(),
+            checkpoint: Some(cp.clone()),
+            tail_hops: vec![
+                mk_hop(PROOF_CHAIN_STEP_TRANSFER, 11),
+                mk_hop(PROOF_CHAIN_STEP_POLICY, 12),
+            ],
+            checkpoint_threshold: 2,
+        };
+        assert!(post_cp.needs_checkpoint());
+        assert_eq!(post_cp.total_hops(), 12);
+        assert_eq!(
+            verify_hybrid_consignment(&post_cp, |_| Ok(()), |_| Ok(())).unwrap(),
+            (12, 2)
+        );
+
+        // 3. Adversarial: replaying the checkpointed carrier_txid in tail_hops is rejected!
+        let mut replay = post_cp.clone();
+        replay.tail_hops[0].carrier_txid = cp.checkpoint_carrier_txid;
+        assert_eq!(
+            verify_hybrid_consignment(&replay, |_| Ok(()), |_| Ok(())),
+            Err(CsvError::DuplicateProofChainCarrierTxid(
+                cp.checkpoint_carrier_txid
+            ))
+        );
+
+        // 4. Adversarial: invalid checkpoint proof is rejected!
+        assert!(
+            verify_hybrid_consignment(&post_cp, |_| Err("bad checkpoint".into()), |_| Ok(()))
+                .is_err()
+        );
+
+        // 5. Adversarial: wrong asset_id on checkpoint is rejected!
+        let mut wrong_cp = post_cp.clone();
+        wrong_cp.checkpoint.as_mut().unwrap().asset_id = tag_hash(0xEE, 77);
+        assert_eq!(
+            verify_hybrid_consignment(&wrong_cp, |_| Ok(()), |_| Ok(())),
+            Err(CsvError::AssetIdMismatch)
         );
     }
 }

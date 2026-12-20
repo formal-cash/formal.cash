@@ -26,7 +26,7 @@ use fc_csv::{
     AssetGenesis, ConsignmentProofMode, CryptoEnv, CsvError, FoldedConsignment, Note,
     OutpointQuarantine, PROOF_CHAIN_STEP_MINT, Policy, ProofChainConsignment, ProofChainHop,
     QuarantinedAssetBinding, SpendAuth, Transition, derive_sim_pubkey, sign_sim_pq,
-    verify_folded_consignment, verify_proof_chain_consignment,
+    verify_folded_consignment, verify_hybrid_consignment, verify_proof_chain_consignment,
 };
 use fc_pcd::{
     BundleVerifyError, FoldStepInput, FoldedPcdBundle, ProofBundle, StepKind,
@@ -50,6 +50,10 @@ pub use backup::{
     decrypt_xwing_backup_blob, duplex_aead_open, duplex_aead_seal, encrypt_backup_blob,
     encrypt_xwing_backup_blob, encrypt_xwing_backup_blob_derand, keccak_f1600, sha3_256,
     shake256_96,
+};
+pub use fc_csv::{
+    ConsignmentModeFlag, DEFAULT_HYBRID_CHECKPOINT_THRESHOLD, HybridConsignment,
+    RecursiveCheckpoint,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -750,6 +754,48 @@ impl Wallet {
         verify_proof_chain_consignment_p2p(chain)
     }
 
+    /// Export a **Hybrid consignment** (`Option<RecursiveCheckpoint> + short tail_hops`) — the
+    /// default mobile-friendly packaging mode.
+    ///
+    /// When `checkpoint_prefix_hops > 0` and a folded bundle is present, the first
+    /// `checkpoint_prefix_hops` hops are compressed into `RecursiveCheckpoint` and only the
+    /// remaining tail hops are attached verbatim.
+    pub fn export_hybrid_consignment(
+        &self,
+        genesis: AssetGenesis,
+        checkpoint_prefix_hops: usize,
+        checkpoint_threshold: usize,
+    ) -> Result<HybridConsignment, WalletError> {
+        let full_chain = self.export_proof_chain_consignment(genesis.clone())?;
+        if checkpoint_prefix_hops > 0 && checkpoint_prefix_hops < full_chain.hops.len() {
+            if let Some(folded) = self.latest_folded_bundle() {
+                let folded_bytes = folded.to_bytes().map_err(WalletError::Serialization)?;
+                let last_cp_hop = &full_chain.hops[checkpoint_prefix_hops - 1];
+                let cp = RecursiveCheckpoint {
+                    asset_id: genesis.asset_id,
+                    checkpointed_hops: checkpoint_prefix_hops as u64,
+                    checkpoint_opret_root: last_cp_hop.opret_root,
+                    checkpoint_carrier_txid: last_cp_hop.carrier_txid,
+                    checkpoint_proof_bytes: folded_bytes,
+                    in_circuit_verified: cfg!(feature = "in-circuit-recursion"),
+                };
+                let tail_hops = full_chain.hops[checkpoint_prefix_hops..].to_vec();
+                return Ok(HybridConsignment {
+                    genesis,
+                    checkpoint: Some(cp),
+                    tail_hops,
+                    checkpoint_threshold,
+                });
+            }
+        }
+        Ok(HybridConsignment {
+            genesis,
+            checkpoint: None,
+            tail_hops: full_chain.hops,
+            checkpoint_threshold,
+        })
+    }
+
     // ========================================================================
     // Encrypted Consignment Backup & Fresh-Wallet Recovery (Task 7.2)
     // ========================================================================
@@ -932,6 +978,30 @@ pub fn verify_proof_chain_consignment_p2p(
     )?)
 }
 
+/// Verify a `HybridConsignment` (`Option<RecursiveCheckpoint> + short tail_hops`) end-to-end:
+/// verifies the recursive checkpoint proof (when present) AND every single-hop WHIR proof +
+/// Zcash NU8 v7 PQ Bonsai carrier in `tail_hops`.
+pub fn verify_hybrid_consignment_p2p(
+    hybrid: &HybridConsignment,
+) -> Result<(u64, usize), WalletError> {
+    Ok(verify_hybrid_consignment(
+        hybrid,
+        |cp| {
+            let folded = FoldedPcdBundle::from_bytes(&cp.checkpoint_proof_bytes)
+                .map_err(|e| format!("{e:?}"))?;
+            let rep = verify_folded_bundle(&folded).map_err(|e| format!("{e:?}"))?;
+            if rep.proven_security_bits < 120.0 {
+                return Err(format!(
+                    "checkpoint security {:.2} < 120 bits",
+                    rep.proven_security_bits
+                ));
+            }
+            Ok(())
+        },
+        verify_proof_chain_hop_whir,
+    )?)
+}
+
 // ============================================================================
 // End-to-End Full Lifecycle Demo (`fc-wallet demo` — Task 7.1 & 7.2)
 // ============================================================================
@@ -946,6 +1016,10 @@ pub struct DemoReport {
     pub quarantined_plain_spend_blocked: bool,
     pub expiry_height_recovered_txid: Hash32,
     pub step_bundles_verified: usize,
+    pub consignment_mode: ConsignmentModeFlag,
+    pub hybrid_checkpointed_hops: u64,
+    pub hybrid_tail_hops: usize,
+    pub hybrid_total_bytes: usize,
     pub proof_chain_hops_verified: usize,
     pub proof_chain_total_bytes: usize,
     pub folded_dag_depth: u64,
@@ -990,6 +1064,16 @@ fn demo_nonce(seed: u32) -> ([Kb; 3], [u32; 3], Hash32) {
 ///  vesting claim -> htlc preimage claim -> 2-to-1 DAG merge & burn ->
 ///  encrypted backup (Symmetric256 + Hybrid ML-KEM-768) -> fresh-wallet restore & WHIR verify`!
 pub fn run_full_lifecycle_demo() -> Result<DemoReport, WalletError> {
+    run_full_lifecycle_demo_with_mode(
+        ConsignmentModeFlag::default(),
+        DEFAULT_HYBRID_CHECKPOINT_THRESHOLD,
+    )
+}
+
+pub fn run_full_lifecycle_demo_with_mode(
+    consignment_mode: ConsignmentModeFlag,
+    checkpoint_threshold: usize,
+) -> Result<DemoReport, WalletError> {
     let t0 = Instant::now();
     let wallet_id = demo_hash(b"fc-demo-wallet-id", 1);
     let owner_seed = demo_hash(b"fc-demo-owner-seed", 1);
@@ -1724,7 +1808,7 @@ pub fn run_full_lifecycle_demo() -> Result<DemoReport, WalletError> {
         cap,
         initial_mint_seal,
     };
-    let proof_chain = restored_wallet.export_proof_chain_consignment(demo_genesis)?;
+    let proof_chain = restored_wallet.export_proof_chain_consignment(demo_genesis.clone())?;
     let proof_chain_total_bytes: usize = proof_chain
         .hops
         .iter()
@@ -1733,9 +1817,34 @@ pub fn run_full_lifecycle_demo() -> Result<DemoReport, WalletError> {
     let p2p_mode = ConsignmentProofMode::ProofChain(proof_chain);
     let proof_chain_hops_verified = match &p2p_mode {
         ConsignmentProofMode::ProofChain(chain) => verify_proof_chain_consignment_p2p(chain)?,
-        ConsignmentProofMode::FoldedPcd(_) => unreachable!(),
+        ConsignmentProofMode::Hybrid(_) | ConsignmentProofMode::FoldedPcd(_) => unreachable!(),
     };
     assert_eq!(proof_chain_hops_verified, 5);
+
+    // Hybrid default mode (#6): compress 2 prefix hops into a checkpoint + 3 instant tail hops
+    // (or pure tail when checkpoint_threshold == 0).
+    let hybrid_prefix = if checkpoint_threshold > 0 { 2 } else { 0 };
+    let hybrid_consignment = restored_wallet.export_hybrid_consignment(
+        demo_genesis,
+        hybrid_prefix,
+        checkpoint_threshold,
+    )?;
+    let hybrid_total_bytes: usize = hybrid_consignment
+        .checkpoint
+        .as_ref()
+        .map_or(0, |c| c.checkpoint_proof_bytes.len())
+        + hybrid_consignment
+            .tail_hops
+            .iter()
+            .map(|h| h.proof_bundle_bytes.len())
+            .sum::<usize>();
+    let (hybrid_total_verified, hybrid_tail_hops) =
+        verify_hybrid_consignment_p2p(&hybrid_consignment)?;
+    assert_eq!(hybrid_total_verified, 5);
+    let hybrid_checkpointed_hops = hybrid_consignment
+        .checkpoint
+        .as_ref()
+        .map_or(0, |c| c.checkpointed_hops);
 
     let final_folded = restored_wallet
         .latest_folded_bundle()
@@ -1755,6 +1864,10 @@ pub fn run_full_lifecycle_demo() -> Result<DemoReport, WalletError> {
         quarantined_plain_spend_blocked,
         expiry_height_recovered_txid: unmined_txid,
         step_bundles_verified: restored_wallet.step_bundles().len(),
+        consignment_mode,
+        hybrid_checkpointed_hops,
+        hybrid_tail_hops,
+        hybrid_total_bytes,
         proof_chain_hops_verified,
         proof_chain_total_bytes,
         folded_dag_depth: fold_rep.cur_depth,

@@ -9,12 +9,15 @@ use std::process;
 
 use fc_boundary::encode_hex;
 use fc_pcd::{FoldedPcdBundle, ProofBundle, verify_folded_bundle, verify_proof_bundle};
-use fc_wallet::{decrypt_backup_blob, encrypt_backup_blob, run_full_lifecycle_demo, sha3_256};
+use fc_wallet::{
+    ConsignmentModeFlag, DEFAULT_HYBRID_CHECKPOINT_THRESHOLD, decrypt_backup_blob,
+    encrypt_backup_blob, run_full_lifecycle_demo_with_mode, sha3_256,
+};
 
 fn print_usage() {
     eprintln!(
         "Usage:
-  fc-wallet demo
+  fc-wallet demo [--mode <hybrid|chain|folded>] [--checkpoint-threshold <N>]  (default: --mode hybrid)
   fc-wallet verify --in <proof_bundle.bin>
   fc-wallet fold-verify --in <folded_bundle.bin>
   fc-wallet backup-encrypt --in <plain.bin> --out <encrypted.fcbk> --passphrase <str> [--ad <str>]
@@ -37,10 +40,34 @@ fn main() {
 
     match args[1].as_str() {
         "demo" => {
-            println!("=== formal_cash Path 2 — End-to-End Wallet Lifecycle & Recovery Demo ===");
-            match run_full_lifecycle_demo() {
+            let mode = match flag_val(&args[2..], "--mode") {
+                Some(s) => ConsignmentModeFlag::parse_flag(&s).unwrap_or_else(|e| {
+                    eprintln!("[fc-wallet demo] {e}");
+                    process::exit(2);
+                }),
+                None => ConsignmentModeFlag::default(), // Hybrid is default!
+            };
+            let threshold: usize = flag_val(&args[2..], "--checkpoint-threshold")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(DEFAULT_HYBRID_CHECKPOINT_THRESHOLD);
+            println!(
+                "=== formal_cash Path 2 — End-to-End Wallet Lifecycle & Recovery Demo (mode={}) ===",
+                mode.as_str()
+            );
+            match run_full_lifecycle_demo_with_mode(mode, threshold) {
                 Ok(rep) => {
                     println!("  Asset ID                 : {}", encode_hex(&rep.asset_id));
+                    println!(
+                        "  Consignment Mode         : {} (default=hybrid, checkpoint_threshold={})",
+                        rep.consignment_mode.as_str(),
+                        threshold
+                    );
+                    println!(
+                        "  Hybrid Consignment (#6)  : {} checkpointed + {} instant tail hops verified ({:.2} KB total)",
+                        rep.hybrid_checkpointed_hops,
+                        rep.hybrid_tail_hops,
+                        rep.hybrid_total_bytes as f64 / 1024.0
+                    );
                     println!(
                         "  ZIP 333 Quarantine Guard : {}",
                         if rep.quarantined_plain_spend_blocked {
