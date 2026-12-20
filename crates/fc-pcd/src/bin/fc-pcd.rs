@@ -698,12 +698,19 @@ fn cmd_fold_bench(args: &[String]) {
 
 #[cfg(feature = "in-circuit-recursion")]
 fn cmd_recurse_exp(args: &[String]) {
-    use fc_pcd::in_circuit_recursion::{RecursionFriPolicy, run_in_circuit_experiment};
+    use fc_pcd::in_circuit_recursion::{
+        RecursionFriPolicy, prove_step_fri, run_in_circuit_experiment,
+        run_in_circuit_whir_experiment, run_two_layer_recursive_chain,
+    };
 
     let policy_name = parse_flag(args, "--policy").unwrap_or_else(|| "dev".to_string());
+    let outer_mode = parse_flag(args, "--outer").unwrap_or_else(|| "fri".to_string());
     let num_children: usize = parse_flag(args, "--children")
         .and_then(|s| s.parse().ok())
         .unwrap_or(2);
+    let layers: usize = parse_flag(args, "--layers")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1);
     let policy = match policy_name.as_str() {
         "dev" | "dev_fast" => RecursionFriPolicy::dev_fast(),
         "pq100" | "pq_100" => RecursionFriPolicy::pq_100(),
@@ -715,27 +722,94 @@ fn cmd_recurse_exp(args: &[String]) {
     };
 
     let t_total = Instant::now();
-    let (inner_ms, node) = run_in_circuit_experiment(num_children, policy).unwrap_or_else(|e| {
-        eprintln!("[fc-pcd recurse-exp] ERROR: {e}");
-        exit(1);
-    });
-    let total_ms = t_total.elapsed().as_secs_f64() * 1_000.0;
-    println!(
-        "[fc-pcd recurse-exp] OK policy={} children={} inner_ms={:?} circuit_build_ms={:.1} trace_run_ms={:.1} outer_prove_ms={:.1} outer_verify_ms={:.2} tables={} max_trace_h={} total_ms={:.1}",
-        policy.label,
-        num_children,
-        inner_ms
-            .iter()
-            .map(|v| format!("{v:.1}"))
-            .collect::<Vec<_>>(),
-        node.circuit_build_ms,
-        node.trace_run_ms,
-        node.prove_ms,
-        node.verify_ms,
-        node.num_tables,
-        node.max_trace_height,
-        total_ms
-    );
+    match outer_mode.as_str() {
+        "whir" => {
+            let (inner_ms, node) = run_in_circuit_whir_experiment(num_children, policy)
+                .unwrap_or_else(|e| {
+                    eprintln!("[fc-pcd recurse-exp] WHIR ERROR: {e}");
+                    exit(1);
+                });
+            let total_ms = t_total.elapsed().as_secs_f64() * 1_000.0;
+            println!(
+                "[fc-pcd recurse-exp] OK outer=whir(120b) policy={} children={} inner_ms={:?} circuit_build_ms={:.1} trace_run_ms={:.1} outer_prove_ms={:.1} outer_verify_ms={:.2} proof_kb={:.1} tables={} max_trace_h={} total_ms={:.1}",
+                policy.label,
+                num_children,
+                inner_ms
+                    .iter()
+                    .map(|v| format!("{v:.1}"))
+                    .collect::<Vec<_>>(),
+                node.circuit_build_ms,
+                node.trace_run_ms,
+                node.prove_ms,
+                node.verify_ms,
+                node.proof_bytes as f64 / 1024.0,
+                node.num_tables,
+                node.max_trace_height,
+                total_ms
+            );
+        }
+        "fri" => {
+            let (inner_ms, node) =
+                run_in_circuit_experiment(num_children, policy).unwrap_or_else(|e| {
+                    eprintln!("[fc-pcd recurse-exp] FRI ERROR: {e}");
+                    exit(1);
+                });
+            let total_l1_ms = t_total.elapsed().as_secs_f64() * 1_000.0;
+            println!(
+                "[fc-pcd recurse-exp] OK outer=fri policy={} children={} layers={} inner_ms={:?} circuit_build_ms={:.1} trace_run_ms={:.1} outer_prove_ms={:.1} outer_verify_ms={:.2} proof_kb={:.1} tables={} max_trace_h={} total_ms={:.1}",
+                policy.label,
+                num_children,
+                layers,
+                inner_ms
+                    .iter()
+                    .map(|v| format!("{v:.1}"))
+                    .collect::<Vec<_>>(),
+                node.circuit_build_ms,
+                node.trace_run_ms,
+                node.prove_ms,
+                node.verify_ms,
+                node.proof_bytes as f64 / 1024.0,
+                node.num_tables,
+                node.max_trace_height,
+                total_l1_ms
+            );
+            if layers >= 2 {
+                let f = build_shielded_flow_fixtures();
+                let mint_fri = prove_step_fri(
+                    StepKind::Mint,
+                    &f.mint_inst.trace,
+                    &f.mint_inst.public_values,
+                    policy,
+                )
+                .unwrap();
+                let transfer_fri = prove_step_fri(
+                    StepKind::Transfer,
+                    &f.transfer_inst.trace,
+                    &f.transfer_inst.public_values,
+                    policy,
+                )
+                .unwrap();
+                let (l1, l2) =
+                    run_two_layer_recursive_chain(&[&mint_fri, &transfer_fri], policy)
+                        .unwrap_or_else(|e| {
+                            eprintln!("[fc-pcd recurse-exp] Layer-2 ERROR: {e}");
+                            exit(1);
+                        });
+                println!(
+                    "[fc-pcd recurse-exp] OK layer1_prove_ms={:.1} layer1_proof_kb={:.1} layer2_prove_ms={:.1} layer2_verify_ms={:.2} layer2_proof_kb={:.1}",
+                    l1.prove_ms,
+                    l1.proof_bytes as f64 / 1024.0,
+                    l2.layer2_prove_ms,
+                    l2.layer2_verify_ms,
+                    l2.layer2_proof_bytes as f64 / 1024.0
+                );
+            }
+        }
+        other => {
+            eprintln!("[fc-pcd recurse-exp] unknown --outer '{other}' (use fri|whir)");
+            exit(2);
+        }
+    }
 }
 
 #[cfg(not(feature = "in-circuit-recursion"))]

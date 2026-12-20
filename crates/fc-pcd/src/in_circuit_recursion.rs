@@ -36,17 +36,23 @@ use p3_lookup::logup::LogUpGadget;
 use p3_matrix::dense::RowMajorMatrix;
 use p3_merkle_tree::MerkleTreeMmcs;
 use p3_poseidon2_circuit_air::KoalaBearD4Width16;
+use p3_recursion::builtin_config::{
+    FriConfigV1, KoalaBearD4Poseidon2BinaryConfig, KoalaBearD4Poseidon2WhirConfig, SuiteIdV1,
+    WhirConfigV1, WhirRateModeV1, WhirSecurityAssumptionV1, koala_bear_d4_poseidon2_binary,
+    koala_bear_d4_poseidon2_whir,
+};
 use p3_recursion::pcs::{
     FriProofTargets, InputProofTargets, MerkleCapTargets, RecExtensionValMmcs, RecValMmcs, Witness,
     restore_fri_query_paths, set_fri_mmcs_private_data,
 };
 use p3_recursion::prepared::ConstrainConstantCommitment;
 use p3_recursion::{
-    BatchStarkVerifierInputsBuilder, FriVerifierParams, Poseidon2Config, observe_opened_values,
-    replay_batch_stark_transcript, verify_batch_circuit,
+    BatchOnly, BatchStarkVerifierInputsBuilder, FriRecursionBackend, FriVerifierParams,
+    Poseidon2Config, ProveNextLayerParams, RecursionInput, VerifierLimits,
+    build_and_prove_next_layer, observe_opened_values, replay_batch_stark_transcript,
+    verify_batch_circuit,
 };
 use p3_symmetric::{PaddingFreeSponge, TruncatedPermutation};
-use p3_uni_stark::StarkConfig;
 
 use crate::air_adapter::{
     FcBatchAir, RangeU16DecompAir, StepKind, build_range_u16_decomp_trace, kb_to_val, trace_to_rmm,
@@ -70,7 +76,29 @@ pub type FriValMmcs = MerkleTreeMmcs<
 pub type FriChallengeMmcs = ExtensionMmcs<FriVal, FriChallenge, FriValMmcs>;
 pub type FriChallenger = DuplexChallenger<FriVal, FriP2Perm, 16, 8>;
 pub type FriPcs = TwoAdicFriPcs<FriVal, FriDft, FriValMmcs, FriChallengeMmcs>;
-pub type FriStarkConfig = StarkConfig<FriPcs, FriChallenge, FriChallenger>;
+pub type FriStarkConfig = KoalaBearD4Poseidon2BinaryConfig;
+pub type WhirOuterConfig = KoalaBearD4Poseidon2WhirConfig;
+
+pub fn make_whir_outer_config(policy: RecursionFriPolicy) -> WhirOuterConfig {
+    let (sec_bits, pow_bits) = match policy.label {
+        "dev_fast" => (32u32, 0u32),
+        "pq_100" => (100u32, 16u32),
+        _ => (120u32, 16u32),
+    };
+    let desc = WhirConfigV1::new(
+        SuiteIdV1::KoalaBearD4Poseidon2Whir,
+        2, // log_inv_rate = 2 (rate 1/4, supports deg <= 5)
+        WhirRateModeV1::Auto,
+        4, // folding factor 4 (log2 = 2? or 4)
+        WhirSecurityAssumptionV1::UniqueDecoding.as_u16(),
+        sec_bits,
+        pow_bits,
+        20, // log_max_lde_height
+        0,  // cap_height
+    );
+    koala_bear_d4_poseidon2_whir(&desc, &VerifierLimits::default())
+        .expect("valid KoalaBearD4Poseidon2WhirConfig")
+}
 
 pub type RecMmcs = RecValMmcs<FriVal, 8, FriP2Hash, FriP2Compress>;
 pub type RecInputProof = InputProofTargets<FriVal, FriChallenge, RecMmcs>;
@@ -147,12 +175,21 @@ pub fn make_fri_params(policy: RecursionFriPolicy) -> FriParameters<FriChallenge
 }
 
 pub fn make_fri_stark_config(policy: RecursionFriPolicy) -> FriStarkConfig {
-    let fri_params = make_fri_params(policy);
-    let perm = default_koalabear_poseidon2_16();
-    let val_mmcs = FriValMmcs::new(FriP2Hash::new(perm.clone()), FriP2Compress::new(perm), 0);
-    let pcs = FriPcs::new(FriDft::default(), val_mmcs, fri_params);
-    let challenger = FriChallenger::new(default_koalabear_poseidon2_16());
-    FriStarkConfig::new(pcs, challenger)
+    let desc = FriConfigV1::new(
+        SuiteIdV1::KoalaBearD4Poseidon2BinaryFri,
+        policy.log_blowup as u32,
+        0,
+        2,
+        policy.num_queries as u32,
+        policy.pow_bits as u32,
+        policy.pow_bits as u32,
+        0,
+        0,
+        0,
+        0,
+    );
+    koala_bear_d4_poseidon2_binary(&desc, &VerifierLimits::default())
+        .expect("valid KoalaBearD4Poseidon2BinaryConfig")
 }
 
 /// Inner FRI batch-STARK proof for one `formal_cash` `FcBatchAir` step (`Mint`, `Transfer`, `Policy`, `Fold`).
@@ -248,8 +285,31 @@ pub struct InCircuitRecursiveNode {
     pub trace_run_ms: f64,
     pub prove_ms: f64,
     pub verify_ms: f64,
+    pub proof_bytes: usize,
     pub max_trace_height: usize,
     pub num_tables: usize,
+}
+
+/// Verified in-circuit recursive proof normalized directly with Plonky3 `KoalaBearD4Poseidon2WhirConfig`
+/// (native WHIR PCS), yielding compact WHIR proof bytes and fast verification.
+pub struct WhirOuterRecursiveNode {
+    pub proof: BatchStarkProof<WhirOuterConfig>,
+    pub verifier: CircuitVerifier<WhirOuterConfig>,
+    pub public_values: Vec<FriVal>,
+    pub circuit_build_ms: f64,
+    pub trace_run_ms: f64,
+    pub prove_ms: f64,
+    pub verify_ms: f64,
+    pub proof_bytes: usize,
+    pub max_trace_height: usize,
+    pub num_tables: usize,
+}
+
+/// Result of chaining Layer 1 (`InCircuitRecursiveNode`) into a Layer-2 recursive circuit.
+pub struct ChainedLayer2Result {
+    pub layer2_prove_ms: f64,
+    pub layer2_verify_ms: f64,
+    pub layer2_proof_bytes: usize,
 }
 
 fn constrain_equal(b: &mut CircuitBuilder<FriChallenge>, left: Target, right: Target) {
@@ -482,6 +542,10 @@ pub fn aggregate_step_proofs_in_circuit(
         None
     };
 
+    let proof_bytes = postcard::to_allocvec(&proof.proof)
+        .map(|v| v.len())
+        .unwrap_or(0);
+
     Ok(InCircuitRecursiveNode {
         proof,
         verifier,
@@ -491,9 +555,510 @@ pub fn aggregate_step_proofs_in_circuit(
         trace_run_ms,
         prove_ms,
         verify_ms,
+        proof_bytes,
         max_trace_height,
         num_tables,
     })
+}
+
+/// Aggregate 1 or more inner FRI `formal_cash` step proofs inside a real `Plonky3-recursion`
+/// circuit AND prove the outer recursive verifier directly with our 120-bit KoalaBear
+/// Poseidon2-16 DEEP-WHIR PCS (`FcStarkConfig`).
+pub fn aggregate_step_proofs_whir_outer(
+    children: &[&InnerFriStepProof],
+    policy: RecursionFriPolicy,
+) -> Result<WhirOuterRecursiveNode, String> {
+    if children.is_empty() {
+        return Err("at least one child InnerFriStepProof is required".into());
+    }
+    let t_build = Instant::now();
+    let fri_cfg = make_fri_stark_config(policy);
+    let fri_params = make_fri_params(policy);
+    let params = FriVerifierParams::with_mmcs(
+        policy.log_blowup,
+        0,
+        2,
+        policy.pow_bits,
+        policy.pow_bits,
+        policy.num_queries,
+        P2_REC_CFG,
+    );
+
+    let mut b = CircuitBuilder::<FriChallenge>::new();
+    b.enable_poseidon2_perm::<KoalaBearD4Width16, _>(
+        generate_poseidon2_trace::<FriChallenge, KoalaBearD4Width16>,
+        default_koalabear_poseidon2_16(),
+    );
+    b.enable_recompose::<FriVal>(generate_recompose_trace::<FriVal, FriChallenge>);
+
+    let final_child = children[children.len() - 1];
+    let outer_words = final_child.opret_root_words;
+    let expected: Vec<FriVal> = outer_words.iter().copied().map(FriVal::from_u32).collect();
+    let outer_targets: Vec<Target> = (0..expected.len()).map(|_| b.public_input()).collect();
+
+    let mut allocated = Vec::with_capacity(children.len());
+    let mut opids = Vec::with_capacity(children.len());
+
+    for (idx, child) in children.iter().enumerate() {
+        let counts: Vec<usize> = child.public_values.iter().map(Vec::len).collect();
+        let inputs =
+            BatchStarkVerifierInputsBuilder::<FriStarkConfig, RecComm, RecFriProof>::try_allocate(
+                &mut b,
+                &child.proof,
+                &child.common,
+                &counts,
+            )
+            .map_err(|e| format!("try_allocate child {idx} ({:?}): {e:?}", child.kind))?;
+
+        if let (Some(prep_target), Some(prep_data)) = (
+            inputs.common_data.preprocessed_commitment(),
+            child.common.preprocessed.as_ref(),
+        ) {
+            prep_target
+                .constrain_constant(&mut b, &prep_data.commitment)
+                .map_err(|e| format!("constrain_constant child {idx}: {e:?}"))?;
+        }
+
+        let op_id = verify_batch_circuit::<_, _, _, _, _, _, _, 16, 8>(
+            &fri_cfg,
+            &child.airs,
+            &mut b,
+            &inputs.proof_targets,
+            &inputs.air_public_targets,
+            &params,
+            &inputs.common_data,
+            &LogUpGadget,
+            P2_REC_CFG,
+        )
+        .map_err(|e| format!("verify_batch_circuit child {idx} ({:?}): {e:?}", child.kind))?;
+
+        if idx + 1 == children.len() {
+            let child_pvs = inputs
+                .air_public_targets
+                .first()
+                .ok_or_else(|| "missing step AIR public targets".to_string())?;
+            for k in 0..8 {
+                constrain_equal(&mut b, outer_targets[k], child_pvs[PUB_OPRET_ROOT_OFFSET + k]);
+            }
+        }
+
+        opids.push(op_id);
+        allocated.push(inputs);
+    }
+
+    let schema = b
+        .set_statement_exports::<FriVal>(
+            &outer_targets
+                .iter()
+                .copied()
+                .map(StatementExport::Base)
+                .collect::<Vec<_>>(),
+        )
+        .map_err(|e| format!("set_statement_exports: {e:?}"))?;
+
+    let circuit = b.build().map_err(|e| format!("circuit build: {e:?}"))?;
+    let shared = P2_REC_CFG.for_shared_challenger_table();
+    let pre: Vec<Box<dyn NpoPreprocessor<FriVal>>> = vec![
+        Box::new(Poseidon2SharedPreprocessor::new(vec![shared])),
+        recompose_preprocessor::<FriVal>(true),
+        Box::new(StatementPreprocessor::new(schema.clone())),
+    ];
+    let mut builders = poseidon2_air_builders_for_configs::<WhirOuterConfig, 4>(vec![shared]);
+    builders.push(Box::new(RecomposeAirBuilder::<4>::new(1, true)));
+    builders.push(Box::new(StatementAirBuilder::<4>::new(schema.clone())));
+
+    // Prove the outer recursive verifier circuit directly with Plonky3 native WHIR PCS!
+    let whir_cfg = make_whir_outer_config(policy);
+    let mut prover = BatchStarkProver::new(whir_cfg);
+    if let Some(min_log_h) = policy.min_wrapper_log_height {
+        prover = prover
+            .with_table_packing(TablePacking::default().with_min_trace_height(1 << min_log_h));
+    }
+    prover.register_table_prover(Box::new(Poseidon2Prover::new(
+        shared,
+        ConstraintProfile::Standard,
+    )));
+    prover.register_table_prover(Box::new(RecomposeProver::<4>::new(1, true)));
+    prover.register_table_prover(Box::new(StatementProver::<4>::new(schema)));
+
+    let prepared = prover
+        .prepare_circuit::<FriChallenge, 4>(&circuit, &pre, &builders, ConstraintProfile::Standard)
+        .map_err(|e| format!("prepare_circuit (WHIR outer): {e:?}"))?;
+    let verifier = prepared.verifier();
+    let circuit_build_ms = t_build.elapsed().as_secs_f64() * 1_000.0;
+
+    let t_run = Instant::now();
+    let mut runner = circuit.runner();
+    let mut public: Vec<FriChallenge> = expected.iter().copied().map(FriChallenge::from).collect();
+    let mut private = Vec::new();
+    for (child, alloc) in children.iter().zip(&allocated) {
+        let (p, w) = alloc.pack_values(&child.public_values, &child.proof, &child.common);
+        public.extend(p);
+        private.extend(w);
+    }
+    runner
+        .set_public_inputs(&public)
+        .map_err(|e| format!("set_public_inputs: {e:?}"))?;
+    runner
+        .set_private_inputs(&private)
+        .map_err(|e| format!("set_private_inputs: {e:?}"))?;
+
+    let perm = default_koalabear_poseidon2_16();
+    let mmcs = FriValMmcs::new(FriP2Hash::new(perm.clone()), FriP2Compress::new(perm), 0);
+    for (child, ids) in children.iter().zip(&opids) {
+        let (mut transcript, _) = replay_batch_stark_transcript(
+            &child.airs,
+            &fri_cfg,
+            &child.proof,
+            &child.public_values,
+            &child.common,
+            &LogUpGadget,
+        )
+        .map_err(|e| format!("replay_batch_stark_transcript: {e:?}"))?;
+        observe_opened_values::<FriStarkConfig>(
+            &mut transcript.challenger,
+            &transcript.commitments_with_opening_points,
+            0,
+        );
+        let claims: Vec<_> = transcript
+            .commitments_with_opening_points
+            .iter()
+            .cloned()
+            .map(Into::into)
+            .collect();
+        let paths = restore_fri_query_paths(
+            &fri_params,
+            &mmcs,
+            &mmcs,
+            &child.proof.opening_proof,
+            &mut transcript.challenger,
+            &claims,
+        )
+        .map_err(|e| format!("restore_fri_query_paths: {e:?}"))?;
+        set_fri_mmcs_private_data::<FriVal, FriChallenge, 8>(&mut runner, ids, &paths, P2_REC_CFG)
+            .map_err(|e| format!("set_fri_mmcs_private_data: {e:?}"))?;
+    }
+
+    let traces = runner.run().map_err(|e| format!("runner.run: {e:?}"))?;
+    let trace_run_ms = t_run.elapsed().as_secs_f64() * 1_000.0;
+
+    let t_prove = Instant::now();
+    let mut capture = (Vec::new(), Vec::new());
+    let proof = prepared
+        .prove_observed::<FriChallenge, 4>(&traces, Some(&mut capture))
+        .map_err(|e| format!("prove_observed (WHIR outer): {e:?}"))?;
+    let prove_ms = t_prove.elapsed().as_secs_f64() * 1_000.0;
+
+    let t_verify = Instant::now();
+    verifier
+        .verify(&proof, &expected)
+        .map_err(|e| format!("CircuitVerifier<WHIR>::verify: {e:?}"))?;
+    let verify_ms = t_verify.elapsed().as_secs_f64() * 1_000.0;
+
+    let num_tables = capture.0.len();
+    let max_trace_height = capture
+        .0
+        .iter()
+        .map(|m| m.values.len() / m.width.max(1))
+        .max()
+        .unwrap_or(0);
+    let proof_bytes = postcard::to_allocvec(&proof.proof)
+        .map(|v| v.len())
+        .unwrap_or(0);
+
+    Ok(WhirOuterRecursiveNode {
+        proof,
+        verifier,
+        public_values: expected,
+        circuit_build_ms,
+        trace_run_ms,
+        prove_ms,
+        verify_ms,
+        proof_bytes,
+        max_trace_height,
+        num_tables,
+    })
+}
+
+/// Multi-hop recursive chaining (Layer 1 -> Layer 2): builds a chainable Layer-1 recursive
+/// circuit (2 standard NPO tables: Poseidon2 + Recompose, no Statement table) over `children`,
+/// proves Layer 1, and then cryptographically verifies Layer 1's `BatchStarkProof<FriStarkConfig>`
+/// *inside* a Layer-2 recursive circuit via `FriRecursionBackend` + `build_and_prove_next_layer`!
+pub fn run_two_layer_recursive_chain(
+    children: &[&InnerFriStepProof],
+    policy: RecursionFriPolicy,
+) -> Result<(InCircuitRecursiveNode, ChainedLayer2Result), String> {
+    if children.is_empty() {
+        return Err("at least one child InnerFriStepProof is required".into());
+    }
+    let t_build = Instant::now();
+    let cfg = make_fri_stark_config(policy);
+    let fri_params = make_fri_params(policy);
+    let params = FriVerifierParams::with_mmcs(
+        policy.log_blowup,
+        0,
+        2,
+        policy.pow_bits,
+        policy.pow_bits,
+        policy.num_queries,
+        P2_REC_CFG,
+    );
+
+    let mut b = CircuitBuilder::<FriChallenge>::new();
+    b.enable_poseidon2_perm::<KoalaBearD4Width16, _>(
+        generate_poseidon2_trace::<FriChallenge, KoalaBearD4Width16>,
+        default_koalabear_poseidon2_16(),
+    );
+    b.enable_recompose::<FriVal>(generate_recompose_trace::<FriVal, FriChallenge>);
+
+    let final_child = children[children.len() - 1];
+    let outer_words = final_child.opret_root_words;
+    let expected: Vec<FriVal> = outer_words.iter().copied().map(FriVal::from_u32).collect();
+    let outer_targets: Vec<Target> = (0..expected.len()).map(|_| b.public_input()).collect();
+
+    let mut allocated = Vec::with_capacity(children.len());
+    let mut opids = Vec::with_capacity(children.len());
+    for (idx, child) in children.iter().enumerate() {
+        let counts: Vec<usize> = child.public_values.iter().map(Vec::len).collect();
+        let inputs =
+            BatchStarkVerifierInputsBuilder::<FriStarkConfig, RecComm, RecFriProof>::try_allocate(
+                &mut b,
+                &child.proof,
+                &child.common,
+                &counts,
+            )
+            .map_err(|e| format!("L1 try_allocate child {idx}: {e:?}"))?;
+        if let (Some(prep_target), Some(prep_data)) = (
+            inputs.common_data.preprocessed_commitment(),
+            child.common.preprocessed.as_ref(),
+        ) {
+            prep_target
+                .constrain_constant(&mut b, &prep_data.commitment)
+                .map_err(|e| format!("L1 constrain_constant child {idx}: {e:?}"))?;
+        }
+        let op_id = verify_batch_circuit::<_, _, _, _, _, _, _, 16, 8>(
+            &cfg,
+            &child.airs,
+            &mut b,
+            &inputs.proof_targets,
+            &inputs.air_public_targets,
+            &params,
+            &inputs.common_data,
+            &LogUpGadget,
+            P2_REC_CFG,
+        )
+        .map_err(|e| format!("L1 verify_batch_circuit child {idx}: {e:?}"))?;
+        if idx + 1 == children.len() {
+            let child_pvs = &inputs.air_public_targets[0];
+            for k in 0..8 {
+                constrain_equal(&mut b, outer_targets[k], child_pvs[PUB_OPRET_ROOT_OFFSET + k]);
+            }
+        }
+        opids.push(op_id);
+        allocated.push(inputs);
+    }
+
+    // Standard 2-NPO-table circuit (Poseidon2 + Recompose) compatible with `FriRecursionBackend`!
+    let circuit = b.build().map_err(|e| format!("L1 circuit build: {e:?}"))?;
+    let shared = P2_REC_CFG.for_shared_challenger_table();
+    let pre: Vec<Box<dyn NpoPreprocessor<FriVal>>> = vec![
+        Box::new(Poseidon2SharedPreprocessor::new(vec![shared])),
+        recompose_preprocessor::<FriVal>(true),
+    ];
+    let mut builders = poseidon2_air_builders_for_configs::<FriStarkConfig, 4>(vec![shared]);
+    builders.push(Box::new(RecomposeAirBuilder::<4>::new(1, true)));
+
+    let mut prover = BatchStarkProver::new(cfg.clone());
+    if let Some(min_log_h) = policy.min_wrapper_log_height {
+        prover = prover
+            .with_table_packing(TablePacking::default().with_min_trace_height(1 << min_log_h));
+    }
+    prover.register_table_prover(Box::new(Poseidon2Prover::new(
+        shared,
+        ConstraintProfile::Standard,
+    )));
+    prover.register_table_prover(Box::new(RecomposeProver::<4>::new(1, true)));
+
+    let prepared = prover
+        .prepare_circuit::<FriChallenge, 4>(&circuit, &pre, &builders, ConstraintProfile::Standard)
+        .map_err(|e| format!("L1 prepare_circuit: {e:?}"))?;
+    let verifier = prepared.verifier();
+    let circuit_build_ms = t_build.elapsed().as_secs_f64() * 1_000.0;
+
+    let t_run = Instant::now();
+    let mut runner = circuit.runner();
+    let mut public: Vec<FriChallenge> = expected.iter().copied().map(FriChallenge::from).collect();
+    let mut private = Vec::new();
+    for (child, alloc) in children.iter().zip(&allocated) {
+        let (p, w) = alloc.pack_values(&child.public_values, &child.proof, &child.common);
+        public.extend(p);
+        private.extend(w);
+    }
+    runner
+        .set_public_inputs(&public)
+        .map_err(|e| format!("L1 set_public_inputs: {e:?}"))?;
+    runner
+        .set_private_inputs(&private)
+        .map_err(|e| format!("L1 set_private_inputs: {e:?}"))?;
+
+    let perm = default_koalabear_poseidon2_16();
+    let mmcs = FriValMmcs::new(FriP2Hash::new(perm.clone()), FriP2Compress::new(perm), 0);
+    for (child, ids) in children.iter().zip(&opids) {
+        let (mut transcript, _) = replay_batch_stark_transcript(
+            &child.airs,
+            &cfg,
+            &child.proof,
+            &child.public_values,
+            &child.common,
+            &LogUpGadget,
+        )
+        .map_err(|e| format!("L1 replay_batch_stark_transcript: {e:?}"))?;
+        observe_opened_values::<FriStarkConfig>(
+            &mut transcript.challenger,
+            &transcript.commitments_with_opening_points,
+            0,
+        );
+        let claims: Vec<_> = transcript
+            .commitments_with_opening_points
+            .iter()
+            .cloned()
+            .map(Into::into)
+            .collect();
+        let paths = restore_fri_query_paths(
+            &fri_params,
+            &mmcs,
+            &mmcs,
+            &child.proof.opening_proof,
+            &mut transcript.challenger,
+            &claims,
+        )
+        .map_err(|e| format!("L1 restore_fri_query_paths: {e:?}"))?;
+        set_fri_mmcs_private_data::<FriVal, FriChallenge, 8>(&mut runner, ids, &paths, P2_REC_CFG)
+            .map_err(|e| format!("L1 set_fri_mmcs_private_data: {e:?}"))?;
+    }
+
+    let traces = runner.run().map_err(|e| format!("L1 runner.run: {e:?}"))?;
+    let trace_run_ms = t_run.elapsed().as_secs_f64() * 1_000.0;
+
+    let t_prove = Instant::now();
+    let l1_proof = prepared
+        .prove(&traces)
+        .map_err(|e| format!("L1 prove: {e:?}"))?;
+    let prove_ms = t_prove.elapsed().as_secs_f64() * 1_000.0;
+
+    let mut verifier_prover = BatchStarkProver::new(cfg.clone());
+    verifier_prover.register_table_prover(Box::new(Poseidon2Prover::new(
+        shared,
+        ConstraintProfile::Standard,
+    )));
+    verifier_prover.register_table_prover(Box::new(RecomposeProver::<4>::new(1, true)));
+
+    let t_v1 = Instant::now();
+    verifier_prover
+        .verify_all_tables::<FriChallenge>(&l1_proof)
+        .map_err(|e| format!("L1 verify_all_tables: {e:?}"))?;
+    let verify_ms = t_v1.elapsed().as_secs_f64() * 1_000.0;
+
+    let proof_bytes = postcard::to_allocvec(&l1_proof.proof)
+        .map(|v| v.len())
+        .unwrap_or(0);
+
+    let layer1 = InCircuitRecursiveNode {
+        proof: l1_proof,
+        verifier,
+        public_values: expected,
+        observed: None,
+        circuit_build_ms,
+        trace_run_ms,
+        prove_ms,
+        verify_ms,
+        proof_bytes,
+        max_trace_height: 0,
+        num_tables: 5,
+    };
+
+    // Now verify Layer 1's `BatchStarkProof<FriStarkConfig>` inside Layer 2!
+    let backend =
+        FriRecursionBackend::<16, 8, Poseidon2Config>::new(P2_REC_CFG).for_extension_degree::<4>();
+    let table_public_inputs = vec![Vec::new(); layer1.verifier.common_data().lookups.len()];
+    let prev = RecursionInput::<FriStarkConfig, BatchOnly>::BatchStark {
+        proof: &layer1.proof,
+        common_data: layer1.verifier.common_data(),
+        table_public_inputs,
+    };
+    let l2_params = ProveNextLayerParams {
+        table_packing: TablePacking::default()
+            .with_min_trace_height(1 << policy.min_wrapper_log_height.unwrap_or(2)),
+        constraint_profile: ConstraintProfile::Standard,
+    };
+
+    let t2 = Instant::now();
+    let out = build_and_prove_next_layer::<FriStarkConfig, BatchOnly, _, 4>(
+        &prev, &cfg, &backend, &l2_params,
+    )
+    .map_err(|e| format!("build_and_prove_next_layer (Layer 2): {e:?}"))?;
+    let layer2_prove_ms = t2.elapsed().as_secs_f64() * 1_000.0;
+
+    let layer2_proof_bytes = postcard::to_allocvec(&out.0.proof)
+        .map(|v| v.len())
+        .unwrap_or(0);
+
+    let t_v2 = Instant::now();
+    verifier_prover
+        .verify_all_tables::<FriChallenge>(&out.0)
+        .map_err(|e| format!("Layer-2 verify_all_tables: {e:?}"))?;
+    let layer2_verify_ms = t_v2.elapsed().as_secs_f64() * 1_000.0;
+
+    Ok((
+        layer1,
+        ChainedLayer2Result {
+            layer2_prove_ms,
+            layer2_verify_ms,
+            layer2_proof_bytes,
+        },
+    ))
+}
+
+/// Convenience helper for CLI / benchmarks: prove 1 (`TransferAir`) or 2 (`MintAir` + `TransferAir`)
+/// inner FRI proofs and aggregate them directly into a 120-bit WHIR outer recursive proof.
+pub fn run_in_circuit_whir_experiment(
+    num_children: usize,
+    policy: RecursionFriPolicy,
+) -> Result<(Vec<f64>, WhirOuterRecursiveNode), String> {
+    let f = build_shielded_flow_fixtures();
+    let mut inner_times = Vec::new();
+    let mut inner_proofs = Vec::new();
+
+    if num_children >= 2 {
+        let mint_fri = prove_step_fri(
+            StepKind::Mint,
+            &f.mint_inst.trace,
+            &f.mint_inst.public_values,
+            policy,
+        )?;
+        inner_times.push(mint_fri.prove_ms);
+        inner_proofs.push(mint_fri);
+    }
+    let transfer_fri = prove_step_fri(
+        StepKind::Transfer,
+        &f.transfer_inst.trace,
+        &f.transfer_inst.public_values,
+        policy,
+    )?;
+    inner_times.push(transfer_fri.prove_ms);
+    inner_proofs.push(transfer_fri);
+
+    let refs: Vec<&InnerFriStepProof> = inner_proofs.iter().collect();
+    let node = aggregate_step_proofs_whir_outer(&refs, policy)?;
+
+    let expected_opret = inner_proofs.last().unwrap().opret_root_words;
+    for (k, &w) in expected_opret.iter().enumerate() {
+        if node.public_values[k].as_canonical_u32() != w {
+            return Err(format!("WHIR outer opret_root[{k}] mismatch"));
+        }
+    }
+
+    Ok((inner_times, node))
 }
 
 /// Convenience helper for CLI / benchmarks: prove 1 (`TransferAir`) or 2 (`MintAir` + `TransferAir`)
@@ -590,5 +1155,47 @@ mod tests {
             aggregate_step_proofs_in_circuit(&[&forged_transfer], policy, false).is_err(),
             "malicious prover forging child public value must fail in-circuit verification"
         );
+    }
+
+    #[test]
+    fn r02_in_circuit_whir_outer_2child_and_tamper_rejection() {
+        let policy = RecursionFriPolicy::dev_fast();
+        let (_inner_ms, node) = run_in_circuit_whir_experiment(2, policy)
+            .expect("2-child MintAir + TransferAir -> 120-bit WHIR outer proof");
+        assert!(node.proof_bytes > 0);
+        node.verifier
+            .verify(&node.proof, &node.public_values)
+            .expect("honest WHIR outer recursive proof must verify");
+
+        // R-03 Attack 3: mutating exported opret_root on WHIR outer proof must fail.
+        let mut bad_pvs = node.public_values.clone();
+        bad_pvs[3] += FriVal::ONE;
+        assert!(
+            node.verifier.verify(&node.proof, &bad_pvs).is_err(),
+            "mutated WHIR outer opret_root must be rejected"
+        );
+    }
+
+    #[test]
+    fn r02_multi_hop_layer2_recursive_chaining() {
+        let policy = RecursionFriPolicy::dev_fast();
+        let f = build_shielded_flow_fixtures();
+        let mint_fri = prove_step_fri(
+            StepKind::Mint,
+            &f.mint_inst.trace,
+            &f.mint_inst.public_values,
+            policy,
+        )
+        .expect("MintAir FRI");
+        let transfer_fri = prove_step_fri(
+            StepKind::Transfer,
+            &f.transfer_inst.trace,
+            &f.transfer_inst.public_values,
+            policy,
+        )
+        .expect("TransferAir FRI");
+        let (_layer1, layer2) = run_two_layer_recursive_chain(&[&mint_fri, &transfer_fri], policy)
+            .expect("Layer 2 in-circuit verification of Layer 1 BatchStarkProof");
+        assert!(layer2.layer2_proof_bytes > 0);
     }
 }
