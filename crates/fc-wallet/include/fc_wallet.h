@@ -105,11 +105,13 @@ int32_t fc_decrypt_backup(
 void fc_free_buffer(uint8_t *buf_ptr, size_t buf_len);
 
 /* Benchmark kinds for `fc_bench_mobile`. */
-#define FC_BENCH_MINT           0u
-#define FC_BENCH_TRANSFER       1u
-#define FC_BENCH_POLICY         2u
-#define FC_BENCH_FOLD_LINEAR_2  3u
-#define FC_BENCH_FOLD_DAG_8     4u
+#define FC_BENCH_MINT               0u
+#define FC_BENCH_TRANSFER           1u
+#define FC_BENCH_POLICY             2u
+#define FC_BENCH_FOLD_LINEAR_2      3u
+#define FC_BENCH_FOLD_DAG_8         4u
+#define FC_BENCH_IN_CIRCUIT_1_PQ100 5u
+#define FC_BENCH_IN_CIRCUIT_2_PQ120 6u
 
 typedef struct FcMobileBenchResult {
     double   prove_ms_avg;

@@ -227,6 +227,8 @@ pub const FC_BENCH_TRANSFER: u32 = 1;
 pub const FC_BENCH_POLICY: u32 = 2;
 pub const FC_BENCH_FOLD_LINEAR_2: u32 = 3;
 pub const FC_BENCH_FOLD_DAG_8: u32 = 4;
+pub const FC_BENCH_IN_CIRCUIT_1_PQ100: u32 = 5;
+pub const FC_BENCH_IN_CIRCUIT_2_PQ120: u32 = 6;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -251,7 +253,7 @@ pub unsafe extern "C" fn fc_bench_mobile(
     iterations: u32,
     out: *mut FcMobileBenchResult,
 ) -> i32 {
-    if out.is_null() || kind > FC_BENCH_FOLD_DAG_8 {
+    if out.is_null() || kind > FC_BENCH_IN_CIRCUIT_2_PQ120 {
         return FC_FFI_ERR_BAD_ARG;
     }
     let iters = iterations.max(1);
@@ -377,6 +379,43 @@ pub unsafe extern "C" fn fc_bench_mobile(
                     total_bundle_bytes: total_bytes,
                     proven_security_bits: sec_bits,
                     verified_ok: if sec_bits >= 120.0 { 1 } else { 0 },
+                };
+            }
+            FC_FFI_OK
+        }
+        #[cfg(feature = "in-circuit-recursion")]
+        FC_BENCH_IN_CIRCUIT_1_PQ100 | FC_BENCH_IN_CIRCUIT_2_PQ120 => {
+            use fc_pcd::in_circuit_recursion::{RecursionFriPolicy, run_in_circuit_experiment};
+            let (children, policy, sec_bits) = if kind == FC_BENCH_IN_CIRCUIT_1_PQ100 {
+                (1usize, RecursionFriPolicy::pq_100(), 100.0f64)
+            } else {
+                (2usize, RecursionFriPolicy::pq_120(), 120.0f64)
+            };
+            let t0 = Instant::now();
+            let Ok((_inner_ms, node)) = run_in_circuit_experiment(children, policy) else {
+                return FC_FFI_ERR_INVALID;
+            };
+            let total_ms = t0.elapsed().as_secs_f64() * 1_000.0;
+            let mut verify_sum = 0.0f64;
+            let v_iters = 3u32;
+            for _ in 0..v_iters {
+                let tv = Instant::now();
+                if node.verifier.verify(&node.proof, &node.public_values).is_err() {
+                    return FC_FFI_ERR_INVALID;
+                }
+                verify_sum += tv.elapsed().as_secs_f64() * 1_000.0;
+            }
+            let v_avg = verify_sum / (v_iters as f64);
+            unsafe {
+                *out = FcMobileBenchResult {
+                    prove_ms_avg: total_ms,
+                    prove_ms_min: node.prove_ms,
+                    verify_whir_ms_avg: v_avg,
+                    verify_full_ms_avg: v_avg,
+                    whir_proof_bytes: (node.max_trace_height as u64) * 1024, // display trace H as K-rows
+                    total_bundle_bytes: (node.num_tables as u64) * 1024,
+                    proven_security_bits: sec_bits,
+                    verified_ok: 1,
                 };
             }
             FC_FFI_OK

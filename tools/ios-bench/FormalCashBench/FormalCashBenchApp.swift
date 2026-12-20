@@ -59,16 +59,31 @@ final class BenchRunner: ObservableObject {
         ("PolicyAir (1024×362)", UInt32(FC_BENCH_POLICY), 3),
         ("FoldAir Linear 2-hop", UInt32(FC_BENCH_FOLD_LINEAR_2), 2),
         ("FoldAir Merged 8-hop DAG", UInt32(FC_BENCH_FOLD_DAG_8), 1),
+        ("In-Circuit 1-child Transfer (PQ100)", UInt32(FC_BENCH_IN_CIRCUIT_1_PQ100), 1),
+        ("In-Circuit 2-child Mint+Transfer (PQ120)", UInt32(FC_BENCH_IN_CIRCUIT_2_PQ120), 1),
+    ]
+
+    private let inCircuitSuite: [(name: String, kind: UInt32, iters: UInt32)] = [
+        ("In-Circuit 1-child Transfer (PQ100)", UInt32(FC_BENCH_IN_CIRCUIT_1_PQ100), 1),
+        ("In-Circuit 2-child Mint+Transfer (PQ120)", UInt32(FC_BENCH_IN_CIRCUIT_2_PQ120), 1),
     ]
 
     func runAll() {
+        runSuite(self.suite)
+    }
+
+    func runInCircuitOnly() {
+        runSuite(self.inCircuitSuite)
+    }
+
+    private func runSuite(_ items: [(name: String, kind: UInt32, iters: UInt32)]) {
         guard !isRunning else { return }
         isRunning = true
         rows.removeAll()
         copiedToast = false
 
         Task.detached(priority: .userInitiated) {
-            for item in self.suite {
+            for item in items {
                 await MainActor.run {
                     self.statusText = "Running \(item.name)..."
                 }
@@ -78,7 +93,7 @@ final class BenchRunner: ObservableObject {
                 }
             }
             await MainActor.run {
-                self.statusText = "Complete (\(self.rows.count) circuits verified ≥120-bit PQ)"
+                self.statusText = "Complete (\(self.rows.count) circuits verified)"
                 self.isRunning = false
             }
         }
@@ -138,13 +153,13 @@ struct ContentView: View {
                     .multilineTextAlignment(.center)
                     .padding(.horizontal)
 
-                HStack(spacing: 12) {
-                    Button(action: { runner.runAll() }) {
+                HStack(spacing: 8) {
+                    Button(action: { runner.runInCircuitOnly() }) {
                         HStack {
                             if runner.isRunning {
                                 ProgressView().tint(.white)
                             }
-                            Text(runner.isRunning ? "Benchmarking..." : "Run All Benchmarks")
+                            Text(runner.isRunning ? "Running..." : "In-Circuit Exp")
                                 .fontWeight(.semibold)
                         }
                         .frame(maxWidth: .infinity)
@@ -153,8 +168,14 @@ struct ContentView: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(runner.isRunning)
 
+                    Button("Run All") {
+                        runner.runAll()
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(runner.isRunning)
+
                     if !runner.rows.isEmpty && !runner.isRunning {
-                        Button(runner.copiedToast ? "Copied!" : "Copy Table") {
+                        Button(runner.copiedToast ? "Copied!" : "Copy") {
                             UIPasteboard.general.string = runner.markdownSummary()
                             runner.copiedToast = true
                         }
