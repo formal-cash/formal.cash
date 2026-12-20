@@ -521,8 +521,8 @@ function renderWallets() {
 
         card.innerHTML = `
           <div class="mini-note-top">
-            <div style="display:flex;align-items:center;gap:7px">
-              ${fourierMarkSvg({ size: 20, color: asset.hex, style: "solid" })}
+            <div style="display:flex;align-items:center;gap:6px;min-width:0">
+              ${fourierMarkSvg({ size: 17, color: asset.hex, style: "solid" })}
               <span class="mini-note-amt" style="color:${asset.hex}">${fmt(n.amount)} ${asset.ticker}</span>
             </div>
             <span class="mini-note-tag" style="${isLockedVesting ? "color:var(--err);border-color:var(--err-border);background:var(--err-bg)" : isUnlockedVesting ? "color:var(--ok);border-color:var(--ok-border);background:var(--ok-bg)" : ""}">${policyBadge}</span>

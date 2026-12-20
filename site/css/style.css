@@ -680,17 +680,21 @@ button { font: inherit; cursor: pointer; }
 
 .wallet-totals {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-wrap: nowrap;
+  gap: 4px;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 9.5px;
+  letter-spacing: -0.02em;
+  overflow-x: auto;
 }
 
 .bal-chip {
-  padding: 2px 6px;
+  padding: 2px 5px;
   border: 1px solid var(--border);
   background: #ffffff;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .wallet-notes {
@@ -713,7 +717,7 @@ button { font: inherit; cursor: pointer; }
   background: #ffffff;
   border: 1px solid var(--border-strong);
   border-left: 3px solid var(--note-accent, var(--ink));
-  padding: 12px;
+  padding: 10px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -729,24 +733,27 @@ button { font: inherit; cursor: pointer; }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
 }
 
 .mini-note-amt {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
-  font-size: 15px;
+  font-size: 12.5px;
   letter-spacing: -0.03em;
+  white-space: nowrap;
 }
 
 .mini-note-tag {
   font-family: var(--font-mono);
-  font-size: 10.5px;
-  padding: 2px 6px;
+  font-size: 9.5px;
+  padding: 1.5px 5px;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--ink-body);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .mini-note-actions {
