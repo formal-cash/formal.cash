@@ -14,6 +14,7 @@
 
 pub mod builder;
 pub mod field;
+pub mod fold;
 pub mod ir;
 pub mod mint;
 pub mod policy;
@@ -28,6 +29,12 @@ pub use field::{
     Kb, P, P_U64, bytes32_to_digest_lossy, digest_to_opret_bytes, opret_bytes_to_digest,
     u16_limbs_to_u64, u32_to_u16_limbs, u64_to_u8_limbs, u64_to_u16_limbs,
 };
+pub use fold::{
+    FOLD_HEIGHT, FOLD_MAIN_WIDTH, FOLD_NUM_PUBLIC, FOLD_PREP_WIDTH, FOLD_PUB_ASSET_ID,
+    FOLD_PUB_CAP, FOLD_PUB_CUR_DEPTH, FOLD_PUB_FOLD_VK_ROOT, FOLD_PUB_OPRET_ROOT,
+    FOLD_PUB_PCD_CLAIM_DIGEST, FOLD_PUB_TOTAL_BURNED, FOLD_PUB_TOTAL_MINTED, FoldAir,
+    FoldChildWitness, FoldInstance, FoldStepWitness, FoldWitness,
+};
 pub use ir::{
     AirEvalError, AirEvalReport, ConstraintSpec, IrOp, IrRecorder, RecordedBusInteraction,
     RecordedConstraint, RowFlag, export_air_spec, verify_rows_with_prep, verify_step_air,
@@ -39,13 +46,15 @@ pub use policy::{
     PolicyInstance, PolicyModeWitness, PolicyWitness,
 };
 pub use poseidon2::{
-    AIR_DOMAIN_HTLC_POLICY, AIR_DOMAIN_HTLC_PREIMAGE, AIR_DOMAIN_MINT_SEAL, AIR_DOMAIN_NOTE,
-    AIR_DOMAIN_OPRET, AIR_DOMAIN_SEAL, AIR_DOMAIN_VESTING_POLICY, COIN_KIND_PQ_TAG,
-    POSEIDON2_DIGEST, POSEIDON2_HALF_FULL_ROUNDS, POSEIDON2_PARTIAL_ROUNDS, POSEIDON2_RATE,
-    POSEIDON2_TOTAL_ROUNDS, POSEIDON2_WIDTH, ROWS_PER_PERM, poseidon2_compress,
-    poseidon2_htlc_policy, poseidon2_htlc_preimage, poseidon2_mint_seal, poseidon2_note,
-    poseidon2_permute, poseidon2_policy_note, poseidon2_seal, poseidon2_sponge_blocks,
-    poseidon2_vesting_policy,
+    AIR_DOMAIN_FOLD_CHILD, AIR_DOMAIN_FOLD_CLAIM, AIR_DOMAIN_FOLD_STEP, AIR_DOMAIN_HTLC_POLICY,
+    AIR_DOMAIN_HTLC_PREIMAGE, AIR_DOMAIN_MINT_SEAL, AIR_DOMAIN_NOTE, AIR_DOMAIN_OPRET,
+    AIR_DOMAIN_SEAL, AIR_DOMAIN_VESTING_POLICY, COIN_KIND_PQ_TAG, POSEIDON2_DIGEST,
+    POSEIDON2_HALF_FULL_ROUNDS, POSEIDON2_PARTIAL_ROUNDS, POSEIDON2_RATE, POSEIDON2_TOTAL_ROUNDS,
+    POSEIDON2_WIDTH, ROWS_PER_PERM, STEP_TAG_FOLD, STEP_TAG_MINT, STEP_TAG_POLICY,
+    STEP_TAG_TRANSFER, poseidon2_compress, poseidon2_fold_child, poseidon2_fold_claim,
+    poseidon2_fold_step, poseidon2_htlc_policy, poseidon2_htlc_preimage, poseidon2_mint_seal,
+    poseidon2_note, poseidon2_permute, poseidon2_policy_note, poseidon2_seal,
+    poseidon2_sponge_blocks, poseidon2_vesting_policy,
 };
 pub use transfer::{
     TRANSFER_HEIGHT, TRANSFER_MAIN_WIDTH, TRANSFER_NUM_PUBLIC, TRANSFER_PREP_WIDTH, TransferAir,
@@ -370,21 +379,25 @@ mod tests {
         let t_spec = export_air_spec(&TransferAir);
         let m_spec = export_air_spec(&MintAir);
         let p_spec = export_air_spec(&PolicyAir);
+        let f_spec = export_air_spec(&FoldAir);
 
         // Every AIR must stay within max algebraic degree <= 4 (optimal for Plonky3/WHIR blowup=4!).
         assert!(t_spec.max_degree <= 4, "TransferAir degree {}", t_spec.max_degree);
         assert!(m_spec.max_degree <= 4, "MintAir degree {}", m_spec.max_degree);
         assert!(p_spec.max_degree <= 4, "PolicyAir degree {}", p_spec.max_degree);
+        assert!(f_spec.max_degree <= 4, "FoldAir degree {}", f_spec.max_degree);
 
         // JSON and Lean metadata exports must be non-empty and deterministic.
         assert!(t_spec.to_json().contains("\"name\":\"TransferAir\""));
         assert!(m_spec.to_json().contains("\"name\":\"MintAir\""));
         assert!(p_spec.to_json().contains("\"name\":\"PolicyAir\""));
+        assert!(f_spec.to_json().contains("\"name\":\"FoldAir\""));
         assert!(t_spec.to_lean_metadata().contains("TransferAir_fieldPrime : Nat := 2130706433"));
         assert!(m_spec.to_lean_metadata().contains("MintAir_maxDegree"));
         assert!(p_spec.to_lean_metadata().contains("PolicyAir_maxDegree"));
+        assert!(f_spec.to_lean_metadata().contains("FoldAir_maxDegree"));
 
-        for spec in [&t_spec, &m_spec, &p_spec] {
+        for spec in [&t_spec, &m_spec, &p_spec, &f_spec] {
             println!(
                 "{}: height={}, main_cols={}, prep_cols={}, public={}, constraints={}, bus_sends={}, max_degree={}, ir_ops={}",
                 spec.name,
@@ -528,5 +541,151 @@ mod tests {
             &htlc_refund.public_values,
             &[0, 300, POLICY_HEIGHT - 1],
         );
+
+        // FoldAir (0-child genesis, 1-child linear hop, 2-child binary DAG merge)
+        let f_genesis = FoldAir::build_trace(&sample_fold_genesis_witness()).unwrap();
+        let f_linear = FoldAir::build_trace(&sample_fold_linear_witness(&f_genesis)).unwrap();
+        let f_merge = FoldAir::build_trace(&sample_fold_merge_witness(&f_genesis, &f_linear)).unwrap();
+        sweep_all_cols(
+            &FoldAir,
+            f_genesis.trace,
+            &f_genesis.public_values,
+            &[0, 14, 87, 174, 261, FOLD_HEIGHT - 1],
+        );
+        sweep_all_cols(
+            &FoldAir,
+            f_linear.trace,
+            &f_linear.public_values,
+            &[0, 14, 87, 174, 261, FOLD_HEIGHT - 1],
+        );
+        sweep_all_cols(
+            &FoldAir,
+            f_merge.trace,
+            &f_merge.public_values,
+            &[0, 14, 87, 174, 261, FOLD_HEIGHT - 1],
+        );
+    }
+
+    fn sample_fold_genesis_witness() -> FoldWitness {
+        FoldWitness {
+            asset_id: mk_digest(400),
+            fold_vk_root: mk_digest(401),
+            cap: 20_000_000_000,
+            child0: None,
+            child1: None,
+            step: FoldStepWitness {
+                step_kind: STEP_TAG_MINT,
+                step_vk_digest: mk_digest(402),
+                step_opret_root: mk_digest(403),
+                step_transcript_digest: mk_digest(404),
+                step_minted: 6_000_000_000,
+                step_burned: 0,
+            },
+        }
+    }
+
+    fn sample_fold_linear_witness(parent: &FoldInstance) -> FoldWitness {
+        FoldWitness {
+            asset_id: mk_digest(400),
+            fold_vk_root: mk_digest(401),
+            cap: 20_000_000_000,
+            child0: Some(FoldChildWitness {
+                vk_digest: mk_digest(401),
+                claim_digest: parent.pcd_claim_digest,
+                transcript_digest: mk_digest(405),
+                depth: parent.cur_depth,
+                total_minted: parent.total_minted,
+                total_burned: parent.total_burned,
+            }),
+            child1: None,
+            step: FoldStepWitness {
+                step_kind: STEP_TAG_TRANSFER,
+                step_vk_digest: mk_digest(406),
+                step_opret_root: mk_digest(407),
+                step_transcript_digest: mk_digest(408),
+                step_minted: 0,
+                step_burned: 500_000_000,
+            },
+        }
+    }
+
+    fn sample_fold_merge_witness(c0: &FoldInstance, c1: &FoldInstance) -> FoldWitness {
+        FoldWitness {
+            asset_id: mk_digest(400),
+            fold_vk_root: mk_digest(401),
+            cap: 20_000_000_000,
+            child0: Some(FoldChildWitness {
+                vk_digest: mk_digest(401),
+                claim_digest: c0.pcd_claim_digest,
+                transcript_digest: mk_digest(409),
+                depth: c0.cur_depth,
+                total_minted: c0.total_minted,
+                total_burned: c0.total_burned,
+            }),
+            child1: Some(FoldChildWitness {
+                vk_digest: mk_digest(401),
+                claim_digest: c1.pcd_claim_digest,
+                transcript_digest: mk_digest(410),
+                depth: c1.cur_depth,
+                total_minted: c1.total_minted,
+                total_burned: c1.total_burned,
+            }),
+            step: FoldStepWitness {
+                step_kind: STEP_TAG_POLICY,
+                step_vk_digest: mk_digest(411),
+                step_opret_root: mk_digest(412),
+                step_transcript_digest: mk_digest(413),
+                step_minted: 0,
+                step_burned: 1_000_000_000,
+            },
+        }
+    }
+
+    #[test]
+    fn fold_air_0_1_2_child_positive_and_negative_attacks() {
+        let g = FoldAir::build_trace(&sample_fold_genesis_witness()).expect("0-child genesis");
+        assert_eq!(g.cur_depth, 1);
+        assert_eq!(g.total_minted, 6_000_000_000);
+        assert_eq!(g.total_burned, 0);
+        let rep0 = verify_step_air(&FoldAir, &g.trace, &g.public_values).expect("0-child passes");
+        assert!(rep0.logup_challenge_balanced);
+
+        let l = FoldAir::build_trace(&sample_fold_linear_witness(&g)).expect("1-child linear hop");
+        assert_eq!(l.cur_depth, 2);
+        assert_eq!(l.total_minted, 6_000_000_000);
+        assert_eq!(l.total_burned, 500_000_000);
+        verify_step_air(&FoldAir, &l.trace, &l.public_values).expect("1-child passes");
+
+        let m = FoldAir::build_trace(&sample_fold_merge_witness(&g, &l)).expect("2-child merge");
+        assert_eq!(m.cur_depth, 3); // max(1, 2) + 1 = 3
+        assert_eq!(m.total_minted, 12_000_000_000);
+        assert_eq!(m.total_burned, 1_500_000_000);
+        verify_step_air(&FoldAir, &m.trace, &m.public_values).expect("2-child passes");
+
+        // Duplicate child claim double-fold rejected by builder!
+        let dup = sample_fold_merge_witness(&g, &g);
+        assert!(FoldAir::build_trace(&dup).is_err());
+
+        // Canonical ordering violation (child0=None, child1=Some) rejected!
+        let mut bad_order = sample_fold_linear_witness(&g);
+        bad_order.child1 = bad_order.child0.take();
+        assert!(FoldAir::build_trace(&bad_order).is_err());
+
+        // Cap overflow across merge rejected!
+        let mut over_cap = sample_fold_merge_witness(&g, &l);
+        over_cap.cap = 11_999_999_999;
+        assert!(FoldAir::build_trace(&over_cap).is_err());
+
+        // Inactive slot non-zeroing rejected by AIR constraints!
+        let mut bad_inactive = g.trace.clone();
+        for row in 0..fold::FOLD_ACTIVE_ROWS {
+            bad_inactive.set(row, fold::FOLD_COL_CHILD0_CLAIM_DIGEST, Kb::ONE);
+        }
+        assert!(verify_step_air(&FoldAir, &bad_inactive, &g.public_values).is_err());
+
+        // Non-monotonic depth rejected by AIR constraints!
+        let mut bad_pub_depth = l.public_values.clone();
+        bad_pub_depth[fold::FOLD_PUB_CUR_DEPTH] = Kb::ONE; // claim depth=1 instead of 2
+        assert!(verify_step_air(&FoldAir, &l.trace, &bad_pub_depth).is_err());
     }
 }

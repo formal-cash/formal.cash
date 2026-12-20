@@ -11,9 +11,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fc_boundary::{
-    CoinKind, Hash32, HashCall, MerkleEntry, Seal, ZcashOutpoint, ZcashOutput, ZcashOutputKind,
-    build_merkle_proof, encode_bytes, encode_hash32_list, eval_hash_call, extract_unique_opret,
-    is_sorted_unique, merkle_map_root, pure_hash, u64_le, verify_merkle_proof,
+    CoinKind, Hash32, HashCall, KOALABEAR_P, KoalaRoot, MerkleEntry, Seal, ZcashOutpoint,
+    ZcashOutput, ZcashOutputKind, build_merkle_proof, encode_bytes, encode_hash32_list,
+    eval_hash_call, extract_unique_opret, is_sorted_unique, merkle_map_root, pack_koala_root,
+    pure_hash, u64_le, unpack_koala_root, valid_carrier_output, verify_merkle_proof,
 };
 
 pub mod quarantine;
@@ -87,6 +88,8 @@ pub enum CsvError {
         asset_id: Hash32,
     },
     BlankTransitionUnsupportedPolicy,
+    InvalidFoldedPcdClaim,
+    FoldedPcdProofFailed(String),
 }
 
 // ============================================================================
@@ -1145,6 +1148,139 @@ impl ConsignmentBuilder {
             steps: self.steps,
         }
     }
+}
+
+// ============================================================================
+// Constant-Size Folded PQ-PCD Consignments (Phase 5.4 — Zero Ancestor Replay)
+// ============================================================================
+
+#[inline]
+fn u64_to_u16_words(val: u64) -> [u32; 4] {
+    [
+        (val & 0xffff) as u32,
+        ((val >> 16) & 0xffff) as u32,
+        ((val >> 32) & 0xffff) as u32,
+        ((val >> 48) & 0xffff) as u32,
+    ]
+}
+
+/// Constant-size recursive PQ-PCD claim matching `FoldAir`'s 48 KoalaBear public inputs
+/// (`[asset_id(8), cur_opret_root(8), pcd_claim_digest(8), fold_vk_root(8),
+///   cur_depth(4), total_minted(4), total_burned(4), cap(4)]`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FoldedPcdClaim {
+    pub asset_id_limbs: [u32; 8],
+    pub cur_opret_root: [u32; 8],
+    pub pcd_claim_digest: [u32; 8],
+    pub fold_vk_root: [u32; 8],
+    pub cur_depth: u64,
+    pub total_minted: u64,
+    pub total_burned: u64,
+    pub cap: u64,
+    pub opret_bytes: Hash32,
+}
+
+impl FoldedPcdClaim {
+    /// Encode this claim into the exact 48 KoalaBear public input words expected by `FoldAir`.
+    pub fn to_public_input_words(&self) -> [u32; 48] {
+        let mut out = [0u32; 48];
+        out[0..8].copy_from_slice(&self.asset_id_limbs);
+        out[8..16].copy_from_slice(&self.cur_opret_root);
+        out[16..24].copy_from_slice(&self.pcd_claim_digest);
+        out[24..32].copy_from_slice(&self.fold_vk_root);
+        out[32..36].copy_from_slice(&u64_to_u16_words(self.cur_depth));
+        out[36..40].copy_from_slice(&u64_to_u16_words(self.total_minted));
+        out[40..44].copy_from_slice(&u64_to_u16_words(self.total_burned));
+        out[44..48].copy_from_slice(&u64_to_u16_words(self.cap));
+        out
+    }
+
+    /// Validate canonical KoalaBear field bounds, depth monotonicity (`>= 1`), cap invariant,
+    /// and exact `OP_RETURN` 32-byte Poseidon2 root packing bijection.
+    pub fn validate_fields(&self) -> Result<(), CsvError> {
+        if self.cur_depth == 0 || self.total_minted > self.cap {
+            return Err(CsvError::InvalidFoldedPcdClaim);
+        }
+        for digest in [
+            &self.asset_id_limbs,
+            &self.cur_opret_root,
+            &self.pcd_claim_digest,
+            &self.fold_vk_root,
+        ] {
+            if digest.iter().any(|&w| w >= KOALABEAR_P) {
+                return Err(CsvError::InvalidFoldedPcdClaim);
+            }
+        }
+        let root = KoalaRoot {
+            limbs: self.cur_opret_root,
+        };
+        let packed = pack_koala_root(&root).ok_or(CsvError::InvalidFoldedPcdClaim)?;
+        if packed != self.opret_bytes || unpack_koala_root(&self.opret_bytes) != Some(root) {
+            return Err(CsvError::OpretCommitmentMismatch);
+        }
+        Ok(())
+    }
+}
+
+/// Constant-size folded CSV consignment:
+/// - `claim`: constant-size `FoldAir` public claim (hides all intermediate hops),
+/// - `final_anchor`: final Zcash NU8 v7 PQ Bonsai `OP_RETURN` anchor tx,
+/// - `folded_whir_proof_bytes`: opaque constant-size `FoldAir` WHIR proof bytes.
+///
+/// Zero transparent ancestor replay!
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FoldedConsignment {
+    pub claim: FoldedPcdClaim,
+    pub final_anchor: ZcashV7Tx,
+    pub folded_whir_proof_bytes: Vec<u8>,
+}
+
+/// Verify a constant-size `FoldedConsignment` without replaying any historical ancestors.
+///
+/// Takes a pluggable `verify_pcd: Fn(&FoldedPcdClaim, &[u8]) -> Result<(), String>` callback
+/// (e.g. `fc_pcd::verify_folded_pcd_proof`) so `fc-csv` remains zero-external-dep.
+pub fn verify_folded_consignment<F>(
+    consignment: &FoldedConsignment,
+    verify_pcd: F,
+) -> Result<(), CsvError>
+where
+    F: Fn(&FoldedPcdClaim, &[u8]) -> Result<(), String>,
+{
+    consignment.claim.validate_fields()?;
+
+    if consignment.final_anchor.inputs.is_empty() {
+        return Err(CsvError::EmptyInputs);
+    }
+    if consignment
+        .final_anchor
+        .inputs
+        .iter()
+        .any(|(_, ck)| *ck != CoinKind::PqBonsai)
+    {
+        return Err(CsvError::LegacyEcdsaCarrier);
+    }
+    if consignment
+        .final_anchor
+        .outputs
+        .iter()
+        .any(|o| !valid_carrier_output(o) && !matches!(o.kind, ZcashOutputKind::OpReturn { .. }))
+    {
+        return Err(CsvError::LegacyEcdsaCarrier);
+    }
+
+    let extracted_opret = consignment.final_anchor.validate_witness_tx()?;
+    if extracted_opret != consignment.claim.opret_bytes {
+        return Err(CsvError::OpretCommitmentMismatch);
+    }
+
+    if consignment.folded_whir_proof_bytes.is_empty() {
+        return Err(CsvError::FoldedPcdProofFailed(
+            "folded_whir_proof_bytes is empty".into(),
+        ));
+    }
+
+    verify_pcd(&consignment.claim, &consignment.folded_whir_proof_bytes)
+        .map_err(CsvError::FoldedPcdProofFailed)
 }
 
 // ============================================================================
@@ -2297,6 +2433,90 @@ mod tests {
         assert_eq!(
             validate_transition(&env, &genesis_id, &asset_id, &tx),
             Ok(digest)
+        );
+    }
+
+    #[test]
+    fn folded_consignment_verification_positive_and_negative() {
+        let cur_opret_root = [101u32, 202, 303, 404, 505, 606, 707, 808];
+        let opret_bytes = pack_koala_root(&KoalaRoot {
+            limbs: cur_opret_root,
+        })
+        .expect("canonical root");
+        let claim = FoldedPcdClaim {
+            asset_id_limbs: [1, 2, 3, 4, 5, 6, 7, 8],
+            cur_opret_root,
+            pcd_claim_digest: [11, 12, 13, 14, 15, 16, 17, 18],
+            fold_vk_root: [21, 22, 23, 24, 25, 26, 27, 28],
+            cur_depth: 8,
+            total_minted: 6_000_000_000,
+            total_burned: 500_000_000,
+            cap: 10_000_000_000,
+            opret_bytes,
+        };
+        let carrier_op = ZcashOutpoint {
+            txid: tag_hash(0x55, 1),
+            vout: 0,
+        };
+        let final_anchor = ZcashV7Tx {
+            txid: tag_hash(0x56, 1),
+            inputs: vec![(carrier_op, CoinKind::PqBonsai)],
+            outputs: vec![
+                ZcashOutput {
+                    vout: 0,
+                    kind: ZcashOutputKind::Transparent {
+                        coin_kind: CoinKind::PqBonsai,
+                        value_zat: 100_000,
+                    },
+                },
+                ZcashOutput {
+                    vout: 1,
+                    kind: ZcashOutputKind::OpReturn {
+                        data: opret_bytes.to_vec(),
+                    },
+                },
+            ],
+            opret: Some(opret_bytes),
+            expiry_height: 2000,
+            height: 1500,
+        };
+        let consignment = FoldedConsignment {
+            claim,
+            final_anchor,
+            folded_whir_proof_bytes: vec![0xAA, 0xBB, 0xCC],
+        };
+
+        // Honest pass with stubbed verifier
+        assert_eq!(verify_folded_consignment(&consignment, |_, _| Ok(())), Ok(()));
+
+        // 1. Legacy ECDSA carrier rejected
+        let mut legacy = consignment.clone();
+        legacy.final_anchor.inputs[0].1 = CoinKind::LegacyEcdsa;
+        assert_eq!(
+            verify_folded_consignment(&legacy, |_, _| Ok(())),
+            Err(CsvError::LegacyEcdsaCarrier)
+        );
+
+        // 2. Wrong OP_RETURN rejected
+        let mut wrong_opret = consignment.clone();
+        wrong_opret.final_anchor.opret = Some([0xFF; 32]);
+        assert_eq!(
+            verify_folded_consignment(&wrong_opret, |_, _| Ok(())),
+            Err(CsvError::InvalidWitnessOpret)
+        );
+
+        // 3. Cap overflow rejected
+        let mut over_cap = consignment.clone();
+        over_cap.claim.total_minted = over_cap.claim.cap + 1;
+        assert_eq!(
+            verify_folded_consignment(&over_cap, |_, _| Ok(())),
+            Err(CsvError::InvalidFoldedPcdClaim)
+        );
+
+        // 4. Pluggable PCD verifier failure propagated
+        assert_eq!(
+            verify_folded_consignment(&consignment, |_, _| Err("bad whir proof".into())),
+            Err(CsvError::FoldedPcdProofFailed("bad whir proof".into()))
         );
     }
 }

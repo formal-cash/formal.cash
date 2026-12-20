@@ -179,9 +179,49 @@ def main() -> None:
                     f"{res.stderr.strip()}"
                 )
 
+            # Fresh-process folded 8-hop merged DAG proof + tampering checks (Phase 5.3/5.4)
+            dag8_file = tmpdir / "fold_dag8.bin"
+            run(str(fc_pcd_bin), "fold-prove", "--mode", "dag8", "--out", str(dag8_file))
+            run(str(fc_pcd_bin), "fold-verify", "--in", str(dag8_file))
+
+            fold_tamper_dir = tmpdir / "fold_tampers"
+            run(
+                str(fc_pcd_bin),
+                "fold-emit-tampers",
+                "--in",
+                str(dag8_file),
+                "--out-dir",
+                str(fold_tamper_dir),
+            )
+            fold_tamper_files = [
+                "fold_tamper_1_corrupt_proof.bin",
+                "fold_tamper_2_swap_claim_digest.bin",
+                "fold_tamper_3_swap_opret_root.bin",
+                "fold_tamper_4_legacy_ecdsa_carrier.bin",
+            ]
+            for tf in fold_tamper_files:
+                tpath = fold_tamper_dir / tf
+                res = subprocess.run(
+                    [str(fc_pcd_bin), "fold-verify", "--in", str(tpath)],
+                    cwd=ROOT,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                if res.returncode == 0:
+                    sys.stderr.write(
+                        f"[prove] SOUNDNESS FAILURE: tampered folded bundle {tf} unexpectedly VERIFIED!\n"
+                    )
+                    sys.exit(1)
+                print(
+                    f"[prove] Fresh-process folded tamper check REJECTED as expected: {tf} -> "
+                    f"{res.stderr.strip()}"
+                )
+
             print(
-                f"[prove] All {len(honest_kinds)}/5 fresh-process honest proofs VERIFIED and "
-                f"{len(tamper_files)}/5 tampered bundles REJECTED (profile={profile})."
+                f"[prove] All {len(honest_kinds)}/5 fresh-process honest proofs + 8-hop merged DAG "
+                f"VERIFIED and {len(tamper_files) + len(fold_tamper_files)}/{len(tamper_files) + len(fold_tamper_files)} "
+                f"tampered bundles REJECTED (profile={profile})."
             )
     elif args.tier == "zcash":
         run("cargo", "test", "--profile", profile, "-p", "fc-zcash")

@@ -15,6 +15,7 @@ parallel = [
 [dependencies]
 fc-air = { path = "../fc-air" }
 fc-boundary = { path = "../fc-boundary" }
+fc-csv = { path = "../fc-csv" }
 fc-zcash = { path = "../fc-zcash" }
 p3-air = "0.9.0-rc.2"
 p3-batch-stark = "0.9.0-rc.2"

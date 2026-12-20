@@ -3,6 +3,10 @@
 //! - `fc-pcd verify --in <path>`
 //! - `fc-pcd emit-tampers --in <path> --out-dir <dir>`
 //! - `fc-pcd bench [--iters <N>] [--single <mint|transfer|policy>]`
+//! - `fc-pcd fold-prove --mode <dag8|linear2|linear8|linear32> --out <path>`
+//! - `fc-pcd fold-verify --in <path>`
+//! - `fc-pcd fold-emit-tampers --in <path> --out-dir <dir>`
+//! - `fc-pcd fold-bench [--single <linear2|linear8|linear32|dag8>]`
 
 #![forbid(unsafe_code)]
 
@@ -14,10 +18,13 @@ use std::time::Instant;
 
 use fc_boundary::encode_hex;
 use fc_pcd::{
-    ProofBundle, StepKind, build_shielded_flow_fixtures, prepared_circuit,
+    DagFoldBenchStats, FoldedPcdBundle, ProofBundle, StepKind, build_and_prove_linear_chain,
+    build_and_prove_merged_dag_8hop, build_shielded_flow_fixtures, prepared_circuit,
     prove_bundle_with_carrier, prove_sample_bundle, tamper_corrupt_whir_proof_bit,
-    tamper_legacy_ecdsa_carrier, tamper_swap_public_input, tamper_wrong_carrier_opret,
-    tamper_wrong_step_kind, verify_proof_bundle, verify_whir_only,
+    tamper_folded_corrupt_proof, tamper_folded_legacy_ecdsa_carrier,
+    tamper_folded_swap_claim_digest, tamper_folded_swap_opret_root, tamper_legacy_ecdsa_carrier,
+    tamper_swap_public_input, tamper_wrong_carrier_opret, tamper_wrong_step_kind,
+    verify_folded_bundle, verify_folded_pcd_proof, verify_proof_bundle, verify_whir_only,
 };
 
 fn usage() -> ! {
@@ -26,7 +33,11 @@ fn usage() -> ! {
          fc-pcd prove --kind <mint|transfer|burn|policy|policy-vesting|policy-htlc> --out <file>\n  \
          fc-pcd verify --in <file>\n  \
          fc-pcd emit-tampers --in <file> --out-dir <dir>\n  \
-         fc-pcd bench [--iters <N>] [--single <mint|transfer|policy>]"
+         fc-pcd bench [--iters <N>] [--single <mint|transfer|policy>]\n  \
+         fc-pcd fold-prove --mode <dag8|linear2|linear8|linear32> --out <file>\n  \
+         fc-pcd fold-verify --in <file>\n  \
+         fc-pcd fold-emit-tampers --in <file> --out-dir <dir>\n  \
+         fc-pcd fold-bench [--single <linear2|linear8|linear32|dag8>]"
     );
     exit(2);
 }
@@ -392,6 +403,298 @@ fn cmd_bench(args: &[String]) {
     }
 }
 
+fn run_fold_mode(mode: &str) -> Result<(FoldedPcdBundle, DagFoldBenchStats), String> {
+    match mode {
+        "linear2" => build_and_prove_linear_chain(2),
+        "linear8" => build_and_prove_linear_chain(8),
+        "linear32" => build_and_prove_linear_chain(32),
+        "dag8" => build_and_prove_merged_dag_8hop(),
+        other => Err(format!(
+            "unknown fold mode '{other}' (expected linear2|linear8|linear32|dag8)"
+        )),
+    }
+}
+
+fn cmd_fold_prove(args: &[String]) {
+    let mode = parse_flag(args, "--mode").unwrap_or_else(|| usage());
+    let out_path = parse_flag(args, "--out").unwrap_or_else(|| usage());
+
+    let (bundle, stats) = run_fold_mode(&mode).unwrap_or_else(|e| {
+        eprintln!("[fc-pcd fold-prove] ERROR: {e}");
+        exit(1);
+    });
+    let bytes = bundle.to_bytes().unwrap_or_else(|e| {
+        eprintln!("[fc-pcd fold-prove] encode ERROR: {e}");
+        exit(1);
+    });
+    if let Some(parent) = Path::new(&out_path).parent() {
+        if !parent.as_os_str().is_empty() {
+            let _ = fs::create_dir_all(parent);
+        }
+    }
+    fs::write(&out_path, &bytes).unwrap_or_else(|e| {
+        eprintln!("[fc-pcd fold-prove] write '{out_path}' ERROR: {e}");
+        exit(1);
+    });
+
+    println!(
+        "[fc-pcd fold-prove] OK mode={} hops={} depth={} whir_kb={:.2} bundle_kb={:.2} total_ms={:.2} whir_verify_ms={:.2} opret={} -> {}",
+        mode,
+        stats.total_hops,
+        stats.cur_depth,
+        stats.whir_proof_bytes as f64 / 1024.0,
+        bytes.len() as f64 / 1024.0,
+        stats.total_prove_ms,
+        stats.whir_verify_ms,
+        encode_hex(&bundle.opret_bytes),
+        out_path
+    );
+}
+
+fn cmd_fold_verify(args: &[String]) {
+    let in_path = parse_flag(args, "--in").unwrap_or_else(|| usage());
+    let raw = fs::read(&in_path).unwrap_or_else(|e| {
+        eprintln!("[fc-pcd fold-verify] read '{in_path}' ERROR: {e}");
+        exit(1);
+    });
+    let bundle = FoldedPcdBundle::from_bytes(&raw).unwrap_or_else(|e| {
+        eprintln!("[fc-pcd fold-verify] REJECTED (decode): {e:?}");
+        exit(1);
+    });
+    let rep = verify_folded_bundle(&bundle).unwrap_or_else(|e| {
+        eprintln!("[fc-pcd fold-verify] REJECTED: {e:?}");
+        exit(1);
+    });
+    // Also verify through fc-csv FoldedConsignment (zero ancestor replay!).
+    let consignment = bundle.to_folded_consignment(2_700_000).unwrap_or_else(|e| {
+        eprintln!("[fc-pcd fold-verify] REJECTED (consignment): {e:?}");
+        exit(1);
+    });
+    fc_csv::verify_folded_consignment(&consignment, verify_folded_pcd_proof).unwrap_or_else(|e| {
+        eprintln!("[fc-pcd fold-verify] REJECTED (fc_csv): {e:?}");
+        exit(1);
+    });
+
+    println!(
+        "[fc-pcd fold-verify] OK depth={} minted={} burned={} security_bits={:.2} whir_kb={:.2} verify_ms={:.2} opret={}",
+        rep.cur_depth,
+        rep.total_minted,
+        rep.total_burned,
+        rep.proven_security_bits,
+        rep.whir_proof_bytes as f64 / 1024.0,
+        rep.verify_ms,
+        encode_hex(&rep.opret_bytes),
+    );
+}
+
+fn cmd_fold_emit_tampers(args: &[String]) {
+    let in_path = parse_flag(args, "--in").unwrap_or_else(|| usage());
+    let out_dir = PathBuf::from(parse_flag(args, "--out-dir").unwrap_or_else(|| usage()));
+    fs::create_dir_all(&out_dir).unwrap_or_else(|e| {
+        eprintln!("[fc-pcd fold-emit-tampers] mkdir ERROR: {e}");
+        exit(1);
+    });
+    let raw = fs::read(&in_path).unwrap_or_else(|e| {
+        eprintln!("[fc-pcd fold-emit-tampers] read ERROR: {e}");
+        exit(1);
+    });
+    let bundle = FoldedPcdBundle::from_bytes(&raw).unwrap_or_else(|e| {
+        eprintln!("[fc-pcd fold-emit-tampers] decode ERROR: {e:?}");
+        exit(1);
+    });
+
+    let cases: [(&str, FoldedPcdBundle); 4] = [
+        (
+            "fold_tamper_1_corrupt_proof.bin",
+            tamper_folded_corrupt_proof(&bundle),
+        ),
+        (
+            "fold_tamper_2_swap_claim_digest.bin",
+            tamper_folded_swap_claim_digest(&bundle),
+        ),
+        (
+            "fold_tamper_3_swap_opret_root.bin",
+            tamper_folded_swap_opret_root(&bundle),
+        ),
+        (
+            "fold_tamper_4_legacy_ecdsa_carrier.bin",
+            tamper_folded_legacy_ecdsa_carrier(&bundle),
+        ),
+    ];
+
+    for (fname, tampered) in &cases {
+        let p = out_dir.join(fname);
+        let b = tampered.to_bytes().expect("serialize tampered FoldedPcdBundle");
+        fs::write(&p, b).expect("write tampered FoldedPcdBundle");
+        println!("[fc-pcd fold-emit-tampers] wrote {}", p.display());
+    }
+}
+
+fn spawn_measured_fold_single(
+    exe: &Path,
+    mode: &str,
+    threads: Option<usize>,
+) -> (DagFoldBenchStats, Option<f64>) {
+    let time_bin = Path::new("/usr/bin/time");
+    let use_time_l = cfg!(target_os = "macos") && time_bin.exists();
+
+    let mut cmd = if use_time_l {
+        let mut c = Command::new(time_bin);
+        c.arg("-l").arg(exe);
+        c
+    } else {
+        Command::new(exe)
+    };
+    cmd.arg("fold-bench").arg("--single").arg(mode);
+    if let Some(t) = threads {
+        cmd.env("RAYON_NUM_THREADS", t.to_string());
+    } else {
+        cmd.env_remove("RAYON_NUM_THREADS");
+    }
+
+    let out = cmd.output().unwrap_or_else(|e| {
+        eprintln!("[fc-pcd fold-bench] failed to spawn child benchmark: {e}");
+        exit(1);
+    });
+    if !out.status.success() {
+        eprintln!(
+            "[fc-pcd fold-bench] child failed:\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        exit(1);
+    }
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let peak_ram_mb = parse_time_l_maxrss_mb(&stderr);
+
+    for line in stdout.lines() {
+        if let Some(rest) = line.strip_prefix("FOLD_BENCH_RESULT ") {
+            let mut total_hops = 0usize;
+            let mut cur_depth = 0u64;
+            let mut total_minted = 0u64;
+            let mut total_burned = 0u64;
+            let mut total_prove_ms = 0.0;
+            let mut avg_hop_prove_ms = 0.0;
+            let mut final_fold_prove_ms = 0.0;
+            let mut whir_proof_bytes = 0usize;
+            let mut bundle_bytes = 0usize;
+            let mut whir_verify_ms = 0.0;
+            let mut full_verify_ms = 0.0;
+            let mut proven_security_bits = 0.0;
+            for kv in rest.split_whitespace() {
+                if let Some((k, v)) = kv.split_once('=') {
+                    match k {
+                        "hops" => total_hops = v.parse().unwrap_or(0),
+                        "depth" => cur_depth = v.parse().unwrap_or(0),
+                        "minted" => total_minted = v.parse().unwrap_or(0),
+                        "burned" => total_burned = v.parse().unwrap_or(0),
+                        "total_prove_ms" => total_prove_ms = v.parse().unwrap_or(0.0),
+                        "avg_hop_ms" => avg_hop_prove_ms = v.parse().unwrap_or(0.0),
+                        "final_fold_ms" => final_fold_prove_ms = v.parse().unwrap_or(0.0),
+                        "whir_bytes" => whir_proof_bytes = v.parse().unwrap_or(0),
+                        "bundle_bytes" => bundle_bytes = v.parse().unwrap_or(0),
+                        "whir_verify_ms" => whir_verify_ms = v.parse().unwrap_or(0.0),
+                        "full_verify_ms" => full_verify_ms = v.parse().unwrap_or(0.0),
+                        "security_bits" => proven_security_bits = v.parse().unwrap_or(0.0),
+                        _ => {}
+                    }
+                }
+            }
+            return (
+                DagFoldBenchStats {
+                    label: mode.to_string(),
+                    total_hops,
+                    cur_depth,
+                    total_minted,
+                    total_burned,
+                    total_prove_ms,
+                    avg_hop_prove_ms,
+                    final_fold_prove_ms,
+                    whir_proof_bytes,
+                    bundle_bytes,
+                    whir_verify_ms,
+                    full_verify_ms,
+                    proven_security_bits,
+                },
+                peak_ram_mb,
+            );
+        }
+    }
+
+    eprintln!("[fc-pcd fold-bench] missing FOLD_BENCH_RESULT in child output:\n{stdout}");
+    exit(1);
+}
+
+fn cmd_fold_bench(args: &[String]) {
+    if let Some(mode) = parse_flag(args, "--single") {
+        let (_bundle, s) = run_fold_mode(&mode).unwrap_or_else(|e| {
+            eprintln!("[fc-pcd fold-bench] ERROR: {e}");
+            exit(1);
+        });
+        println!(
+            "FOLD_BENCH_RESULT mode={} hops={} depth={} minted={} burned={} total_prove_ms={:.3} avg_hop_ms={:.3} final_fold_ms={:.3} whir_bytes={} bundle_bytes={} whir_verify_ms={:.3} full_verify_ms={:.3} security_bits={:.2}",
+            mode,
+            s.total_hops,
+            s.cur_depth,
+            s.total_minted,
+            s.total_burned,
+            s.total_prove_ms,
+            s.avg_hop_prove_ms,
+            s.final_fold_prove_ms,
+            s.whir_proof_bytes,
+            s.bundle_bytes,
+            s.whir_verify_ms,
+            s.full_verify_ms,
+            s.proven_security_bits,
+        );
+        return;
+    }
+
+    let exe = env::current_exe().expect("locate current fc-pcd executable");
+    let mc_threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+
+    println!(
+        "=== fc-pcd Recursive FoldAir DAG Benchmark (120-bit KoalaBear Poseidon2-16 WHIR, mc_threads={mc_threads}) ==="
+    );
+    println!(
+        "| Topology | Hops (Depth) | Security | Total Prove 1c (ms) | Total Prove {mc_threads}c (ms) | Avg Hop {mc_threads}c (ms) | Peak RAM (MB) | WHIR Proof (KB) | Bundle+v7Tx (KB) | WHIR Verify (ms) | Full+v7 Verify (ms) |"
+    );
+    println!(
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"
+    );
+
+    for (label, mode) in [
+        ("Linear 2-hop", "linear2"),
+        ("Linear 8-hop", "linear8"),
+        ("Linear 32-hop", "linear32"),
+        ("Merged 8-hop DAG (2-to-1)", "dag8"),
+    ] {
+        let (m1, ram1) = spawn_measured_fold_single(&exe, mode, Some(1));
+        let (mmc, rammc) = spawn_measured_fold_single(&exe, mode, Some(mc_threads));
+        let peak_ram = rammc.or(ram1).unwrap_or(0.0);
+
+        println!(
+            "| `{}` | `{} ({})` | `{:.2} bits` | `{:.1} ms` | `{:.1} ms` | `{:.2} ms` | `{:.1} MB` | `{:.2} KB` | `{:.2} KB` | `{:.2} ms` | `{:.2} ms` |",
+            label,
+            mmc.total_hops,
+            mmc.cur_depth,
+            mmc.proven_security_bits,
+            m1.total_prove_ms,
+            mmc.total_prove_ms,
+            mmc.avg_hop_prove_ms,
+            peak_ram,
+            mmc.whir_proof_bytes as f64 / 1024.0,
+            mmc.bundle_bytes as f64 / 1024.0,
+            mmc.whir_verify_ms,
+            mmc.full_verify_ms,
+        );
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
@@ -402,6 +705,10 @@ fn main() {
         "verify" => cmd_verify(&args[2..]),
         "emit-tampers" => cmd_emit_tampers(&args[2..]),
         "bench" => cmd_bench(&args[2..]),
+        "fold-prove" => cmd_fold_prove(&args[2..]),
+        "fold-verify" => cmd_fold_verify(&args[2..]),
+        "fold-emit-tampers" => cmd_fold_emit_tampers(&args[2..]),
+        "fold-bench" => cmd_fold_bench(&args[2..]),
         _ => usage(),
     }
 }

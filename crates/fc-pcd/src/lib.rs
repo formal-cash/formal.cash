@@ -10,16 +10,23 @@ pub mod whir_pcs;
 
 pub use air_adapter::{
     BUS_RANGE_U8, FcBatchAir, FcStarkConfig, PreparedCircuit, RangeU16DecompAir, StepKind,
-    build_range_u16_decomp_trace, kb_to_val, make_fc_whir_stark_config, prepared_circuit,
-    prove_step_whir, prove_step_whir_raw_matrices, trace_to_rmm, val_to_kb, verify_step_whir,
+    build_range_u16_decomp_trace, compute_whir_transcript_digest,
+    compute_whir_transcript_digest_from_bytes, fold_vk_root, fold_vk_root_words, kb_to_val,
+    make_fc_whir_stark_config, prepared_circuit, prove_step_whir, prove_step_whir_raw_matrices,
+    step_vk_digest, trace_to_rmm, val_to_kb, verify_step_whir,
 };
 pub use bundle::{
-    BundleVerifyError, BundleVerifyReport, MAX_PROOF_BUNDLE_BYTES, PROOF_BUNDLE_MAGIC,
-    PROOF_BUNDLE_VERSION, PUB_OPRET_ROOT_OFFSET, ProofBundle, ShieldedFlowFixtures,
-    build_bonsai_carrier_tx, build_shielded_flow_fixtures, prove_bundle_with_carrier,
-    prove_sample_bundle, tamper_corrupt_whir_proof_bit, tamper_legacy_ecdsa_carrier,
+    BundleVerifyError, BundleVerifyReport, DagFoldBenchStats, FOLDED_BUNDLE_MAGIC,
+    FOLDED_BUNDLE_VERSION, FoldStepInput, FoldStepTiming, FoldedBundleVerifyReport,
+    FoldedPcdBundle, MAX_PROOF_BUNDLE_BYTES, PROOF_BUNDLE_MAGIC, PROOF_BUNDLE_VERSION,
+    PUB_OPRET_ROOT_OFFSET, ProofBundle, ShieldedFlowFixtures, build_and_prove_linear_chain,
+    build_and_prove_merged_dag_8hop, build_bonsai_carrier_tx, build_shielded_flow_fixtures,
+    fold_pcd_step, prove_bundle_with_carrier, prove_sample_bundle, tamper_corrupt_whir_proof_bit,
+    tamper_folded_corrupt_proof, tamper_folded_legacy_ecdsa_carrier,
+    tamper_folded_swap_claim_digest, tamper_folded_swap_opret_root, tamper_legacy_ecdsa_carrier,
     tamper_swap_public_input, tamper_wrong_carrier_opret, tamper_wrong_step_kind,
-    verify_proof_bundle, verify_whir_only,
+    verify_folded_bundle, verify_folded_pcd_proof, verify_folded_whir_only, verify_proof_bundle,
+    verify_whir_only,
 };
 pub use whir_pcs::{
     Challenge, FC_TRANSCRIPT_DOMAIN_TAG, P2Challenger, P2Commitment, P2Digest, P2Perm,
@@ -58,7 +65,12 @@ mod tests {
     #[test]
     fn whir_security_params_exceed_120_bit_pq_target() {
         let params = WhirSecurityParams::pq_120();
-        for kind in [StepKind::Mint, StepKind::Transfer, StepKind::Policy] {
+        for kind in [
+            StepKind::Mint,
+            StepKind::Transfer,
+            StepKind::Policy,
+            StepKind::Fold,
+        ] {
             let max_cols = kind.main_width() + 200;
             let bits = params.proven_security_bits(kind.log_height(), max_cols);
             assert!(
@@ -237,5 +249,70 @@ mod tests {
                 "Verifier MUST cryptographically reject forged u16 >= 65536 LogUp proof!"
             );
         }
+    }
+
+    #[test]
+    fn folded_8hop_merged_dag_end_to_end_and_fc_csv_consignment_and_tamper_suite() {
+        let (bundle, stats) =
+            build_and_prove_merged_dag_8hop().expect("8-hop merged DAG folding must succeed");
+        assert_eq!(stats.total_hops, 8);
+        assert_eq!(stats.cur_depth, 4);
+        assert_eq!(stats.total_minted, 18_000_000_000);
+        assert_eq!(stats.total_burned, 2_000_000_000);
+        assert!(stats.proven_security_bits >= 120.0);
+
+        // Zero intermediate hop leakage: constant-size 48-word public claim + single FoldAir proof!
+        assert_eq!(bundle.public_inputs.len(), fc_air::FOLD_NUM_PUBLIC);
+
+        // Roundtrip serialization + full Zcash NU8 v7 PQ Bonsai + FoldAir WHIR verification
+        let encoded = bundle.to_bytes().unwrap();
+        let decoded = FoldedPcdBundle::from_bytes(&encoded).unwrap();
+        let rep = verify_folded_bundle(&decoded).expect("8-hop folded bundle must verify");
+        assert_eq!(rep.cur_depth, 4);
+        assert_eq!(rep.total_minted, 18_000_000_000);
+        assert_eq!(rep.total_burned, 2_000_000_000);
+
+        // Also prove a 2-hop linear chain and confirm constant proof size independent of hop count!
+        let (lin2, lin2_stats) = build_and_prove_linear_chain(2).expect("2-hop linear chain");
+        assert_eq!(lin2_stats.cur_depth, 2);
+        // FoldAir proof size is constant (~same size for 2-hop linear vs 8-hop merged DAG).
+        assert_eq!(lin2.public_inputs.len(), bundle.public_inputs.len());
+        let size_diff = lin2.fold_whir_proof_bytes.len().abs_diff(bundle.fold_whir_proof_bytes.len());
+        assert!(
+            size_diff < 16_384,
+            "Folded WHIR proof size should be constant across DAG topologies (diff={size_diff}B)"
+        );
+
+        // Task 5.4: End-to-end integration with fc-csv FoldedConsignment (zero ancestor replay!)
+        let consignment = decoded
+            .to_folded_consignment(2_800_000)
+            .expect("convert FoldedPcdBundle to fc_csv::FoldedConsignment");
+        fc_csv::verify_folded_consignment(&consignment, verify_folded_pcd_proof)
+            .expect("fc_csv::verify_folded_consignment must pass with fc_pcd::verify_folded_pcd_proof");
+
+        // Negative tampering tests on FoldedPcdBundle:
+        // 1. Corrupted FoldAir WHIR proof bit
+        let bad_proof = tamper_folded_corrupt_proof(&decoded);
+        assert!(verify_folded_bundle(&bad_proof).is_err());
+
+        // 2. Swapped pcd_claim_digest
+        let bad_claim = tamper_folded_swap_claim_digest(&decoded);
+        assert!(verify_folded_bundle(&bad_claim).is_err());
+
+        // 3. Swapped cur_opret_root (even with re-signed matching PQ Bonsai carrier!)
+        let bad_opret = tamper_folded_swap_opret_root(&decoded);
+        assert!(verify_folded_bundle(&bad_opret).is_err());
+
+        // 4. Legacy ECDSA carrier attached to valid FoldedPcdBundle
+        let bad_legacy = tamper_folded_legacy_ecdsa_carrier(&decoded);
+        assert!(matches!(
+            verify_folded_bundle(&bad_legacy),
+            Err(BundleVerifyError::LegacyEcdsaCarrierForbidden)
+        ));
+
+        // 5. Tampered fc_csv::FoldedConsignment must fail verify_folded_consignment
+        let mut bad_csv = consignment.clone();
+        bad_csv.claim.pcd_claim_digest[0] = (bad_csv.claim.pcd_claim_digest[0] + 1) % fc_boundary::KOALABEAR_P;
+        assert!(fc_csv::verify_folded_consignment(&bad_csv, verify_folded_pcd_proof).is_err());
     }
 }

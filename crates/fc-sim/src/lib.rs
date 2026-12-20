@@ -33,9 +33,9 @@ mod tests {
             "check-constraints had failures: {:?}",
             report.failures
         );
-        assert_eq!(report.positive_scenarios_passed, 14);
-        assert_eq!(report.opret_bindings_verified, 14);
-        assert!(report.negative_attacks_rejected >= 12);
+        assert_eq!(report.positive_scenarios_passed, 18);
+        assert_eq!(report.opret_bindings_verified, 18);
+        assert!(report.negative_attacks_rejected >= 18);
         assert!(report.total_range_u16_lookups > 0);
     }
 
@@ -50,8 +50,8 @@ mod tests {
         let inv_table = LogUpInvTable::build();
         let scenarios = build_positive_scenarios().expect("positive scenarios");
 
-        // Test one representative scenario per step AIR: TransferAir, MintAir, PolicyAir.
-        let selected_indices = [0usize, 5, 9];
+        // Test one representative scenario per step AIR: TransferAir, MintAir, PolicyAir, FoldAir.
+        let selected_indices = [0usize, 5, 9, 14];
         for &idx in &selected_indices {
             let scen = &scenarios[idx];
             let mut localized =

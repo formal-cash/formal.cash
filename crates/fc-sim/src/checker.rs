@@ -3,10 +3,11 @@
 //! single-row mutation verifier (`LocalizedScenarioVerifier`).
 
 use fc_air::{
-    AirBuilder, AirEvalError, AirEvalReport, BUS_RANGE_U16, Kb, MintAir, MintWitness, P, PolicyAir,
-    PolicyModeWitness, PolicyWitness, RANGE_U16_TABLE_SIZE, StepAir, TraceMatrix, TransferAir,
-    TransferInputNote, TransferOutputNote, TransferWitness, digest_to_opret_bytes,
-    opret_bytes_to_digest, poseidon2_htlc_preimage, verify_rows_with_prep,
+    AirBuilder, AirEvalError, AirEvalReport, BUS_RANGE_U16, FoldAir, FoldChildWitness,
+    FoldStepWitness, FoldWitness, Kb, MintAir, MintWitness, P, PolicyAir, PolicyModeWitness,
+    PolicyWitness, RANGE_U16_TABLE_SIZE, STEP_TAG_MINT, STEP_TAG_TRANSFER, StepAir, TraceMatrix,
+    TransferAir, TransferInputNote, TransferOutputNote, TransferWitness, digest_to_opret_bytes,
+    fold, opret_bytes_to_digest, poseidon2_htlc_preimage, verify_rows_with_prep,
     verify_step_air_with_prep,
 };
 use fc_boundary::{
@@ -86,6 +87,7 @@ pub fn verify_trace_and_pub_full(
         AirKind::Policy => {
             verify_step_air_with_prep(&PolicyAir, &preps.policy, trace, public_values)
         }
+        AirKind::Fold => verify_step_air_with_prep(&FoldAir, &preps.fold, trace, public_values),
     }
 }
 
@@ -106,6 +108,7 @@ pub fn verify_rows_for_kind(
         AirKind::Policy => {
             verify_rows_with_prep(&PolicyAir, &preps.policy, trace, public_values, rows)
         }
+        AirKind::Fold => verify_rows_with_prep(&FoldAir, &preps.fold, trace, public_values, rows),
     }
 }
 
@@ -225,6 +228,7 @@ fn collect_row_bus_sends(
         AirKind::Transfer => TransferAir.eval(&mut collector),
         AirKind::Mint => MintAir.eval(&mut collector),
         AirKind::Policy => PolicyAir.eval(&mut collector),
+        AirKind::Fold => FoldAir.eval(&mut collector),
     }
     if let Some(err) = collector.bus_err {
         return Err(err);
@@ -734,6 +738,147 @@ fn run_negative_soundness_suite(
             rejected += 1;
         } else {
             failures.push("PolicyAir constraints accepted forged early HTLC refund".into());
+        }
+    }
+
+    // 8. FoldAir duplicate child claim double-fold (builder + forged raw trace)
+    {
+        let dup_child = FoldChildWitness {
+            vk_digest: mk_digest(901),
+            claim_digest: mk_digest(902),
+            transcript_digest: mk_digest(903),
+            depth: 1,
+            total_minted: 1_000_000_000,
+            total_burned: 0,
+        };
+        let dup_w = FoldWitness {
+            asset_id: mk_digest(900),
+            fold_vk_root: mk_digest(901),
+            cap: 10_000_000_000,
+            child0: Some(dup_child.clone()),
+            child1: Some(dup_child),
+            step: FoldStepWitness {
+                step_kind: STEP_TAG_TRANSFER,
+                step_vk_digest: mk_digest(904),
+                step_opret_root: mk_digest(905),
+                step_transcript_digest: mk_digest(906),
+                step_minted: 0,
+                step_burned: 0,
+            },
+        };
+        if FoldAir::build_trace(&dup_w).is_err() {
+            rejected += 1;
+        } else {
+            failures.push("FoldAir::build_trace accepted duplicate child claim double-fold".into());
+        }
+
+        let merge_scen = scenarios
+            .iter()
+            .find(|s| s.name == "fold_2child_binary_merge")
+            .expect("fold_2child_binary_merge scenario");
+        let mut bad_dup_fold = merge_scen.trace.clone();
+        for row in 0..merge_scen.active_rows {
+            let r = bad_dup_fold.row_mut(row);
+            r.copy_within(
+                fold::FOLD_COL_CHILD0_CLAIM_DIGEST..fold::FOLD_COL_CHILD0_CLAIM_DIGEST + 8,
+                fold::FOLD_COL_CHILD1_CLAIM_DIGEST,
+            );
+            for j in 0..8 {
+                r[fold::FOLD_COL_CHILD_EQ + j] = Kb::ONE;
+                r[fold::FOLD_COL_CHILD_DIFF_INV + j] = Kb::ZERO;
+            }
+            r[fold::FOLD_COL_CHILD_NEQ_INV] = Kb::ONE;
+        }
+        if verify_trace_and_pub_full(preps, merge_scen.kind, &bad_dup_fold, &merge_scen.public_values)
+            .is_err()
+        {
+            rejected += 1;
+        } else {
+            failures.push("FoldAir constraints accepted duplicate child claim double-fold".into());
+        }
+    }
+
+    // 9. FoldAir inactive slot non-zeroing & canonical ordering attack
+    {
+        let linear_scen = scenarios
+            .iter()
+            .find(|s| s.name == "fold_1child_linear_hop")
+            .expect("fold_1child_linear_hop scenario");
+        let mut bad_inactive = linear_scen.trace.clone();
+        for row in 0..linear_scen.active_rows {
+            bad_inactive.set(row, fold::FOLD_COL_CHILD1_CLAIM_DIGEST, Kb::ONE);
+        }
+        if verify_trace_and_pub_full(preps, linear_scen.kind, &bad_inactive, &linear_scen.public_values)
+            .is_err()
+        {
+            rejected += 1;
+        } else {
+            failures.push("FoldAir constraints accepted non-zero inactive child1 slot".into());
+        }
+
+        // Canonical ordering violation (child0=None, child1=Some) rejected by builder
+        let bad_order = FoldWitness {
+            asset_id: mk_digest(910),
+            fold_vk_root: mk_digest(911),
+            cap: 10_000_000_000,
+            child0: None,
+            child1: Some(FoldChildWitness {
+                vk_digest: mk_digest(911),
+                claim_digest: mk_digest(912),
+                transcript_digest: mk_digest(913),
+                depth: 1,
+                total_minted: 1_000_000_000,
+                total_burned: 0,
+            }),
+            step: FoldStepWitness {
+                step_kind: STEP_TAG_MINT,
+                step_vk_digest: mk_digest(914),
+                step_opret_root: mk_digest(915),
+                step_transcript_digest: mk_digest(916),
+                step_minted: 1_000_000_000,
+                step_burned: 0,
+            },
+        };
+        if FoldAir::build_trace(&bad_order).is_err() {
+            rejected += 1;
+        } else {
+            failures.push("FoldAir::build_trace accepted non-canonical child1 without child0".into());
+        }
+    }
+
+    // 10. FoldAir depth non-monotonicity attack
+    {
+        let merge_scen = scenarios
+            .iter()
+            .find(|s| s.name == "fold_2child_binary_merge")
+            .expect("fold_2child_binary_merge scenario");
+        let mut bad_pub = merge_scen.public_values.clone();
+        bad_pub[fold::FOLD_PUB_CUR_DEPTH] = Kb::TWO; // claim cur_depth = 2 (not > child1_depth = 2!)
+        if verify_trace_and_pub_full(preps, merge_scen.kind, &merge_scen.trace, &bad_pub).is_err() {
+            rejected += 1;
+        } else {
+            failures.push("FoldAir constraints accepted non-monotonic cur_depth <= child_depth".into());
+        }
+    }
+
+    // 11. FoldAir cap overflow across merge (builder + forged modular -1 remaining_cap)
+    {
+        let cap_scen = scenarios
+            .iter()
+            .find(|s| s.name == "fold_2child_merge_to_cap")
+            .expect("fold_2child_merge_to_cap scenario");
+        let mut bad_cap_trace = cap_scen.trace.clone();
+        let mut bad_cap_pub = cap_scen.public_values.clone();
+        bad_cap_pub[fold::FOLD_PUB_TOTAL_MINTED] += Kb::ONE; // total_minted = cap + 1
+        for row in 0..cap_scen.active_rows {
+            let sm = bad_cap_trace.get(row, fold::FOLD_COL_STEP_MINTED);
+            bad_cap_trace.set(row, fold::FOLD_COL_STEP_MINTED, sm + Kb::ONE);
+            bad_cap_trace.set(row, fold::FOLD_COL_REMAINING_CAP, Kb::new(P - 1)); // modular -1!
+        }
+        if verify_trace_and_pub_full(preps, cap_scen.kind, &bad_cap_trace, &bad_cap_pub).is_err() {
+            rejected += 1;
+        } else {
+            failures.push("FoldAir constraints accepted cap overflow across merge".into());
         }
     }
 

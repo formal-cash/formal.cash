@@ -11,7 +11,7 @@
 
 use std::time::{Duration, Instant};
 
-use fc_air::{Kb, P};
+use fc_air::{Kb, P, fold};
 
 use crate::checker::{
     LocalizedScenarioVerifier, LogUpInvTable, verify_trace_and_pub_full,
@@ -103,6 +103,7 @@ pub struct FuzzReport {
     pub transfer_iters: usize,
     pub mint_iters: usize,
     pub policy_iters: usize,
+    pub fold_iters: usize,
     pub full_trace_crosschecks: usize,
     pub crosscheck_mismatches: usize,
     pub elapsed: Duration,
@@ -165,9 +166,18 @@ fn apply_public_input_mutation(
             "swapped_asset_id"
         }
         2 => {
-            // Swapped / tampered burn_limbs (Transfer/Policy 32..36) or cap_limbs (Mint 32..36)
-            if donor.public_values.len() >= 36 && donor.public_values[32..36] != honest.public_values[32..36] {
+            // Swapped / tampered burn_limbs (Transfer/Policy 32..36), cap_limbs (Mint 32..36),
+            // or Fold accounting limbs (32..48: cur_depth/total_minted/total_burned/cap).
+            if honest.kind == AirKind::Fold {
+                let idx = 32 + rng.gen_usize(16);
+                let op = rng.gen_usize(4);
+                work_pub[idx] = mutate_cell_value(rng, work_pub[idx], op);
+                "fold_accounting_or_depth_tamper"
+            } else if donor.public_values.len() >= 36
+                && donor.public_values[32..36] != honest.public_values[32..36]
+            {
                 work_pub[32..36].copy_from_slice(&donor.public_values[32..36]);
+                "swapped_burn_or_cap_limbs"
             } else {
                 // Inject either +1 or an out-of-range u16 value (>= 65536) into burn/cap limbs
                 let idx = 32 + rng.gen_usize(4);
@@ -176,26 +186,35 @@ fn apply_public_input_mutation(
                 } else {
                     work_pub[idx] = Kb::new(65_536 + (rng.gen_usize(100_000) as u32));
                 }
+                "swapped_burn_or_cap_limbs"
             }
-            "swapped_burn_or_cap_limbs"
         }
         3 => {
-            // Swapped in_seal0 / in_seal1 (or old_mint_seal / new_mint_seal) (16..24, 24..32)
-            if rng.next_u64() & 1 == 0 && honest.public_values[16..24] != honest.public_values[24..32] {
-                let mut tmp = [Kb::ZERO; 8];
-                tmp.copy_from_slice(&work_pub[16..24]);
-                work_pub.copy_within(24..32, 16);
-                work_pub[24..32].copy_from_slice(&tmp);
+            // Swapped in_seal0 / in_seal1 (or old_mint_seal / new_mint_seal, or Fold pcd_claim_digest) (16..24, 24..32)
+            if honest.kind == AirKind::Fold {
+                let idx = 16 + rng.gen_usize(8);
+                let op = rng.gen_usize(4);
+                work_pub[idx] = mutate_cell_value(rng, work_pub[idx], op);
+                "fold_pcd_claim_tamper"
             } else {
-                work_pub[16..24].copy_from_slice(&donor.public_values[16..24]);
-                if work_pub[16..24] == honest.public_values[16..24] {
-                    work_pub[16] = rng.gen_distinct_kb(work_pub[16]);
+                if rng.next_u64() & 1 == 0
+                    && honest.public_values[16..24] != honest.public_values[24..32]
+                {
+                    let mut tmp = [Kb::ZERO; 8];
+                    tmp.copy_from_slice(&work_pub[16..24]);
+                    work_pub.copy_within(24..32, 16);
+                    work_pub[24..32].copy_from_slice(&tmp);
+                } else {
+                    work_pub[16..24].copy_from_slice(&donor.public_values[16..24]);
+                    if work_pub[16..24] == honest.public_values[16..24] {
+                        work_pub[16] = rng.gen_distinct_kb(work_pub[16]);
+                    }
                 }
+                "swapped_in_seal"
             }
-            "swapped_in_seal"
         }
         4 => {
-            // Mode / block_height tamper on PolicyAir, or second seal tamper on Transfer/Mint
+            // Mode / block_height tamper on PolicyAir, fold_vk_root on FoldAir, or second seal tamper on Transfer/Mint
             if honest.kind == AirKind::Policy {
                 if rng.next_u64() & 1 == 0 {
                     // Toggle mode (0 <-> 1) or set non-boolean mode (2)
@@ -211,6 +230,11 @@ fn apply_public_input_mutation(
                     work_pub[idx] = mutate_cell_value(rng, work_pub[idx], op);
                 }
                 "policy_mode_or_height_tamper"
+            } else if honest.kind == AirKind::Fold {
+                let idx = 24 + rng.gen_usize(8);
+                let op = rng.gen_usize(4);
+                work_pub[idx] = mutate_cell_value(rng, work_pub[idx], op);
+                "fold_vk_root_tamper"
             } else {
                 work_pub[24..32].copy_from_slice(&donor.public_values[8..16]);
                 if work_pub[24..32] == honest.public_values[24..32] {
@@ -439,6 +463,72 @@ fn apply_semantic_multi_cell_attack(
                 "policy_range_u16_or_u8_overflow"
             }
         },
+        AirKind::Fold => match rng.gen_usize(5) {
+            0 => {
+                // Duplicate child claims double-fold attack
+                let forged_neq_inv = rng.gen_nonzero_kb();
+                for row in 0..active {
+                    let r = work_trace.row_mut(row);
+                    r[fold::FOLD_COL_CHILD0_ACTIVE] = Kb::ONE;
+                    r[fold::FOLD_COL_CHILD1_ACTIVE] = Kb::ONE;
+                    r.copy_within(
+                        fold::FOLD_COL_CHILD0_CLAIM_DIGEST..fold::FOLD_COL_CHILD0_CLAIM_DIGEST + 8,
+                        fold::FOLD_COL_CHILD1_CLAIM_DIGEST,
+                    );
+                    for j in 0..8 {
+                        r[fold::FOLD_COL_CHILD_EQ + j] = Kb::ONE;
+                        r[fold::FOLD_COL_CHILD_DIFF_INV + j] = Kb::ZERO;
+                    }
+                    r[fold::FOLD_COL_CHILD_NEQ_INV] = forged_neq_inv;
+                }
+                "fold_duplicate_child_claims"
+            }
+            1 => {
+                // Inactive slot non-zeroing or canonical ordering violation
+                let nz = rng.gen_nonzero_kb();
+                for row in 0..active {
+                    let r = work_trace.row_mut(row);
+                    if r[fold::FOLD_COL_CHILD1_ACTIVE].is_zero() {
+                        r[fold::FOLD_COL_CHILD1_CLAIM_DIGEST] = nz;
+                    } else {
+                        r[fold::FOLD_COL_CHILD0_ACTIVE] = Kb::ZERO;
+                    }
+                }
+                "fold_inactive_slot_or_order_tamper"
+            }
+            2 => {
+                // Depth non-monotonicity attack
+                work_pub[fold::FOLD_PUB_CUR_DEPTH] -= Kb::ONE;
+                for row in 0..active {
+                    let r = work_trace.row_mut(row);
+                    r[fold::FOLD_COL_C_CUR_DEPTH] = Kb::ZERO;
+                }
+                "fold_depth_non_monotonic"
+            }
+            3 => {
+                // Cap overflow across merge with modular negative remaining_cap
+                let extra = Kb::from_canonical_u32(1 + rng.gen_usize(500) as u32);
+                let cap0 = work_pub[fold::FOLD_PUB_CAP];
+                let new_total0 = cap0 + extra;
+                work_pub[fold::FOLD_PUB_TOTAL_MINTED] = new_total0;
+                for row in 0..active {
+                    let r = work_trace.row_mut(row);
+                    r[fold::FOLD_COL_STEP_MINTED] += extra;
+                    r[fold::FOLD_COL_REMAINING_CAP] = cap0 - new_total0;
+                }
+                "fold_cap_overflow_mod_p"
+            }
+            _ => {
+                // Out-of-range u16 limb on FoldAir
+                let k = 1 + (rng.gen_usize(15) as u32);
+                work_pub[fold::FOLD_PUB_TOTAL_BURNED] += Kb::new(k * 65_536);
+                for row in 0..active {
+                    let r = work_trace.row_mut(row);
+                    r[fold::FOLD_COL_C_BURN_TOTAL] += Kb::new(k);
+                }
+                "fold_u16_range_overflow"
+            }
+        },
     }
 }
 
@@ -462,6 +552,7 @@ pub fn run_fuzz(config: FuzzConfig) -> FuzzReport {
                 transfer_iters: 0,
                 mint_iters: 0,
                 policy_iters: 0,
+                fold_iters: 0,
                 full_trace_crosschecks: 0,
                 crosscheck_mismatches: 0,
                 elapsed: start.elapsed(),
@@ -490,6 +581,7 @@ pub fn run_fuzz(config: FuzzConfig) -> FuzzReport {
                     transfer_iters: 0,
                     mint_iters: 0,
                     policy_iters: 0,
+                    fold_iters: 0,
                     full_trace_crosschecks: 0,
                     crosscheck_mismatches: 0,
                     elapsed: start.elapsed(),
@@ -515,6 +607,7 @@ pub fn run_fuzz(config: FuzzConfig) -> FuzzReport {
     let mut transfer_iters = 0usize;
     let mut mint_iters = 0usize;
     let mut policy_iters = 0usize;
+    let mut fold_iters = 0usize;
     let mut full_trace_crosschecks = 0usize;
     let mut crosscheck_mismatches = 0usize;
     let mut first_failure: Option<String> = None;
@@ -526,6 +619,7 @@ pub fn run_fuzz(config: FuzzConfig) -> FuzzReport {
             AirKind::Transfer => transfer_iters += 1,
             AirKind::Mint => mint_iters += 1,
             AirKind::Policy => policy_iters += 1,
+            AirKind::Fold => fold_iters += 1,
         }
 
         // Deterministic category schedule (every 25 iterations: 18 active single-cell,
@@ -678,6 +772,7 @@ pub fn run_fuzz(config: FuzzConfig) -> FuzzReport {
         transfer_iters,
         mint_iters,
         policy_iters,
+        fold_iters,
         full_trace_crosschecks,
         crosscheck_mismatches,
         elapsed: start.elapsed(),

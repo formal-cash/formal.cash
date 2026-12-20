@@ -2,9 +2,11 @@
 //! and every execution regime required by Phase 3 (`plan.md` Task 3.2).
 
 use fc_air::{
-    Kb, MINT_HEIGHT, MINT_MAIN_WIDTH, MintAir, MintWitness, POLICY_HEIGHT, POLICY_MAIN_WIDTH,
-    PolicyAir, PolicyModeWitness, PolicyWitness, StepAir, TRANSFER_HEIGHT, TRANSFER_MAIN_WIDTH,
-    TraceMatrix, TransferAir, TransferInputNote, TransferOutputNote, TransferWitness,
+    FOLD_HEIGHT, FOLD_MAIN_WIDTH, FoldAir, FoldChildWitness, FoldStepWitness, FoldWitness, Kb,
+    MINT_HEIGHT, MINT_MAIN_WIDTH, MintAir, MintWitness, POLICY_HEIGHT, POLICY_MAIN_WIDTH,
+    PolicyAir, PolicyModeWitness, PolicyWitness, STEP_TAG_MINT, STEP_TAG_POLICY,
+    STEP_TAG_TRANSFER, StepAir, TRANSFER_HEIGHT, TRANSFER_MAIN_WIDTH, TraceMatrix, TransferAir,
+    TransferInputNote, TransferOutputNote, TransferWitness, fold::FOLD_ACTIVE_ROWS,
     mint::MINT_ACTIVE_ROWS, policy::POLICY_ACTIVE_ROWS, poseidon2_htlc_preimage, poseidon2_seal,
     transfer::TRANSFER_ACTIVE_ROWS, u32_to_u16_limbs,
 };
@@ -22,6 +24,7 @@ pub struct PrecomputedPreps {
     pub transfer: TraceMatrix,
     pub mint: TraceMatrix,
     pub policy: TraceMatrix,
+    pub fold: TraceMatrix,
 }
 
 impl PrecomputedPreps {
@@ -30,6 +33,7 @@ impl PrecomputedPreps {
             transfer: precompute_preprocessed(&TransferAir),
             mint: precompute_preprocessed(&MintAir),
             policy: precompute_preprocessed(&PolicyAir),
+            fold: precompute_preprocessed(&FoldAir),
         }
     }
 
@@ -39,16 +43,18 @@ impl PrecomputedPreps {
             AirKind::Transfer => &self.transfer,
             AirKind::Mint => &self.mint,
             AirKind::Policy => &self.policy,
+            AirKind::Fold => &self.fold,
         }
     }
 }
 
-/// Discriminator for the three Phase 3 KoalaBear Poseidon2 step AIRs.
+/// Discriminator for the four Phase 3/5 KoalaBear Poseidon2 step AIRs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AirKind {
     Transfer,
     Mint,
     Policy,
+    Fold,
 }
 
 impl AirKind {
@@ -58,6 +64,7 @@ impl AirKind {
             AirKind::Transfer => "TransferAir",
             AirKind::Mint => "MintAir",
             AirKind::Policy => "PolicyAir",
+            AirKind::Fold => "FoldAir",
         }
     }
 }
@@ -96,9 +103,9 @@ pub(crate) fn mk_nonce(seed: u32) -> [Kb; 3] {
     core::array::from_fn(|i| Kb::new(seed.wrapping_mul(31_337).wrapping_add((i as u32 + 1) * 521)))
 }
 
-/// Build the full deterministic positive witness suite (14 scenarios across all 3 AIRs & regimes).
+/// Build the full deterministic positive witness suite (18 scenarios across all 4 AIRs & regimes).
 pub fn build_positive_scenarios() -> Result<Vec<PreparedScenario>, &'static str> {
-    let mut out = Vec::with_capacity(14);
+    let mut out = Vec::with_capacity(18);
 
     // ========================================================================
     // 1. TransferAir Scenarios
@@ -723,6 +730,186 @@ pub fn build_positive_scenarios() -> Result<Vec<PreparedScenario>, &'static str>
             mint_seals: None,
         });
     }
+
+    // ========================================================================
+    // 4. FoldAir Scenarios (0-child genesis, 1-child linear hop, 2-child merge)
+    // ========================================================================
+
+    let fold_asset = mk_digest(400);
+    let fold_vk_root = mk_digest(401);
+    let fold_cap: u64 = 25_000_000_000;
+
+    // 4a. 0-child genesis mint base case (depth = 1)
+    let fold_g_a = FoldAir::build_trace(&FoldWitness {
+        asset_id: fold_asset,
+        fold_vk_root,
+        cap: fold_cap,
+        child0: None,
+        child1: None,
+        step: FoldStepWitness {
+            step_kind: STEP_TAG_MINT,
+            step_vk_digest: mk_digest(402),
+            step_opret_root: mk_digest(403),
+            step_transcript_digest: mk_digest(404),
+            step_minted: 6_000_000_000, // > KOALABEAR_P
+            step_burned: 0,
+        },
+    })?;
+    out.push(PreparedScenario {
+        name: "fold_0child_genesis",
+        regime: "FoldAir 0-child genesis mint (depth=1)",
+        kind: AirKind::Fold,
+        trace: fold_g_a.trace.clone(),
+        public_values: fold_g_a.public_values.clone(),
+        opret_root: fold_g_a.opret_root,
+        opret_bytes: fold_g_a.opret_bytes,
+        active_rows: FOLD_ACTIVE_ROWS,
+        height: FOLD_HEIGHT,
+        main_width: FOLD_MAIN_WIDTH,
+        mint_seals: None,
+    });
+
+    // Independent branch genesis for 2-child merge
+    let fold_g_b = FoldAir::build_trace(&FoldWitness {
+        asset_id: fold_asset,
+        fold_vk_root,
+        cap: fold_cap,
+        child0: None,
+        child1: None,
+        step: FoldStepWitness {
+            step_kind: STEP_TAG_MINT,
+            step_vk_digest: mk_digest(402),
+            step_opret_root: mk_digest(405),
+            step_transcript_digest: mk_digest(406),
+            step_minted: 4_500_000_000,
+            step_burned: 0,
+        },
+    })?;
+
+    // 4b. 1-child linear chain hop (depth = 2)
+    let fold_l1 = FoldAir::build_trace(&FoldWitness {
+        asset_id: fold_asset,
+        fold_vk_root,
+        cap: fold_cap,
+        child0: Some(FoldChildWitness {
+            vk_digest: fold_vk_root,
+            claim_digest: fold_g_a.pcd_claim_digest,
+            transcript_digest: mk_digest(407),
+            depth: fold_g_a.cur_depth,
+            total_minted: fold_g_a.total_minted,
+            total_burned: fold_g_a.total_burned,
+        }),
+        child1: None,
+        step: FoldStepWitness {
+            step_kind: STEP_TAG_TRANSFER,
+            step_vk_digest: mk_digest(408),
+            step_opret_root: mk_digest(409),
+            step_transcript_digest: mk_digest(410),
+            step_minted: 0,
+            step_burned: 2_500_000_000, // > KOALABEAR_P
+        },
+    })?;
+    out.push(PreparedScenario {
+        name: "fold_1child_linear_hop",
+        regime: "FoldAir 1-child linear hop (depth=2)",
+        kind: AirKind::Fold,
+        trace: fold_l1.trace.clone(),
+        public_values: fold_l1.public_values.clone(),
+        opret_root: fold_l1.opret_root,
+        opret_bytes: fold_l1.opret_bytes,
+        active_rows: FOLD_ACTIVE_ROWS,
+        height: FOLD_HEIGHT,
+        main_width: FOLD_MAIN_WIDTH,
+        mint_seals: None,
+    });
+
+    // 4c. 2-child binary DAG merge (`child1_depth > child0_depth` -> choose_c1 = 1, depth = 3)
+    let fold_merge_right_deeper = FoldAir::build_trace(&FoldWitness {
+        asset_id: fold_asset,
+        fold_vk_root,
+        cap: fold_cap,
+        child0: Some(FoldChildWitness {
+            vk_digest: fold_vk_root,
+            claim_digest: fold_g_b.pcd_claim_digest,
+            transcript_digest: mk_digest(411),
+            depth: fold_g_b.cur_depth, // 1
+            total_minted: fold_g_b.total_minted,
+            total_burned: fold_g_b.total_burned,
+        }),
+        child1: Some(FoldChildWitness {
+            vk_digest: fold_vk_root,
+            claim_digest: fold_l1.pcd_claim_digest,
+            transcript_digest: mk_digest(412),
+            depth: fold_l1.cur_depth, // 2 > 1
+            total_minted: fold_l1.total_minted,
+            total_burned: fold_l1.total_burned,
+        }),
+        step: FoldStepWitness {
+            step_kind: STEP_TAG_POLICY,
+            step_vk_digest: mk_digest(413),
+            step_opret_root: mk_digest(414),
+            step_transcript_digest: mk_digest(415),
+            step_minted: 0,
+            step_burned: 1_000_000_000,
+        },
+    })?;
+    out.push(PreparedScenario {
+        name: "fold_2child_binary_merge",
+        regime: "FoldAir 2-child binary DAG merge (c1_depth > c0_depth, depth=3)",
+        kind: AirKind::Fold,
+        trace: fold_merge_right_deeper.trace.clone(),
+        public_values: fold_merge_right_deeper.public_values.clone(),
+        opret_root: fold_merge_right_deeper.opret_root,
+        opret_bytes: fold_merge_right_deeper.opret_bytes,
+        active_rows: FOLD_ACTIVE_ROWS,
+        height: FOLD_HEIGHT,
+        main_width: FOLD_MAIN_WIDTH,
+        mint_seals: None,
+    });
+
+    // 4d. 2-child binary DAG merge (`child0_depth >= child1_depth` + rolling mint up to cap, depth = 4)
+    let fold_merge_left_deeper = FoldAir::build_trace(&FoldWitness {
+        asset_id: fold_asset,
+        fold_vk_root,
+        cap: fold_cap,
+        child0: Some(FoldChildWitness {
+            vk_digest: fold_vk_root,
+            claim_digest: fold_merge_right_deeper.pcd_claim_digest,
+            transcript_digest: mk_digest(416),
+            depth: fold_merge_right_deeper.cur_depth, // 3
+            total_minted: fold_merge_right_deeper.total_minted, // 10.5B
+            total_burned: fold_merge_right_deeper.total_burned, // 3.5B
+        }),
+        child1: Some(FoldChildWitness {
+            vk_digest: fold_vk_root,
+            claim_digest: fold_g_a.pcd_claim_digest,
+            transcript_digest: mk_digest(417),
+            depth: fold_g_a.cur_depth, // 1 <= 3
+            total_minted: fold_g_a.total_minted, // 6B
+            total_burned: fold_g_a.total_burned, // 0
+        }),
+        step: FoldStepWitness {
+            step_kind: STEP_TAG_MINT,
+            step_vk_digest: mk_digest(402),
+            step_opret_root: mk_digest(418),
+            step_transcript_digest: mk_digest(419),
+            step_minted: 8_500_000_000, // 10.5B + 6B + 8.5B == 25B == cap!
+            step_burned: 0,
+        },
+    })?;
+    out.push(PreparedScenario {
+        name: "fold_2child_merge_to_cap",
+        regime: "FoldAir 2-child merge (c0_depth >= c1_depth, up to cap, depth=4)",
+        kind: AirKind::Fold,
+        trace: fold_merge_left_deeper.trace,
+        public_values: fold_merge_left_deeper.public_values,
+        opret_root: fold_merge_left_deeper.opret_root,
+        opret_bytes: fold_merge_left_deeper.opret_bytes,
+        active_rows: FOLD_ACTIVE_ROWS,
+        height: FOLD_HEIGHT,
+        main_width: FOLD_MAIN_WIDTH,
+        mint_seals: None,
+    });
 
     Ok(out)
 }

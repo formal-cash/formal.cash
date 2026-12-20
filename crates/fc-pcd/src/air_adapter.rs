@@ -14,8 +14,9 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use fc_air::{
-    AirBuilder as FcAirBuilder, BUS_RANGE_U16, FieldExpr, Kb, MINT_HEIGHT, MINT_MAIN_WIDTH,
-    MINT_NUM_PUBLIC, MINT_PREP_WIDTH, MintAir, POLICY_HEIGHT, POLICY_MAIN_WIDTH, POLICY_NUM_PUBLIC,
+    AirBuilder as FcAirBuilder, BUS_RANGE_U16, FOLD_HEIGHT, FOLD_MAIN_WIDTH, FOLD_NUM_PUBLIC,
+    FOLD_PREP_WIDTH, FieldExpr, FoldAir, Kb, MINT_HEIGHT, MINT_MAIN_WIDTH, MINT_NUM_PUBLIC,
+    MINT_PREP_WIDTH, MintAir, POLICY_HEIGHT, POLICY_MAIN_WIDTH, POLICY_NUM_PUBLIC,
     POLICY_PREP_WIDTH, PolicyAir, StepAir, TRANSFER_HEIGHT, TRANSFER_MAIN_WIDTH,
     TRANSFER_NUM_PUBLIC, TRANSFER_PREP_WIDTH, TraceMatrix, TransferAir,
 };
@@ -25,6 +26,7 @@ use p3_batch_stark::{
     verify_batch,
 };
 use p3_field::{PrimeCharacteristicRing, PrimeField32};
+use p3_koala_bear::default_koalabear_poseidon2_16;
 use p3_lookup::{Count, InteractionBuilder};
 use p3_matrix::dense::RowMajorMatrix;
 use p3_uni_stark::StarkConfig;
@@ -32,10 +34,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::whir_pcs::{
     Challenge, P2Challenger, P2Commitment, Poseidon2WhirPcs, Val, WhirSecurityParams,
-    make_poseidon2_challenger,
+    hash_poseidon2_sponge, make_poseidon2_challenger,
 };
 
 pub const BUS_RANGE_U8: &str = "fc_range_u8_v1";
+pub const DOMAIN_STEP_VK_DIGEST: u32 = 0x4643_564B; // "FCVK"
+pub const DOMAIN_WHIR_TRANSCRIPT_DIGEST: u32 = 0x4643_5754; // "FCWT"
 
 pub type FcStarkConfig = StarkConfig<Poseidon2WhirPcs, Challenge, P2Challenger>;
 
@@ -53,6 +57,7 @@ pub enum StepKind {
     Mint = 1,
     Transfer = 2,
     Policy = 3,
+    Fold = 4,
 }
 
 impl StepKind {
@@ -61,6 +66,7 @@ impl StepKind {
             StepKind::Mint => "MintAir",
             StepKind::Transfer => "TransferAir",
             StepKind::Policy => "PolicyAir",
+            StepKind::Fold => "FoldAir",
         }
     }
 
@@ -69,6 +75,7 @@ impl StepKind {
             StepKind::Mint => MINT_HEIGHT,
             StepKind::Transfer => TRANSFER_HEIGHT,
             StepKind::Policy => POLICY_HEIGHT,
+            StepKind::Fold => FOLD_HEIGHT,
         }
     }
 
@@ -81,6 +88,7 @@ impl StepKind {
             StepKind::Mint => MINT_MAIN_WIDTH,
             StepKind::Transfer => TRANSFER_MAIN_WIDTH,
             StepKind::Policy => POLICY_MAIN_WIDTH,
+            StepKind::Fold => FOLD_MAIN_WIDTH,
         }
     }
 
@@ -89,6 +97,7 @@ impl StepKind {
             StepKind::Mint => MINT_PREP_WIDTH,
             StepKind::Transfer => TRANSFER_PREP_WIDTH,
             StepKind::Policy => POLICY_PREP_WIDTH,
+            StepKind::Fold => FOLD_PREP_WIDTH,
         }
     }
 
@@ -97,6 +106,7 @@ impl StepKind {
             StepKind::Mint => MINT_NUM_PUBLIC,
             StepKind::Transfer => TRANSFER_NUM_PUBLIC,
             StepKind::Policy => POLICY_NUM_PUBLIC,
+            StepKind::Fold => FOLD_NUM_PUBLIC,
         }
     }
 
@@ -105,6 +115,7 @@ impl StepKind {
             StepKind::Mint => MintAir.preprocessed_trace(),
             StepKind::Transfer => TransferAir.preprocessed_trace(),
             StepKind::Policy => PolicyAir.preprocessed_trace(),
+            StepKind::Fold => FoldAir.preprocessed_trace(),
         };
         // Append one normalized `prep_is_first` column (`1` on row 0, `0` elsewhere).
         // Plonky3's built-in `is_first_row()` selector is unnormalized (`Z_H(X)/(X-1)` = `H` at row 0),
@@ -358,6 +369,7 @@ where
                     StepKind::Mint => MintAir.eval(&mut bridge),
                     StepKind::Transfer => TransferAir.eval(&mut bridge),
                     StepKind::Policy => PolicyAir.eval(&mut bridge),
+                    StepKind::Fold => FoldAir.eval(&mut bridge),
                 }
             }
             FcBatchAir::RangeU16Decomp(_) => {
@@ -499,6 +511,7 @@ pub fn build_range_u16_decomp_trace(
         StepKind::Mint => MintAir.preprocessed_trace(),
         StepKind::Transfer => TransferAir.preprocessed_trace(),
         StepKind::Policy => PolicyAir.preprocessed_trace(),
+        StepKind::Fold => FoldAir.preprocessed_trace(),
     };
 
     let mut u16_counts: BTreeMap<u32, u64> = BTreeMap::new();
@@ -519,6 +532,7 @@ pub fn build_range_u16_decomp_trace(
             StepKind::Mint => MintAir.eval(&mut col),
             StepKind::Transfer => TransferAir.eval(&mut col),
             StepKind::Policy => PolicyAir.eval(&mut col),
+            StepKind::Fold => FoldAir.eval(&mut col),
         }
         if let Some(bad) = col.out_of_range {
             return Err(format!("range_u16 witness value {bad} >= 65536"));
@@ -579,7 +593,7 @@ impl PreparedCircuit {
         // so 230 range_u16 interactions pack 8-per-column (~29 EF4 cols instead of ~58 EF4 cols!).
         let overrides = match kind {
             StepKind::Policy => vec![9, 0],
-            StepKind::Mint | StepKind::Transfer => vec![0, 0],
+            StepKind::Mint | StepKind::Transfer | StepKind::Fold => vec![0, 0],
         };
         let prover_data = ProverData::from_airs_and_degrees_with_lookup_budgets(
             &config,
@@ -614,6 +628,7 @@ impl PreparedCircuit {
 static MINT_KEY: OnceLock<PreparedCircuit> = OnceLock::new();
 static TRANSFER_KEY: OnceLock<PreparedCircuit> = OnceLock::new();
 static POLICY_KEY: OnceLock<PreparedCircuit> = OnceLock::new();
+static FOLD_KEY: OnceLock<PreparedCircuit> = OnceLock::new();
 
 pub fn prepared_circuit(kind: StepKind) -> &'static PreparedCircuit {
     match kind {
@@ -622,7 +637,78 @@ pub fn prepared_circuit(kind: StepKind) -> &'static PreparedCircuit {
             TRANSFER_KEY.get_or_init(|| PreparedCircuit::build(StepKind::Transfer))
         }
         StepKind::Policy => POLICY_KEY.get_or_init(|| PreparedCircuit::build(StepKind::Policy)),
+        StepKind::Fold => FOLD_KEY.get_or_init(|| PreparedCircuit::build(StepKind::Fold)),
     }
+}
+
+/// Deterministic 8-limb KoalaBear Poseidon2-16 verifier key digest for any `StepKind`,
+/// binding its `StepKind`, dimensions, preprocessed Merkle commitment, and 120-bit WHIR params.
+pub fn step_vk_digest(kind: StepKind) -> [Kb; 8] {
+    let key = prepared_circuit(kind);
+    let prep_comm: [Val; 8] = key.preprocessed_commitment().into();
+    let params = key.config.pcs().params;
+    let mut inputs = Vec::with_capacity(20);
+    inputs.push(Val::from_u32(kind as u32));
+    inputs.push(Val::from_u32(kind.height() as u32));
+    inputs.push(Val::from_u32(kind.main_width() as u32));
+    inputs.push(Val::from_u32(kind.num_public_values() as u32));
+    inputs.push(Val::from_u32(params.init_log_inv_rate as u32));
+    inputs.push(Val::from_u32(params.target_security_bits as u32));
+    inputs.push(Val::from_u32(params.rlc_pow_bits as u32));
+    inputs.push(Val::from_u32(params.query_pow_bits as u32));
+    inputs.push(Val::from_u32(params.lookup_pow_bits as u32));
+    inputs.push(Val::from_u32(params.ood_pow_bits as u32));
+    inputs.extend_from_slice(&prep_comm);
+    let perm = default_koalabear_poseidon2_16();
+    let out = hash_poseidon2_sponge(&perm, DOMAIN_STEP_VK_DIGEST, &inputs);
+    core::array::from_fn(|i| val_to_kb(out[i]))
+}
+
+/// Canonical `FoldAir` recursive verifier key root (`step_vk_digest(StepKind::Fold)`).
+pub fn fold_vk_root() -> [Kb; 8] {
+    step_vk_digest(StepKind::Fold)
+}
+
+/// Canonical `FoldAir` recursive verifier key root as raw `u32` words.
+pub fn fold_vk_root_words() -> [u32; 8] {
+    let d = fold_vk_root();
+    core::array::from_fn(|i| d[i].as_u32())
+}
+
+/// Compute a deterministic KoalaBear Poseidon2-16 transcript digest binding serialized
+/// WHIR proof commitments/openings (`proof_bytes`) and `public_values`.
+/// Every 3 proof bytes pack injectively into one KoalaBear element (`< 2^24 < KOALABEAR_P`).
+pub fn compute_whir_transcript_digest_from_bytes(
+    proof_bytes: &[u8],
+    public_values: &[Kb],
+) -> [Kb; 8] {
+    let num_chunks = proof_bytes.len().div_ceil(3);
+    let mut vals = Vec::with_capacity(2 + num_chunks + public_values.len());
+    vals.push(Val::from_u32(proof_bytes.len() as u32));
+    vals.push(Val::from_u32(public_values.len() as u32));
+    for chunk in proof_bytes.chunks(3) {
+        let mut word = 0u32;
+        for (i, &b) in chunk.iter().enumerate() {
+            word |= (b as u32) << (8 * i);
+        }
+        vals.push(Val::from_u32(word));
+    }
+    for &pv in public_values {
+        vals.push(kb_to_val(pv));
+    }
+    let perm = default_koalabear_poseidon2_16();
+    let out = hash_poseidon2_sponge(&perm, DOMAIN_WHIR_TRANSCRIPT_DIGEST, &vals);
+    core::array::from_fn(|i| val_to_kb(out[i]))
+}
+
+/// Compute the KoalaBear Poseidon2-16 WHIR transcript digest directly from a `BatchProof`.
+pub fn compute_whir_transcript_digest(
+    proof: &BatchProof<FcStarkConfig>,
+    public_values: &[Kb],
+) -> Result<[Kb; 8], String> {
+    let bytes = postcard::to_allocvec(proof)
+        .map_err(|e| format!("encode WHIR proof for transcript digest failed: {e}"))?;
+    Ok(compute_whir_transcript_digest_from_bytes(&bytes, public_values))
 }
 
 /// Prove a single `StepKind` trace + public inputs using Plonky3 `p3_batch_stark` + 120-bit

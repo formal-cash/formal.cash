@@ -36,6 +36,9 @@ pub const AIR_DOMAIN_MINT_SEAL: u32 = 0x07;
 pub const AIR_DOMAIN_VESTING_POLICY: u32 = 0x11;
 pub const AIR_DOMAIN_HTLC_POLICY: u32 = 0x12;
 pub const AIR_DOMAIN_HTLC_PREIMAGE: u32 = 0x13;
+pub const AIR_DOMAIN_FOLD_CHILD: u32 = 0x21;
+pub const AIR_DOMAIN_FOLD_STEP: u32 = 0x22;
+pub const AIR_DOMAIN_FOLD_CLAIM: u32 = 0x23;
 
 /// ZIP 273 PQ Bonsai coin kind tag (strictly `1`; legacy ECDSA `0` is forbidden).
 pub const COIN_KIND_PQ_TAG: u32 = 1;
@@ -45,6 +48,7 @@ pub const COIN_KIND_PQ_TAG: u32 = 1;
 pub const STEP_TAG_TRANSFER: u32 = 1;
 pub const STEP_TAG_MINT: u32 = 2;
 pub const STEP_TAG_POLICY: u32 = 3;
+pub const STEP_TAG_FOLD: u32 = 4;
 
 // ============================================================================
 // Exact Plonky3 0.9.0-rc.2 KoalaBear Width-16 Round Constants & Diagonal
@@ -409,6 +413,110 @@ pub fn poseidon2_htlc_preimage(preimage: [Kb; 8]) -> [Kb; 8] {
     state[0] = Kb::new(AIR_DOMAIN_HTLC_PREIMAGE);
     state[1..9].copy_from_slice(&preimage);
     poseidon2_compress(state)
+}
+
+/// Domain-separated child slot recursion digest (`AIR_DOMAIN_FOLD_CHILD`, 3-perm sponge)
+/// binding `(vk_digest, child_claim_digest, child_whir_transcript_digest)`.
+pub fn poseidon2_fold_child(
+    vk_digest: [Kb; 8],
+    claim_digest: [Kb; 8],
+    transcript_digest: [Kb; 8],
+) -> [Kb; 8] {
+    let cap = [
+        Kb::new(AIR_DOMAIN_FOLD_CHILD),
+        Kb::ZERO,
+        Kb::ZERO,
+        Kb::ZERO,
+        Kb::ZERO,
+        Kb::ZERO,
+        Kb::ZERO,
+        Kb::ZERO,
+    ];
+    poseidon2_sponge_blocks(&[vk_digest, claim_digest, transcript_digest], cap)
+}
+
+/// Domain-separated current step recursion digest (`AIR_DOMAIN_FOLD_STEP`, 3-perm sponge)
+/// binding `(step_kind, step_vk_digest, step_opret_root, step_whir_transcript_digest)`.
+pub fn poseidon2_fold_step(
+    step_kind: u32,
+    step_vk_digest: [Kb; 8],
+    step_opret_root: [Kb; 8],
+    step_transcript_digest: [Kb; 8],
+) -> [Kb; 8] {
+    let cap = [
+        Kb::new(AIR_DOMAIN_FOLD_STEP),
+        Kb::new(step_kind),
+        Kb::ZERO,
+        Kb::ZERO,
+        Kb::ZERO,
+        Kb::ZERO,
+        Kb::ZERO,
+        Kb::ZERO,
+    ];
+    poseidon2_sponge_blocks(
+        &[step_vk_digest, step_opret_root, step_transcript_digest],
+        cap,
+    )
+}
+
+/// Domain-separated `pcd_claim_digest` (`AIR_DOMAIN_FOLD_CLAIM`, 7-perm sponge)
+/// binding `(asset_id, fold_vk_root, flags, cur_depth, total_minted, total_burned, cap,
+/// child0_slot_digest, child1_slot_digest, step_digest)` — hiding all intermediate hops.
+#[allow(clippy::too_many_arguments)]
+pub fn poseidon2_fold_claim(
+    asset_id: [Kb; 8],
+    fold_vk_root: [Kb; 8],
+    flags: Kb,
+    cur_depth_limbs: [Kb; 4],
+    total_minted_limbs: [Kb; 4],
+    total_burned_limbs: [Kb; 4],
+    cap_limbs: [Kb; 4],
+    child0_slot_digest: [Kb; 8],
+    child1_slot_digest: [Kb; 8],
+    step_digest: [Kb; 8],
+) -> [Kb; 8] {
+    let cap = [
+        Kb::new(AIR_DOMAIN_FOLD_CLAIM),
+        flags,
+        cur_depth_limbs[0],
+        cur_depth_limbs[1],
+        cur_depth_limbs[2],
+        cur_depth_limbs[3],
+        Kb::ZERO,
+        Kb::ZERO,
+    ];
+    let acc_block = [
+        total_minted_limbs[0],
+        total_minted_limbs[1],
+        total_minted_limbs[2],
+        total_minted_limbs[3],
+        total_burned_limbs[0],
+        total_burned_limbs[1],
+        total_burned_limbs[2],
+        total_burned_limbs[3],
+    ];
+    let cap_block = [
+        cap_limbs[0],
+        cap_limbs[1],
+        cap_limbs[2],
+        cap_limbs[3],
+        Kb::ZERO,
+        Kb::ZERO,
+        Kb::ZERO,
+        Kb::ZERO,
+    ];
+    poseidon2_sponge_blocks(
+        &[
+            asset_id,
+            fold_vk_root,
+            child0_slot_digest,
+            child1_slot_digest,
+            step_digest,
+            acc_block,
+            cap_block,
+        ],
+        cap,
+    )
 }
 
 // ============================================================================

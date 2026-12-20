@@ -126,7 +126,7 @@ fn main() {
             }
 
             println!(
-                "fc-sim fuzz: PASS | iters={} | rejected={}/{} ({:.4}%) | false_accepts=0 | active_cell={} | pad_cell={} | pub_in={} | semantic_multi={} | crosschecks={} | air=[T:{}, M:{}, P:{}] | {:.3} s",
+                "fc-sim fuzz: PASS | iters={} | rejected={}/{} ({:.4}%) | false_accepts=0 | active_cell={} | pad_cell={} | pub_in={} | semantic_multi={} | crosschecks={} | air=[T:{}, M:{}, P:{}, F:{}] | {:.3} s",
                 rep.total_iters,
                 rep.rejected_iters,
                 rep.total_iters,
@@ -139,6 +139,7 @@ fn main() {
                 rep.transfer_iters,
                 rep.mint_iters,
                 rep.policy_iters,
+                rep.fold_iters,
                 secs
             );
         }
