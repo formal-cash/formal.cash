@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
+use fc_pcd::in_circuit_recursion::RecursionFriPolicy;
 use fc_pcd::pcd::backend::fri::{
     prepare_cold_merge_with_statement, run_cold_merge_with_statement,
     run_cold_monetary_respend_with_statement, run_fork, run_linear, run_monetary_fork,
@@ -14,12 +15,21 @@ fn cold_profile(args: &[String]) -> Result<ColdProfile, String> {
         Some("digest") => ClaimStatement::Digest,
         _ => return Err("expected optional claim encoding (full or digest)".into()),
     };
-    let ids = match (args.get(1).map(String::as_str), args.len()) {
-        (None | Some("u8"), 0..=2) => ExternalIdPacking::U8,
-        (Some("u16"), 2) => ExternalIdPacking::U16,
+    let ids = match args.get(1).map(String::as_str) {
+        None | Some("u8") => ExternalIdPacking::U8,
+        Some("u16") => ExternalIdPacking::U16,
         _ => return Err("expected optional external ID packing (u8 or u16)".into()),
     };
-    Ok(ColdProfile { statement, ids })
+    let fri = match (args.get(2).map(String::as_str), args.len()) {
+        (None | Some("dev_fast"), 0..=3) => RecursionFriPolicy::dev_fast(),
+        (Some("pq_120"), 3) => RecursionFriPolicy::pq_120(),
+        _ => return Err("expected optional FRI profile (dev_fast or pq_120)".into()),
+    };
+    Ok(ColdProfile {
+        statement,
+        ids,
+        fri,
+    })
 }
 
 fn run() -> Result<(), String> {
@@ -54,7 +64,7 @@ fn run() -> Result<(), String> {
         [mode, verifier, backup] if mode == "respend" => {
             run_respend(Path::new(verifier), Path::new(backup))
         }
-        _ => Err("usage: fri_feasibility linear <layers> | monetary <layers> | monetary-fork <forward|reverse> | pay-ab <full|digest> <layers> | cold-prepare <order> <tips> [full|digest] [u8|u16] | cold-merge <order> <tips> <merged> [full|digest] [u8|u16] | cold-monetary-respend <order> <merged> [full|digest] [u8|u16] | fork <output-dir> | respend <verifier> <backup>".into()),
+        _ => Err("usage: fri_feasibility linear <layers> | monetary <layers> | monetary-fork <forward|reverse> | pay-ab <full|digest> <layers> | cold-prepare <order> <tips> [full|digest] [u8|u16] [dev_fast|pq_120] | cold-merge <order> <tips> <merged> [full|digest] [u8|u16] [dev_fast|pq_120] | cold-monetary-respend <order> <merged> [full|digest] [u8|u16] [dev_fast|pq_120] | fork <output-dir> | respend <verifier> <backup>".into()),
     }
 }
 

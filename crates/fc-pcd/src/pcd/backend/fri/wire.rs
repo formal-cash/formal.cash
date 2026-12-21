@@ -6,7 +6,9 @@ use p3_recursion::artifact::{
     PortableArtifactImport, TypedArtifactVerifier, VerifiedArtifactProof,
 };
 
-use crate::in_circuit_recursion::{make_fri_stark_config, FriStarkConfig, FriVal};
+use crate::in_circuit_recursion::{
+    make_fri_stark_config, FriStarkConfig, FriVal, RecursionFriPolicy,
+};
 
 use super::{prepared::POLICY, Certified, Note, WIDTH};
 
@@ -77,7 +79,7 @@ pub(super) fn open_continuation(
     if bytes[tag.len()..header_len] != canonical {
         return Err("unexpected FRI continuation claim".into());
     }
-    let authority = decode_verifier(trusted_verifier)?;
+    let authority = decode_verifier(trusted_verifier, POLICY)?;
     if authority.schema().base_len() != expected.len() {
         return Err("verifier is outside the continuation profile".into());
     }
@@ -92,9 +94,10 @@ pub(super) fn open_continuation(
 
 pub(super) fn decode_verifier(
     bytes: &[u8],
+    policy: RecursionFriPolicy,
 ) -> Result<TypedArtifactVerifier<FriStarkConfig>, String> {
     TypedArtifactVerifier::decode_with_config(
-        make_fri_stark_config(POLICY),
+        make_fri_stark_config(policy),
         bytes,
         ExpectedVerifierArtifact::from_trusted_bytes(bytes),
         ArtifactLimits::default(),

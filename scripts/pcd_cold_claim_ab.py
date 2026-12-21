@@ -15,7 +15,9 @@ ORDERS = ("forward", "reverse")
 CLAIMS = {"full": ("full",), "digest": ("digest",)}
 ID_PACKINGS = {"u8": ("digest", "u8"), "u16": ("digest", "u16")}
 SETTLEMENT_PATHS = {"baseline": ("digest", "u8"), "shared": ("digest", "u8")}
+FRI_POLICIES = {name: ("digest", "u8", name) for name in ("dev_fast", "pq_120")}
 STAGES = ("pair", "merge-step", "merge-link", "respend-step", "respend-link")
+RSS_BUDGET_BYTES = 2**30
 
 
 def measure(worker, log, threads, args, sandbox=None):
@@ -56,6 +58,13 @@ def summarize(trials, variants):
                 "peak_rss_mib": {p: max(r[p]["peak_rss_bytes"] for r in runs) / 2**20 for p in phases},
                 "stages": {},
             }
+            if variants == FRI_POLICIES:
+                peak_bytes = max(r[p]["peak_rss_bytes"] for p in phases for r in runs)
+                metrics["rss_budget"] = {
+                    "limit_bytes": RSS_BUDGET_BYTES,
+                    "peak_bytes": peak_bytes,
+                    "within_limit": peak_bytes <= RSS_BUDGET_BYTES,
+                }
             for stage in STAGES:
                 rows = [s for s in stages if s["stage"] == f"cold-{stage}" and "proof_bytes" in s]
                 samples = [
@@ -77,11 +86,18 @@ def summarize(trials, variants):
     return result
 
 
+def check_policy(mode, reading):
+    policies = [stage["profile"] for stage in reading["stages"] if stage["stage"] == "cold-policy"]
+    if policies != [mode]:
+        raise RuntimeError(f"expected FRI profile {mode}, worker reported {policies}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("worker", type=Path)
     parser.add_argument("output", type=Path)
-    comparisons = {"claims": CLAIMS, "external-ids": ID_PACKINGS, "settlement-paths": SETTLEMENT_PATHS}
+    comparisons = {"claims": CLAIMS, "external-ids": ID_PACKINGS,
+                   "settlement-paths": SETTLEMENT_PATHS, "fri-policy": FRI_POLICIES}
     parser.add_argument("--compare", choices=comparisons, default="claims")
     parser.add_argument("--baseline-worker", type=Path)
     opts = parser.parse_args()
@@ -98,7 +114,10 @@ def main():
         f"(deny file-read* (subpath {json.dumps(str(path))}))" for path in tips.values()
     )
     for (mode, order), path in tips.items():
-        measure(workers[mode], out / f"prepare-{mode}-{order}", 4, ("cold-prepare", order, path, *variants[mode]))
+        preparation = measure(workers[mode], out / f"prepare-{mode}-{order}", 4,
+                              ("cold-prepare", order, path, *variants[mode]))
+        if opts.compare == "fri-policy":
+            check_policy(mode, preparation)
     for order in ORDERS:
         for tip in ("tip-0.note", "tip-1.note"):
             claims = [(tips[mode, order] / tip).read_bytes()[4:182] for mode in variants]
@@ -125,6 +144,9 @@ def main():
                             raise RuntimeError(f"merged claim differs between encodings: {name}")
                         respend = measure(workers[mode], out / f"{name}-respend", threads,
                                           ("cold-monetary-respend", order, merged, *variants[mode]), sandbox)
+                        if opts.compare == "fri-policy":
+                            check_policy(mode, merge)
+                            check_policy(mode, respend)
                         trial = dict(name=name, mode=mode, order=order, threads=threads,
                                      repeat=repeat, merge=merge, respend=respend)
                         trials.append(trial)

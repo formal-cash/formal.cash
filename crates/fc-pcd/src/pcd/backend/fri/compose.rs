@@ -11,11 +11,11 @@ use p3_recursion::{verify_batch_circuit, FriRecursionConfig};
 
 use crate::in_circuit_recursion::{
     allocate_fri_batch, constrain_equal, pack_fri_batch, FriBatchInputs, FriChallenge,
-    FriStarkConfig, FriVal, P2_REC_CFG,
+    FriStarkConfig, FriVal, RecursionFriPolicy, P2_REC_CFG,
 };
 
 use super::monetary::{
-    ClaimStatement, MonetaryNote, MonetaryPair, MonetarySplitStep, MonetaryStep,
+    ClaimStatement, ColdProfile, MonetaryNote, MonetaryPair, MonetarySplitStep, MonetaryStep,
 };
 use super::{prepared, Certified, Note, Pair, Step, WIDTH};
 
@@ -98,7 +98,13 @@ pub(super) fn advance(
     parent: Input<'_>,
     step: &Certified<Step>,
 ) -> Result<Certified<Note>, String> {
-    compose(parent, step.input(), WIDTH, Composition::Link(WIDTH))
+    compose(
+        parent,
+        step.input(),
+        WIDTH,
+        Composition::Link(WIDTH),
+        prepared::POLICY,
+    )
 }
 
 pub(super) fn monetary_advance(
@@ -111,29 +117,46 @@ pub(super) fn monetary_advance(
 pub(super) fn monetary_advance_with_statement(
     parent: Input<'_>,
     step: &Certified<MonetaryStep>,
-    statement: ClaimStatement,
+    profile: impl Into<ColdProfile>,
 ) -> Result<Certified<MonetaryNote>, String> {
+    let profile = profile.into();
+    let width = profile.statement.width();
     compose(
         parent,
         step.input(),
-        statement.width(),
-        Composition::Link(statement.width()),
+        width,
+        Composition::Link(width),
+        profile.fri,
     )
 }
 
 pub(super) fn monetary_pair(
     left: Input<'_>,
     right: Input<'_>,
-    mode: ClaimStatement,
+    profile: impl Into<ColdProfile>,
     claims: &[NoteClaim],
 ) -> Result<Certified<MonetaryPair>, String> {
+    let profile = profile.into();
+    let mode = profile.statement;
     match mode {
-        ClaimStatement::Full => compose(left, right, mode.width(), Composition::MonetaryPair),
+        ClaimStatement::Full => compose(
+            left,
+            right,
+            mode.width(),
+            Composition::MonetaryPair,
+            profile.fri,
+        ),
         ClaimStatement::Digest => {
             let ordered = claims.try_into().map_err(|_| "monetary pair arity")?;
             let pair =
                 PairClaim::new(ordered).map_err(|_| "monetary pair is not canonically ordered")?;
-            compose(left, right, mode.width(), Composition::DigestPair(&pair))
+            compose(
+                left,
+                right,
+                mode.width(),
+                Composition::DigestPair(&pair),
+                profile.fri,
+            )
         }
     }
 }
@@ -141,31 +164,36 @@ pub(super) fn monetary_pair(
 pub(super) fn monetary_split_projection(
     parent: Input<'_>,
     step: &Certified<MonetarySplitStep>,
-    mode: ClaimStatement,
+    profile: impl Into<ColdProfile>,
     slot: usize,
 ) -> Result<Certified<MonetaryNote>, String> {
     if slot >= 2 {
         return Err("invalid Split projection".into());
     }
-    let width = mode.width();
+    let profile = profile.into();
+    let width = profile.statement.width();
     compose(
         parent,
         step.input(),
         width,
         Composition::Split { width, slot },
+        profile.fri,
     )
 }
 
 pub(super) fn monetary_merge(
     pair: &Certified<MonetaryPair>,
     step: &Certified<MonetaryStep>,
-    mode: ClaimStatement,
+    profile: impl Into<ColdProfile>,
 ) -> Result<Certified<MonetaryNote>, String> {
+    let profile = profile.into();
+    let width = profile.statement.width();
     compose(
         pair.input(),
         step.input(),
-        2 * mode.width(),
-        Composition::Link(mode.width()),
+        2 * width,
+        Composition::Link(width),
+        profile.fri,
     )
 }
 
@@ -173,7 +201,13 @@ pub(super) fn pair(
     left: &Certified<Note>,
     right: &Certified<Note>,
 ) -> Result<Certified<Pair>, String> {
-    compose(left.input(), right.input(), WIDTH, Composition::CounterPair)
+    compose(
+        left.input(),
+        right.input(),
+        WIDTH,
+        Composition::CounterPair,
+        prepared::POLICY,
+    )
 }
 
 pub(super) fn merge(
@@ -185,6 +219,7 @@ pub(super) fn merge(
         step.input(),
         WIDTH * 2,
         Composition::Link(WIDTH),
+        prepared::POLICY,
     )
 }
 
@@ -231,6 +266,7 @@ fn compose<K>(
     right: Input<'_>,
     left_width: usize,
     composition: Composition<'_>,
+    policy: RecursionFriPolicy,
 ) -> Result<Certified<K>, String> {
     let start = Instant::now();
     let mut builder = prepared::builder();
@@ -290,7 +326,7 @@ fn compose<K>(
             left.claim.iter().chain(right.claim).copied().collect(),
         )
     };
-    let prepared = prepared::prepare(builder, &exports, true)?;
+    let prepared = prepared::prepare_with_policy(builder, &exports, true, policy)?;
     let preparation = start.elapsed();
     let start = Instant::now();
     let (mut public, mut private) = left_child.pack()?;

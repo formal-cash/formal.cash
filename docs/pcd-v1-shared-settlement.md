@@ -28,6 +28,8 @@ All 24 cold paths verified. Median total time differed by roughly 1% at each thr
 
 The Merge step's unscheduled ALU operation count fell from 31,377 to 27,084. Its Poseidon2 and Recompose tables moved from degree 9 to 8. Its ALU table stayed at degree 15. The four-thread Merge step prove median went from 110 to 107 ms, and the recursive Merge link stayed near 116 ms. Merged packet sizes were 36,618–37,002 bytes for baseline and 35,274–38,474 bytes for shared. Split's setup savings are outside the cold timing.
 
+The follow-on run compares the same shared-path circuit under `dev_fast` and `pq_120`. [PQ120 cold benchmark](pcd-v1-pq120-cold.md)
+
 ## Reproduce on macOS
 
 Use separate executables for the baseline and shared circuits. The recorded run is under `target/pcd-runs/revision4-shared-settlement`.

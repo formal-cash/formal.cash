@@ -9,7 +9,7 @@ use p3_circuit::{ExprId, StatementExport};
 use p3_field::{Field, PrimeCharacteristicRing};
 use p3_recursion::TrustedPreparedInput;
 
-use crate::in_circuit_recursion::{FriChallenge, FriVal};
+use crate::in_circuit_recursion::{FriChallenge, FriVal, RecursionFriPolicy};
 use crate::pcd::application::{Action, Delivery, Genesis};
 use crate::pcd::fixtures::{self, Event, CHECKPOINT};
 use crate::pcd::settlement::{hash_bytes, HASH_EVENT_ID, HASH_MONETARY, HASH_TRANSITION};
@@ -66,6 +66,7 @@ impl ClaimStatement {
 pub struct ColdProfile {
     pub statement: ClaimStatement,
     pub ids: ExternalIdPacking,
+    pub fri: RecursionFriPolicy,
 }
 
 impl From<ClaimStatement> for ColdProfile {
@@ -73,6 +74,7 @@ impl From<ClaimStatement> for ColdProfile {
         Self {
             statement,
             ids: ExternalIdPacking::default(),
+            fri: prepared::POLICY,
         }
     }
 }
@@ -506,7 +508,7 @@ fn prove_outputs<K>(
         statement,
         ..
     } = build_relation(genesis, event, selected, profile.statement, profile.ids)?;
-    let prepared = prepared::prepare_exports(builder, &exports, true)?;
+    let prepared = prepared::prepare_exports_with_policy(builder, &exports, true, profile.fri)?;
     drop(exports);
     let preparation = start.elapsed();
     let mut runner = prepared.circuit.runner();
@@ -570,13 +572,14 @@ fn open_fixture_proof(
     ),
     String,
 > {
-    open_proof_words(verifier, proof, &claim_words(claim)?)
+    open_proof_words(verifier, proof, &claim_words(claim)?, prepared::POLICY)
 }
 
 fn open_proof_words(
     verifier: &[u8],
     proof: &[u8],
     words: &[FriVal],
+    policy: RecursionFriPolicy,
 ) -> Result<
     (
         p3_recursion::artifact::TypedArtifactVerifier<crate::in_circuit_recursion::FriStarkConfig>,
@@ -587,7 +590,7 @@ fn open_proof_words(
     use p3_field::PrimeField32;
     use p3_recursion::artifact::{CanonicalStatement, PortableArtifactImport};
 
-    let authority = wire::decode_verifier(verifier)?;
+    let authority = wire::decode_verifier(verifier, policy)?;
     let bytes: Vec<_> = words
         .iter()
         .flat_map(|word| word.as_canonical_u32().to_le_bytes())
@@ -703,7 +706,7 @@ fn open_packet(
     verifier: &[u8],
     packet: &[u8],
     expected: &NoteClaim,
-    mode: ClaimStatement,
+    profile: impl Into<ColdProfile>,
 ) -> Result<
     (
         p3_recursion::artifact::TypedArtifactVerifier<crate::in_circuit_recursion::FriStarkConfig>,
@@ -711,6 +714,8 @@ fn open_packet(
     ),
     String,
 > {
+    let profile = profile.into();
+    let mode = profile.statement;
     if packet.len() <= 4 + NoteClaim::LEN
         || packet.len() > MAX_FIXTURE_PACKET
         || !packet.starts_with(mode.tag())
@@ -726,6 +731,7 @@ fn open_packet(
         verifier,
         &packet[4 + NoteClaim::LEN..],
         &mode.words(&claim)?,
+        profile.fri,
     )
 }
 
@@ -820,7 +826,7 @@ fn build_monetary_fork(
                 let note = live
                     .get(&claim.output)
                     .ok_or("missing monetary parent continuation")?;
-                import_fork_note(note, claim, mode)
+                import_fork_note(note, claim, profile)
             })
             .collect::<Result<Vec<_>, _>>()?;
         let inputs = parents
@@ -841,21 +847,21 @@ fn build_monetary_fork(
                     prove_with_profile(&genesis, event, selected, profile)?
                 }
                 ([parent], Some(step)) => {
-                    compose::monetary_split_projection(*parent, step, mode, selected)?
+                    compose::monetary_split_projection(*parent, step, profile, selected)?
                 }
                 ([parent], None) => {
                     let step = prove_with_profile(&genesis, event, selected, profile)?;
-                    compose::monetary_advance_with_statement(*parent, &step, mode)?
+                    compose::monetary_advance_with_statement(*parent, &step, profile)?
                 }
                 ([left, right], None) if event.action == Action::Merge => {
-                    let pair = compose::monetary_pair(*left, *right, mode, &event.parents)?;
+                    let pair = compose::monetary_pair(*left, *right, profile, &event.parents)?;
                     pair.report("monetary-fork-pair", index);
                     let step = prove_with_profile(&genesis, event, selected, profile)?;
-                    compose::monetary_merge(&pair, &step, mode)?
+                    compose::monetary_merge(&pair, &step, profile)?
                 }
                 _ => return Err("unregistered fork action".into()),
             };
-            import_fork_note(&note, claim, mode)?;
+            import_fork_note(&note, claim, profile)?;
             note.report(&format!("monetary-fork-{}-{selected}", event.label), index);
             outgoing.push((claim.output, note));
         }
@@ -874,7 +880,7 @@ fn build_monetary_fork(
 fn import_fork_note(
     note: &Certified<MonetaryNote>,
     claim: &NoteClaim,
-    mode: ClaimStatement,
+    profile: impl Into<ColdProfile>,
 ) -> Result<
     (
         p3_recursion::artifact::TypedArtifactVerifier<crate::in_circuit_recursion::FriStarkConfig>,
@@ -882,8 +888,9 @@ fn import_fork_note(
     ),
     String,
 > {
-    let packet = encode_packet(note, claim, mode)?;
-    open_packet(&note.verifier_bytes, &packet, claim, mode)
+    let profile = profile.into();
+    let packet = encode_packet(note, claim, profile.statement)?;
+    open_packet(&note.verifier_bytes, &packet, claim, profile)
 }
 
 pub fn prepare_cold_merge(
@@ -891,8 +898,10 @@ pub fn prepare_cold_merge(
     dir: &Path,
     profile: impl Into<ColdProfile>,
 ) -> Result<(), String> {
+    let profile = profile.into();
+    report_cold_policy(profile.fri);
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    build_monetary_fork(reverse, Some(dir), profile.into())
+    build_monetary_fork(reverse, Some(dir), profile)
 }
 
 fn write_fixture_note(
@@ -914,7 +923,7 @@ fn read_fixture_note(
     dir: &Path,
     name: &str,
     claim: &NoteClaim,
-    mode: ClaimStatement,
+    profile: ColdProfile,
 ) -> Result<
     (
         p3_recursion::artifact::TypedArtifactVerifier<crate::in_circuit_recursion::FriStarkConfig>,
@@ -935,7 +944,14 @@ fn read_fixture_note(
         }
         Ok(bytes)
     };
-    open_packet(&read("verifier")?, &read("note")?, claim, mode)
+    open_packet(&read("verifier")?, &read("note")?, claim, profile)
+}
+
+fn report_cold_policy(policy: RecursionFriPolicy) {
+    println!(
+        "stage=cold-policy profile={} queries={} log_blowup={} max_log_arity={} commit_grinding_bits={} query_grinding_bits={}",
+        policy.label, policy.num_queries, policy.log_blowup, policy.max_log_arity, policy.pow_bits, policy.pow_bits
+    );
 }
 
 pub fn run_cold_merge(
@@ -946,17 +962,19 @@ pub fn run_cold_merge(
 ) -> Result<(), String> {
     let profile = profile.into();
     let mode = profile.statement;
+    report_cold_policy(profile.fri);
     let start = Instant::now();
     let genesis = fixtures::fork_genesis();
     let fixture = fixtures::build(reverse).map_err(|e| format!("{e:?}"))?;
     let event = fixture.event("merge");
     let pair = super::measure_rss("cold-pair", || {
-        let (left_authority, left) = read_fixture_note(tips, "tip-0", &event.parents[0], mode)?;
-        let (right_authority, right) = read_fixture_note(tips, "tip-1", &event.parents[1], mode)?;
+        let (left_authority, left) = read_fixture_note(tips, "tip-0", &event.parents[0], profile)?;
+        let (right_authority, right) =
+            read_fixture_note(tips, "tip-1", &event.parents[1], profile)?;
         compose::monetary_pair(
             imported_input(&left_authority, &left)?,
             imported_input(&right_authority, &right)?,
-            mode,
+            profile,
             &event.parents,
         )
     })?;
@@ -966,7 +984,7 @@ pub fn run_cold_merge(
     })?;
     step.report("cold-merge-step", 0);
     let note = super::measure_rss("cold-merge-link", || {
-        compose::monetary_merge(&pair, &step, mode)
+        compose::monetary_merge(&pair, &step, profile)
     })?;
     drop((pair, step));
     note.report("cold-merge-link", 0);
@@ -985,22 +1003,22 @@ pub fn run_cold_monetary_respend(
     profile: impl Into<ColdProfile>,
 ) -> Result<(), String> {
     let profile = profile.into();
-    let mode = profile.statement;
+    report_cold_policy(profile.fri);
     let start = Instant::now();
     let genesis = fixtures::fork_genesis();
     let fixture = fixtures::build(reverse).map_err(|e| format!("{e:?}"))?;
     let event = fixture.event("respend");
-    let (authority, verified) = read_fixture_note(merged, "merged", &event.parents[0], mode)?;
+    let (authority, verified) = read_fixture_note(merged, "merged", &event.parents[0], profile)?;
     let step = prove_with_profile::<MonetaryStep>(&genesis, event, 0, profile)?;
     step.report("cold-respend-step", 0);
     let note = compose::monetary_advance_with_statement(
         imported_input(&authority, &verified)?,
         &step,
-        mode,
+        profile,
     )?;
     drop((step, verified, authority));
     let expected = &event.projected.claims[0];
-    import_fork_note(&note, expected, mode)?;
+    import_fork_note(&note, expected, profile)?;
     note.report("cold-respend-link", 0);
     println!(
         "stage=cold-respend-total elapsed_us={}",
@@ -1024,6 +1042,11 @@ mod tests {
         let (authority, proof) =
             open_packet(&seed.verifier_bytes, &packet, &expected, mode).unwrap();
         assert_eq!(seed.claim.len(), 8);
+        let wrong_policy = ColdProfile {
+            fri: RecursionFriPolicy::pq_120(),
+            ..mode.into()
+        };
+        assert!(open_packet(&seed.verifier_bytes, &packet, &expected, wrong_policy).is_err());
         assert!(open_packet(
             &seed.verifier_bytes,
             &packet,

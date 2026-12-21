@@ -40,18 +40,36 @@ pub(super) fn prepare(
     exports: &[ExprId],
     recursive: bool,
 ) -> Result<Prepared, String> {
+    prepare_with_policy(builder, exports, recursive, POLICY)
+}
+
+pub(super) fn prepare_with_policy(
+    builder: CircuitBuilder<FriChallenge>,
+    exports: &[ExprId],
+    recursive: bool,
+    policy: RecursionFriPolicy,
+) -> Result<Prepared, String> {
     let exports = exports
         .iter()
         .copied()
         .map(StatementExport::Base)
         .collect::<Vec<_>>();
-    prepare_exports(builder, &exports, recursive)
+    prepare_exports_with_policy(builder, &exports, recursive, policy)
 }
 
 pub(super) fn prepare_exports(
+    builder: CircuitBuilder<FriChallenge>,
+    exports: &[StatementExport],
+    with_permutation_tables: bool,
+) -> Result<Prepared, String> {
+    prepare_exports_with_policy(builder, exports, with_permutation_tables, POLICY)
+}
+
+pub(super) fn prepare_exports_with_policy(
     mut builder: CircuitBuilder<FriChallenge>,
     exports: &[StatementExport],
     with_permutation_tables: bool,
+    policy: RecursionFriPolicy,
 ) -> Result<Prepared, String> {
     let schema = builder
         .set_statement_exports::<FriVal>(exports)
@@ -59,9 +77,9 @@ pub(super) fn prepare_exports(
     let circuit = builder
         .build()
         .map_err(|e| format!("build relation: {e}"))?;
-    let mut prover = BatchStarkProver::new(make_fri_stark_config(POLICY))
-        .with_table_packing(POLICY.table_packing())
-        .with_alu_variant(POLICY.air_variant());
+    let mut prover = BatchStarkProver::new(make_fri_stark_config(policy))
+        .with_table_packing(policy.table_packing())
+        .with_alu_variant(policy.air_variant());
     if std::env::var_os("FC_FRI_DEBUG_LOOKUPS").is_some() {
         prover = prover.with_debug_lookups();
     }
@@ -76,7 +94,7 @@ pub(super) fn prepare_exports(
         airs.push(Box::new(RecomposeAirBuilder::<4>::new(1, true)));
         prover.register_table_prover(Box::new(Poseidon2Prover::new(
             shared,
-            POLICY.constraint_profile(),
+            policy.constraint_profile(),
         )));
         prover.register_table_prover(Box::new(RecomposeProver::<4>::new(1, true)));
     }
@@ -88,7 +106,7 @@ pub(super) fn prepare_exports(
             &circuit,
             &preprocessors,
             &airs,
-            POLICY.constraint_profile(),
+            policy.constraint_profile(),
         )
         .map_err(|e| format!("prepare relation: {e}"))?;
     let verifier = prepared.verifier();
