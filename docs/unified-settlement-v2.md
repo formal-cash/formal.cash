@@ -144,3 +144,64 @@ python3 scripts/dev.py audit-lean
 See the [funded Regtest driver](../tools/ironwood-regtest/README.md#funded-fcq2-run)
 for the live local-node experiment. The [V1 qualification](pcd-v1-qualification.md)
 covers the existing recursive wallet.
+
+## Native Lean qualification
+
+PR 5 covers the public Fixture genesis, Ironwood OP_RETURN, unconditional
+policy, 100-unit mint and two unary payments. The qualification uses synthetic
+inclusions at heights 113, 258 and 65,539. The funded PR 4 experiment above
+supplies separate evidence about the carrier.
+
+[ReceiptReplay](../formal/FormalCash/PCD/ReceiptReplay.lean) proves that equal
+lineage roots recover the same ordered unfolding under binding on the compared
+calls. This includes the two ordered children of an abstract merge. Each
+effect ID must bind its transition and ordered parent IDs including slots.
+The checked map must validate its entries and enumerate exactly the reachable
+keys without duplicates. Under these premises each required key has a checked
+entry, including an ancestor reached down both sides of a diamond. The map
+contract and merge theorem specify future wallet behavior. The current Rust
+verifier processes a bounded linear path.
+
+[FriNative](../formal/FormalCash/PCD/Backend/FriNative.lean) separates three claims.
+
+* `canonical_decode` gives uniqueness for valid candidates that exactly
+  re-encode. `accepted_settles` uses an approved artifact, canonical FCQ2
+  packing and the existing admission protocol. It requires sound PCS,
+  program and geometry binding, batch identities and lookup soundness.
+  The trace-to-application readout is an explicit premise. It includes the
+  certified lineage, input opening or issuance authority, amount rows,
+  ledger projection and checked receipt evidence. Arbitrary Rust proof bytes
+  have yet to be refined to these premises.
+* `lineage_settles` uses the checked entry for the certified effect ID.
+  The same selected transaction supplies the Ironwood token, commitment,
+  height and position. The caller authenticates the selected view, immutable
+  domain, effect construction, projection, resolver and consensus uniqueness.
+  The proof establishes local ledger validity and settlement. It leaves
+  key ownership, availability and reorg recovery to the wallet.
+* `replay_closed_union` invokes the shared agreement theorem for a prefix
+  extension on one fork. Both branches must be locally valid and settled
+  under a common schedule. Its distinct keys must cover the union exactly
+  in increasing position order. Dense ordinals then follow from list indices.
+  Heights can have gaps. The restricted native path requires increasing
+  heights and does not cover two dependent payments in one block.
+
+Run from the repository root with a fresh output path.
+
+```sh
+cargo build --locked --profile iteration -p fc-pcd --features pcd-fri --example ironwood_fri
+python3 scripts/pcd_native_qualify.py \
+  --worker "${CARGO_TARGET_DIR:-target}/iteration/examples/ironwood_fri" \
+  --output target/pcd-runs/native-qualification
+python3 scripts/dev.py audit-lean
+```
+
+The [runner](../scripts/pcd_native_qualify.py) regenerates the three proofs
+and compares the four compiled relations and deterministic reports with
+[separate V2 pins](../fixtures/pcd/v2). Lean independently recomputes the
+transitions, effects, lineages and all 315 packed public words. It checks
+210 parent links, 24 AIR table instances represented by eight distinct
+symbolic programs, four ordered child calls, 104 matrices, 32 preprocessing
+words and the geometry of 12 outer and 16 child queries. The runner checks
+the attached statement and proof digest and exercises seven negative cases.
+These are fixture checks under dev_fast. Production soundness parameters,
+wallet acceptance and native Split and Merge circuits remain open.

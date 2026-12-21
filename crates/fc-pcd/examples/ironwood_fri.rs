@@ -115,6 +115,16 @@ fn main() -> Result<(), String> {
             prove.as_millis(),
             start.elapsed().as_millis()
         );
+        if let Some(directory) = std::env::var_os("FC_NATIVE_AUDIT") {
+            let directory = std::path::Path::new(&directory);
+            std::fs::write(
+                directory.join(format!("claim-{i}.bin")),
+                claim.encode().unwrap(),
+            )
+            .map_err(|e| e.to_string())?;
+            std::fs::write(directory.join(format!("packet-{i}.bin")), &proof.package)
+                .map_err(|e| e.to_string())?;
+        }
         current = Some((claim, proof));
     }
     Ok(())

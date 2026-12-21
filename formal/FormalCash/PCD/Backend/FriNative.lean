@@ -1,0 +1,176 @@
+import FormalCash.PCD.ReceiptReplay
+import FormalCash.PCD.Backend.FriAdmission
+import FormalCash.PCD.Backend.FriLocalStep
+
+namespace FormalCash.PCD.FriNative
+
+open Qualification NativeSettlement ReceiptReplay FriLocalStep FriAdmission
+
+/-- Decoding by a canonical candidate and exact re-encoding. The policy,
+    reserved rank and slot restrictions are part of ClaimV2.Valid. -/
+def Decodes (bytes : List UInt8) (q : ClaimV2.Claim) : Prop :=
+  ClaimV2.Valid q ∧ ClaimV2.encode q = bytes
+
+theorem canonical_decode {bytes : List UInt8} {a b : ClaimV2.Claim}
+    (left : Decodes bytes a) (right : Decodes bytes b) :
+    a = b ∧ bytes.length = 210 :=
+  ⟨ClaimV2.claim_injective left.1 right.1 (left.2.trans right.2.symm),
+    left.2 ▸ ClaimV2.claim_length left.1⟩
+
+def fold (ctx : ClaimContext) (id : Hash32) (parents : List Digest) : Digest :=
+  hashBytes 38 ([ctx.network] ++ ctx.genesis.toBytes ++ ctx.asset.toBytes ++
+    [UInt8.ofNat parents.length] ++ parents.flatMap digestBytes ++ id.toBytes)
+
+structure Witness where
+  event : Event
+  receipt : Receipt
+  effect : Effect
+  transition : Hash32
+  token : Hash32
+
+/-- One fixed view and schedule. effectId reconstructs the FCE2 preimage,
+    including the selected action, transition and ordered output references. -/
+structure Checked (v : View) (s : Schedule) (effectId : Witness → Hash32)
+    (key : Hash32) (w : Witness) : Prop where
+  keyMatches : effectId w = key
+  ordinal : s.keys[w.event.ordinal]? = some key
+  clock : s.position key = w.effect.height
+  selected : v.atOrdinal w.event.ordinal = some w.effect
+  observed : Observed w.receipt w.effect w.token
+  digest : commitment v.mode w.effect = some w.transition
+  projected : v.project w.effect w.transition = some w.event
+
+/-- Input resolution is the application readout obligation. It includes the
+    private seal opening and the fixed authority for issuance. -/
+inductive Carrier (v : View) (token : Hash32) : Action → List OutputRef → Prop where
+  | mint (authority : token = v.authority) : Carrier v token .mint []
+  | pay (ref : OutputRef) (opening : token = v.resolve ref) : Carrier v token .pay [ref]
+
+theorem receipt_to_local {v : View} {s : Schedule} {id : Witness → Hash32}
+    {key : Hash32} {w : Witness} {history : List Event} {inputs outputs : List (List Nat)}
+    (checked : Checked v s id key w)
+    (carrier : Carrier v w.token w.event.action w.event.inputs)
+    (amounts : AmountRows w.event.action inputs outputs)
+    (ledger : LedgerProjection history w.event inputs outputs) :
+    CanonicalReplay.Local history w.event ∧ Settled v w.event := by
+  refine ⟨projected_monetary_rows_legal amounts ledger, w.effect, w.transition,
+    checked.selected, checked.digest, checked.projected, ?_, ?_⟩
+  · intro mint
+    rw [mint] at carrier
+    generalize w.event.inputs = refs at carrier
+    cases carrier with
+    | mint eq => exact ⟨w.receipt, eq ▸ checked.observed⟩
+  · generalize w.event.inputs = refs at carrier ⊢
+    generalize w.event.action = action at carrier
+    cases carrier with
+    | mint => simp
+    | pay ref eq =>
+      intro r h
+      obtain rfl := List.mem_singleton.mp h
+      exact ⟨w.receipt, eq ▸ checked.observed⟩
+
+private theorem root_member (t : Tree) : t.id ∈ t.ids := by
+  cases t <;> simp [Tree.id, Tree.ids]
+
+/-- The trace supplies the certified tree and the application equations.
+    The receipt verifier independently supplies the observed tree and map. -/
+structure Readout (v : View) (s : Schedule) (id : Witness → Hash32)
+    (lookup : Hash32 → Witness) (history : List Event) (q : ClaimV2.Claim) where
+  certified : Tree
+  observed : Tree
+  allowed : Tree → Prop
+  binding : Binding (fold q.fields.context) allowed
+  compiled : certified.closed allowed
+  visited : observed.closed allowed
+  claimId : certified.id = q.fields.eventId
+  certifiedRoot : certified.root (fold q.fields.context) = q.fields.prefixRoot
+  receiptRoot : observed.root (fold q.fields.context) = q.fields.prefixRoot
+  bundle : Bundle (fun k => Checked v s id k (lookup k)) observed
+  height : q.fields.height.toNat = (lookup q.fields.eventId).receipt.height
+  position : q.fields.txPosition.toNat = (lookup q.fields.eventId).receipt.txPosition
+  inputs : List (List Nat)
+  outputs : List (List Nat)
+  carrier : Carrier v (lookup q.fields.eventId).token (lookup q.fields.eventId).event.action
+    (lookup q.fields.eventId).event.inputs
+  rows : AmountRows (lookup q.fields.eventId).event.action inputs outputs
+  ledger : LedgerProjection history (lookup q.fields.eventId).event inputs outputs
+
+def Conclusion (v : View) (s : Schedule) (lookup : Hash32 → Witness)
+    (history : List Event) (q : ClaimV2.Claim) : Prop :=
+  let w := lookup q.fields.eventId
+  CanonicalReplay.Local history w.event ∧ Settled v w.event ∧
+    q.fields.height.toNat = w.effect.height ∧ q.fields.txPosition.toNat = w.effect.txPosition ∧
+    s.ref q.fields.eventId q.fields.outputIndex.toNat = (w.event.ordinal, q.fields.outputIndex.toNat)
+
+theorem lineage_settles {v : View} {s : Schedule} {id : Witness → Hash32}
+    {lookup : Hash32 → Witness} {history : List Event} {q : ClaimV2.Claim}
+    (r : Readout v s id lookup history q) : Conclusion v s lookup history q := by
+  have coverage := exact_coverage r.binding r.compiled r.visited
+    (r.certifiedRoot.trans r.receiptRoot.symm) r.bundle
+  have checked := coverage.2.2 q.fields.eventId (r.claimId ▸ root_member r.certified)
+  have step := receipt_to_local checked r.carrier r.rows r.ledger
+  exact ⟨step.1, step.2, r.height.trans checked.observed.1,
+    r.position.trans checked.observed.2.2.1, stable_reference s checked.ordinal _⟩
+
+/-- Conditional on the existing admission protocol and on readout from a
+    satisfying trace of this exact pinned program and public statement. -/
+theorem accepted_settles {Proof F : Type} [Lean.Grind.CommRing F]
+    {native : NativeInput Proof} (protocol : Protocol (F := F) native)
+    {registry : List Fri.ArtifactPin} {expected observed : Fri.ArtifactPin}
+    {bytes proofBytes : List UInt8} {words : List Nat} {q : ClaimV2.Claim}
+    {v : View} {s : Schedule} {id : Witness → Hash32} {lookup : Hash32 → Witness}
+    {history : List Event}
+    (pin : Fri.ArtifactPin.check registry expected observed = true)
+    (width : expected.width = 105) (decoded : Decodes bytes q)
+    (packed : Fri.packWords bytes = some words)
+    (accepted : native.accepts observed (words.map UInt32.ofNat) proofBytes = true)
+    (readout : ∀ proof trace, protocol.commitsTrace expected (words.map UInt32.ofNat) proof trace →
+      trace.tables.map Table.shape = protocol.shape expected →
+      trace.tables.map (fun table => (table.base, table.extension)) = protocol.programs expected →
+      SatisfyingTrace trace → Nonempty (Readout v s id lookup history q)) :
+    expected = observed ∧ words.length = expected.width ∧ Fri.unpackWords words = bytes ∧
+      Conclusion v s lookup history q := by
+  simp only [Fri.ArtifactPin.check, Bool.and_eq_true, decide_eq_true_eq] at pin
+  obtain rfl := pin.1.1
+  obtain ⟨proof, trace, _, committed, shape, programs, ok⟩ :=
+    accepted_bytes_satisfy_compiled_trace protocol accepted
+  obtain ⟨r⟩ := readout proof trace committed shape programs ok
+  exact ⟨rfl, (ClaimV2.words_length decoded.1 (decoded.2.symm ▸ packed)).trans width.symm,
+    Fri.unpack_pack_words packed, lineage_settles r⟩
+
+open CanonicalReplay in
+theorem replay_extension {old next : View} (extension : Extends old next)
+    {left right : List Event}
+    (l : ∀ e ∈ left, Local (unique left) e ∧ Settled old e)
+    (r : ∀ e ∈ right, Local (unique right) e ∧ Settled next e)
+    {endOrdinal : Nat} (coverage : ∀ i, i < endOrdinal ↔ ∃ e ∈ left ++ right, e.ordinal = i) :
+    (union left right).foldlM Qualification.apply ⟨0, 0, []⟩ = some (state (union left right)) :=
+  compatible_branches_replay (AuthenticatedReplay.compatible_of_agreement (native_agreement next)
+    (fun e h => (l e h).1) (fun e h => (r e h).1)
+    (fun e h => settled_extends extension (l e h).2) (fun e h => (r e h).2) coverage)
+
+/- Every key in the common schedule occurs in the union. Each branch supplies
+    the ordinal witness from receipt checking, so neither branch needs its own
+    numbering, and no coverage condition on block heights is imposed. -/
+open CanonicalReplay in
+theorem replay_closed_union {old next : View} (extension : Extends old next)
+    (s : Schedule) {left right : List Event}
+    (l : ∀ e ∈ left, Local (unique left) e ∧ Settled old e ∧ ∃ k, s.keys[e.ordinal]? = some k)
+    (r : ∀ e ∈ right, Local (unique right) e ∧ Settled next e ∧ ∃ k, s.keys[e.ordinal]? = some k)
+    (closed : ∀ k ∈ s.keys, ∃ e ∈ left ++ right, s.keys[e.ordinal]? = some k) :
+    (union left right).foldlM Qualification.apply ⟨0, 0, []⟩ = some (state (union left right)) := by
+  refine replay_extension (endOrdinal := s.keys.length) extension
+    (fun e h => ⟨(l e h).1, (l e h).2.1⟩) (fun e h => ⟨(r e h).1, (r e h).2.1⟩) ?_
+  intro i
+  constructor
+  · intro hi
+    obtain ⟨e, he, atKey⟩ := closed s.keys[i] (List.getElem_mem hi)
+    have eq := (stable_reference s atKey 0).symm.trans
+      (stable_reference s (List.getElem?_eq_getElem hi) 0)
+    exact ⟨e, he, congrArg Prod.fst eq⟩
+  · rintro ⟨e, he, rfl⟩
+    obtain ⟨_, key⟩ := (List.mem_append.mp he).elim
+      (fun h => (l e h).2.2) (fun h => (r e h).2.2)
+    exact (List.getElem?_eq_some_iff.mp key).choose
+
+end FormalCash.PCD.FriNative

@@ -363,7 +363,19 @@ impl Registry {
         let depth = path.len().checked_sub(1).ok_or("missing mint")?;
         self.check_profile(depth, claim, p)?;
         receipts(&self.genesis, path, claim)?;
-        wire::open_continuation(TAG, &p.verifier, &p.package, &words(claim)?)?;
+        let (authority, verified) =
+            wire::open_continuation(TAG, &p.verifier, &p.package, &words(claim)?)?;
+        if let Some(dir) = std::env::var_os("FC_PCD_FRI_QUERY_EXPORT") {
+            let input = monetary::imported_input(&authority, &verified)?;
+            let header = TAG.len() + Claim::WORDS * size_of::<u32>();
+            super::opening_export::capture_outer_queries(
+                std::path::Path::new(&dir),
+                &p.package[header..],
+                input.verifier,
+                input.proof,
+                input.claim,
+            )?;
+        }
         Ok(())
     }
 }

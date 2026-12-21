@@ -77,6 +77,16 @@ import FormalCash
 #print axioms FormalCash.PCD.NativeSettlement.fixed_opening
 #print axioms FormalCash.PCD.NativeSettlement.linked_parent
 #print axioms FormalCash.PCD.NativeSettlement.settled_extends
+#print axioms FormalCash.PCD.ReceiptReplay.ordered_lineage
+#print axioms FormalCash.PCD.ReceiptReplay.exact_coverage
+#print axioms FormalCash.PCD.ReceiptReplay.stable_reference
+#print axioms FormalCash.PCD.ReceiptReplay.sparse_order
+#print axioms FormalCash.PCD.FriNative.canonical_decode
+#print axioms FormalCash.PCD.FriNative.receipt_to_local
+#print axioms FormalCash.PCD.FriNative.lineage_settles
+#print axioms FormalCash.PCD.FriNative.accepted_settles
+#print axioms FormalCash.PCD.FriNative.replay_extension
+#print axioms FormalCash.PCD.FriNative.replay_closed_union
 #print axioms FormalCash.PCD.ClaimV2.claim_length
 #print axioms FormalCash.PCD.ClaimV2.claim_injective
 #print axioms FormalCash.PCD.ClaimV2.words_length

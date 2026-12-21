@@ -204,6 +204,10 @@ def main() -> None:
         run(lake, "--quiet", "exe", "pcd_fri_bindings", str(fri_catalog), str(fri_catalog),
             cwd=ROOT / "formal")
 
+        native_catalog = ROOT / "fixtures" / "pcd" / "v2" / "qualification-fri-bindings.txt"
+        run(lake, "--quiet", "exe", "pcd_fri_bindings", "--v2",
+            str(native_catalog), str(native_catalog), cwd=ROOT / "formal")
+
         cert_path = ROOT / "target" / "formal_cash_cert.export"
         cert_path.parent.mkdir(parents=True, exist_ok=True)
         run(lake, "--quiet", "exe", "cert_export", str(cert_path), cwd=ROOT / "formal")
