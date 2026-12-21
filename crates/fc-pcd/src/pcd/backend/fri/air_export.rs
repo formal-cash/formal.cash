@@ -10,9 +10,13 @@ use p3_air::{
     BaseAir,
 };
 use p3_batch_stark::symbolic::get_symbolic_constraints;
-use p3_circuit_prover::CircuitVerifier;
-use p3_field::{BasedVectorSpace, PrimeField32};
+use p3_batch_stark::StarkGenericConfig;
+use p3_circuit_prover::{CircuitProverData, CircuitVerifier};
+use p3_commit::{Pcs, UnivariateStarkPcs};
+use p3_field::{BasedVectorSpace, PrimeCharacteristicRing, PrimeField32};
 use p3_lookup::{logup::LogUpGadget, Kind};
+use p3_matrix::Matrix;
+use p3_recursion::artifact::{ArtifactLimits, PortableArtifactExport};
 
 use crate::in_circuit_recursion::{FriChallenge, FriStarkConfig, FriVal};
 
@@ -138,6 +142,36 @@ fn indices(text: &mut String, values: impl IntoIterator<Item = usize>) {
     text.push('\n');
 }
 
+#[derive(Default)]
+struct CountTerm {
+    negative: bool,
+    columns: Vec<usize>,
+}
+
+impl CountTerm {
+    // Collect the fixed factors and any explicit negation. Some tables also
+    // encode signed counts directly in their preprocessing columns.
+    fn collect(&mut self, expr: &Base) -> Result<(), String> {
+        match expr {
+            SymbolicExpr::Leaf(BaseLeaf::Variable(var))
+                if matches!(var.entry, BaseEntry::Preprocessed { offset: 0 }) =>
+            {
+                self.columns.push(var.index);
+                Ok(())
+            }
+            SymbolicExpr::Mul { x, y, .. } => {
+                self.collect(x)?;
+                self.collect(y)
+            }
+            SymbolicExpr::Neg { x, .. } => {
+                self.negative = !self.negative;
+                self.collect(x)
+            }
+            _ => Err("unsupported qualification lookup multiplicity".into()),
+        }
+    }
+}
+
 pub(super) fn capture(
     directory: &Path,
     artifact: &str,
@@ -236,4 +270,127 @@ pub(super) fn capture(
         writeln!(binding, "air {index} {} {digest}", degrees[index]).unwrap();
     }
     fs::write(directory.join(format!("{artifact}.air-binding")), binding).map_err(|e| e.to_string())
+}
+
+/// Read the committed preprocessing polynomials back on the trace domain.
+pub(super) fn capture_lookup_counts(
+    directory: &Path,
+    verifier: &CircuitVerifier<FriStarkConfig>,
+    data: &CircuitProverData<FriStarkConfig>,
+) -> Result<(), String> {
+    let proof_data = &data.prover_data;
+    let common = &proof_data.common;
+    let preprocessed = common.preprocessed.as_ref().ok_or("no AIR preprocessing")?;
+    let approved = verifier
+        .common_data()
+        .preprocessed
+        .as_ref()
+        .ok_or("no approved preprocessing")?;
+    if approved.commitment != preprocessed.commitment {
+        return Err("prover preprocessing commitment differs from verifier".into());
+    }
+    let committed = proof_data
+        .prover_only
+        .preprocessed_prover_data
+        .as_ref()
+        .ok_or("missing committed preprocessing data")?;
+    let config = verifier.config();
+    type FriPcs = <FriStarkConfig as StarkGenericConfig>::Pcs;
+    type FriChallenger = <FriStarkConfig as StarkGenericConfig>::Challenger;
+    let pcs = config.pcs();
+    if config.is_zk() != 0 {
+        return Err("qualification selector audit requires the non-hiding trace domain".into());
+    }
+    let artifact = verifier
+        .encode_verifier_artifact(ArtifactLimits::default())
+        .map_err(|err| format!("audit verifier export: {err:?}"))?;
+    let artifact = audit_id(&artifact);
+    let mut counts = format!("fri-lookup-counts-v1 {artifact}\n");
+    let mut totals = [0u64; 2];
+    for (index, lookups) in common.lookups.iter().enumerate() {
+        let mut terms = Vec::new();
+        for lookup in lookups.iter() {
+            if !matches!(&lookup.kind, Kind::Global(name) if name == "WitnessChecks")
+                || lookup.flags.is_some()
+                || lookup.elements.len() != lookup.multiplicities.len()
+            {
+                return Err("unexpected qualification lookup count layout".into());
+            }
+            for expression in &lookup.multiplicities {
+                let mut term = CountTerm::default();
+                term.collect(expression)?;
+                terms.push(term);
+            }
+        }
+        let height = 1usize << verifier.relation().trace_degree_bits()[index];
+        let mut table_totals = [0u64; 2];
+        if !terms.is_empty() {
+            let instance = preprocessed.instances[index]
+                .as_ref()
+                .ok_or("missing lookup preprocessing matrix")?;
+            let domain = <FriPcs as Pcs<FriChallenge, FriChallenger>>::natural_domain_for_degree(
+                pcs, height,
+            );
+            let matrix =
+                <FriPcs as UnivariateStarkPcs<FriChallenge, FriChallenger>>::get_evaluations_on_domain_no_random(
+                    pcs, committed, instance.matrix_index, domain,
+                );
+            if matrix.height() != height
+                || matrix.width() != instance.width
+                || terms
+                    .iter()
+                    .flat_map(|term| &term.columns)
+                    .any(|&col| col >= matrix.width())
+            {
+                return Err(format!(
+                    "lookup preprocessing geometry differs at table {index}"
+                ));
+            }
+            for row_index in 0..height {
+                let row = matrix
+                    .row_slice(row_index)
+                    .ok_or("missing preprocessing row")?;
+                for term in &terms {
+                    let value = term
+                        .columns
+                        .iter()
+                        .fold(FriVal::ONE, |product, &col| product * row[col]);
+                    let signed = if term.negative { -value } else { value };
+                    let residue = signed.as_canonical_u32();
+                    let negative = residue > FriVal::ORDER_U32 / 2;
+                    let magnitude = if negative {
+                        FriVal::ORDER_U32 - residue
+                    } else {
+                        residue
+                    };
+                    let total = &mut table_totals[usize::from(negative)];
+                    *total = total
+                        .checked_add(u64::from(magnitude))
+                        .ok_or("lookup table count overflow")?;
+                }
+            }
+        }
+        for (total, increment) in totals.iter_mut().zip(table_totals) {
+            *total = total
+                .checked_add(increment)
+                .ok_or("lookup trace count overflow")?;
+            if *total >= u64::from(FriVal::ORDER_U32) {
+                return Err("qualification lookup count exceeds the field bound".into());
+            }
+        }
+        writeln!(
+            counts,
+            "table {index} {height} {} {} {}",
+            terms.len(),
+            table_totals[0],
+            table_totals[1]
+        )
+        .unwrap();
+    }
+    if totals[0] != totals[1] {
+        return Err("qualification lookup send and receive totals differ".into());
+    }
+    writeln!(counts, "total {} {}", totals[0], totals[1]).unwrap();
+    fs::write(directory.join(format!("{artifact}.lookup-counts")), counts)
+        .map_err(|err| err.to_string())
 }

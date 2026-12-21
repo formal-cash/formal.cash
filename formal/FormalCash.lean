@@ -14,6 +14,7 @@ import FormalCash.PCD.Backend.FriPreprocessing
 import FormalCash.PCD.Backend.FriSettlementWitness
 import FormalCash.PCD.Backend.FriFold
 import FormalCash.PCD.Backend.FriLookupPolynomial
+import FormalCash.PCD.Backend.FriLookupBounds
 import FormalCash.PCD.Backend.FriPoseidon
 import FormalCash.PCD.Backend.FriPoseidonRounds
 import FormalCash.PCD.Backend.FriRecompose

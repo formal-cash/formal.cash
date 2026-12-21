@@ -344,6 +344,35 @@ def opening_catalog(directory, bindings, edges):
             yield f"{path.name} {sha3(path.read_bytes())}"
 
 
+def lookup_count_catalog(directory, bindings):
+    reports = {path.stem: path for path in directory.glob("*.lookup-counts")}
+    require(reports.keys() == bindings.keys(), "missing or unexpected lookup count report")
+    terms_by_air = {}
+    for artifact, path in sorted(reports.items()):
+        header, *rows, terminal = [line.split() for line in path.read_text().splitlines()]
+        require(header == ["fri-lookup-counts-v1", artifact], f"lookup count identity differs: {artifact}")
+        _, *air_rows = (directory / f"{artifact}.air-binding").read_text().splitlines()
+        require(len(rows) == len(air_rows), f"lookup count table coverage differs: {artifact}")
+        sent_total = received_total = 0
+        for row, air_row in zip(rows, air_rows):
+            _, index, degree, air = air_row.split()
+            if air not in terms_by_air:
+                terms_by_air[air] = sum(
+                    line.startswith("tuple ")
+                    for line in (directory / f"{air}.air").read_text().splitlines()
+                )
+            require(len(row) == 6 and row[:4] == ["table", index, str(1 << int(degree)), str(terms_by_air[air])],
+                    f"lookup count geometry differs: {artifact}/{index}")
+            sent, received = map(int, row[4:])
+            require(sent >= 0 and received >= 0, f"negative lookup count: {artifact}/{index}")
+            sent_total += sent
+            received_total += received
+        require(terminal == ["total", str(sent_total), str(received_total)]
+                and sent_total == received_total and sent_total < 2130706433,
+                f"lookup count totals differ or exceed the KoalaBear bound: {artifact}")
+        yield f"{artifact} {len(rows)} {sent_total} {received_total} {sha3(path.read_bytes())}"
+
+
 def preprocessing_links(directory, bindings, edges):
     paths = {path.stem: path for path in directory.glob("*.preprocessing-links")}
     require(paths.keys() == {f"{parent}-{slot}" for parent in edges for slot in range(2)},
@@ -415,11 +444,15 @@ def main():
     parser.add_argument("--openings", type=Path, help="destination for checked child opening export pins")
     parser.add_argument("--preprocessing-links", type=Path,
                         help="destination for checked child preprocessing wiring")
+    parser.add_argument("--lookup-counts", type=Path,
+                        help="destination for checked counts from committed preprocessing")
     args = parser.parse_args()
     if (args.air is None) != (args.air_index is None):
         parser.error("--air and --air-index must be supplied together")
     if args.openings and not args.air:
         parser.error("--openings requires --air and --air-index")
+    if args.lookup_counts and not args.air:
+        parser.error("--lookup-counts requires --air and --air-index")
     if args.preprocessing_links and not args.openings:
         parser.error("--preprocessing-links requires --openings")
     candidate = json.loads(CANDIDATE.read_text())
@@ -435,6 +468,8 @@ def main():
             airs, index = air_catalog(args.audit / "export", bindings)
         if args.openings:
             opening_pins = list(opening_catalog(args.audit / "export", bindings, edges))
+        if args.lookup_counts:
+            lookup_counts = list(lookup_count_catalog(args.audit / "export", bindings))
         if args.preprocessing_links:
             prep_links = list(preprocessing_links(args.audit / "export", bindings, edges))
     except (ValueError, KeyError, OSError) as error:
@@ -451,6 +486,10 @@ def main():
         print(f"[pcd-fri] {len(opening_pins)} child opening layout and route records pinned")
     if args.preprocessing_links:
         args.preprocessing_links.write_text("\n".join(prep_links) + "\n")
+    if args.lookup_counts:
+        args.lookup_counts.write_text("\n".join(lookup_counts) + "\n")
+        maximum = max(int(row.split()[2]) for row in lookup_counts)
+        print(f"[pcd-fri] {len(lookup_counts)} exact lookup count reports, maximum {maximum} per side")
     print(f"[pcd-fri] {len(bindings)} compiled relations, {len(edges)} two-child verifiers, "
           f"{len(outputs)} archived outputs")
 

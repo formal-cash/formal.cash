@@ -134,12 +134,22 @@ const PCD_FRI_THEOREMS: &[&str] = &[
     "FormalCash.PCD.FriFold.binary_fold_matches_native",
     "FormalCash.PCD.FriFold.arity_four_inserts_current_evaluation",
     "FormalCash.PCD.FriFold.arity_four_fold_matches_native",
+    "FormalCash.PCD.FriFold.authenticated_binary_fold",
+    "FormalCash.PCD.FriFold.authenticated_arity_four_fold",
     "FormalCash.PCD.FriFold.final_polynomial_evaluation_matches",
     "FormalCash.PCD.FriLookupPolynomial.cleared_identity_binds_multiplicity",
     "FormalCash.PCD.FriLookupPolynomial.cleared_lookup_identity_exact",
     "FormalCash.PCD.FriLookupPolynomial.cleared_witness_checks_recover",
     "FormalCash.PCD.FriSettlementWitness.carrier_slots_consume_inputs",
     "FormalCash.PCD.FriSettlementWitness.monetary_settlement_witness_from_slots",
+    "FormalCash.PCD.FriLookupBounds.centered_lookup_count_represents_field_word",
+    "FormalCash.PCD.FriLookupBounds.expanded_lookup_length",
+    "FormalCash.PCD.FriLookupBounds.trace_lookup_multiplicities_bounded",
+    "FormalCash.PCD.FriLookupBounds.trace_lookup_exact_of_cleared_identity",
+    "FormalCash.PCD.FriLocalStep.amount_rows_arity",
+    "FormalCash.PCD.FriSettlementWitness.carrier_slots_shape",
+    "FormalCash.PCD.FriSettlementWitness.ledger_projection_from_checked_rows",
+    "FormalCash.PCD.FriSettlementWitness.monetary_settlement_from_checked_rows",
 ];
 
 fn permitted_axioms() -> Vec<String> {

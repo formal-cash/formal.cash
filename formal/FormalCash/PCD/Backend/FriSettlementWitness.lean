@@ -217,6 +217,52 @@ theorem carrier_slots_consume_inputs {carrierFor : OutputRef → Spec.ZcashOutpo
     · exact both.1
     · exact both.2
 
+theorem carrier_slots_shape {carrierFor : OutputRef → Spec.ZcashOutpoint}
+    {genesisAuthority : Spec.ZcashOutpoint} {fact : EventFactV1}
+    {action : Action} {inputs : List OutputRef}
+    (slots : CarrierSlots carrierFor genesisAuthority fact action inputs) :
+    inputs.length = action.arity.1 ∧ inputs.Nodup := by
+  cases slots with
+  | mint _ | pay _ _ | split _ _ => simp [Action.arity]
+  | merge left right checked =>
+    have different : left ≠ right := by
+      intro same
+      subst right
+      rcases checked with forward | reverse
+      · exact forward.2.2.2.2 rfl
+      · exact reverse.2.2.2.2 rfl
+    simp [Action.arity, different]
+
+/-- These are the remaining ledger links once checked amount and carrier
+    rows supply the action arity, number of inputs, and their distinctness. -/
+structure LedgerLinks (history : List Event) (event : Event)
+    (inputs outputs : List (List Nat)) : Prop where
+  inputAmounts : ((CanonicalReplay.allOutputs history).filter event.spends).map Prod.snd =
+    inputs.map FriAmounts.amount
+  outputAmounts : event.amounts = outputs.map FriAmounts.amount
+  mintPosition : event.action = .mint ↔ event.ordinal = 0
+  producers : ∀ ref ∈ event.inputs, ∃ entry ∈ CanonicalReplay.allOutputs history, entry.1 = ref
+  chronology : ∀ ref ∈ event.inputs, ref.1 < event.ordinal
+  positiveOpening : ∀ note ∈ outputs, ∃ inverse,
+    (note.sum * inverse) % AirBridge.KOALABEAR_P = 1
+
+theorem ledger_projection_from_checked_rows {view : SettlementView} {history : List Event}
+    {event : Event} {inputs outputs : List (List Nat)} {fact : EventFactV1}
+    {genesisAuthority : Spec.ZcashOutpoint}
+    (amounts : AmountRows event.action inputs outputs)
+    (slots : CarrierSlots view.carrierFor genesisAuthority fact event.action event.inputs)
+    (links : LedgerLinks history event inputs outputs) :
+    LedgerProjection history event inputs outputs := by
+  obtain ⟨count, distinct⟩ := carrier_slots_shape slots
+  have arity := amount_rows_arity amounts
+  have outLength : event.amounts.length = outputs.length := by simp [links.outputAmounts]
+  have inLength : event.inputs.length = inputs.length := by simpa [arity] using count
+  have sources := congrArg List.length links.inputAmounts
+  simp only [List.length_map] at sources
+  refine ⟨links.inputAmounts, links.outputAmounts, ?_, sources.trans inLength.symm, distinct,
+    links.mintPosition, links.producers, links.chronology, links.positiveOpening⟩
+  simpa only [outLength, inLength] using arity
+
 /-- The local replay witness combines arithmetic legality with authenticated
     settlement. Each premise corresponds to a separate circuit projection. -/
 theorem monetary_settlement_witness {view : SettlementView} {event : Event}
@@ -259,5 +305,25 @@ theorem monetary_settlement_witness_from_slots {view : SettlementView} {event : 
   have localWitness := monetary_settlement_witness amounts ledger bindings observed canonical txAt indexed
     authority projection carriers.1
   exact ⟨localWitness.1, localWitness.2, fun mint => same ▸ carriers.2 mint⟩
+
+theorem monetary_settlement_from_checked_rows {view : SettlementView} {event : Event}
+    {history : List Event} {inputs outputs : List (List Nat)}
+    (amounts : AmountRows event.action inputs outputs)
+    (ledger : LedgerLinks history event inputs outputs)
+    {a b : FactPaths} {count blockIndex eventIndex : Nat} {root : Digest}
+    (bindings : ComparedOpenings a b count)
+    (observed : Authenticates a count blockIndex eventIndex root)
+    (canonical : Authenticates b count blockIndex eventIndex root)
+    {anchor : Model.WitnessAnchor} {transition : Hash32}
+    (txAt : view.txAt event.ordinal = some anchor.zcashTx)
+    (indexed : view.factFor anchor.zcashTx = some b.fact)
+    (authority : anchor.anchors view.hash view.chain view.asset transition)
+    (projection : view.project a.fact transition = some event)
+    {genesisAuthority : Spec.ZcashOutpoint}
+    (slots : CarrierSlots view.carrierFor genesisAuthority a.fact event.action event.inputs) :
+    CanonicalReplay.Local history event ∧ Settled view event ∧
+      (event.action = .mint → Consumes b.fact genesisAuthority) :=
+  monetary_settlement_witness_from_slots amounts (ledger_projection_from_checked_rows amounts slots ledger)
+    bindings observed canonical txAt indexed authority projection slots
 
 end FormalCash.PCD.FriSettlementWitness

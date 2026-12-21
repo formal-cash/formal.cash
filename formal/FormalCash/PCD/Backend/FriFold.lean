@@ -71,6 +71,65 @@ theorem arity_four_fold_matches_native (half scaled inverseOmega a b c d : F)
   unfold circuitFold4 nativeFold4
   grind
 
+/-- Each fold phase starts by checking the same MMCS cap as the approved
+    row group. Its optional roll-in is multiplied by the matching beta power. -/
+def rollIn (betaPower next : F) (inner : Option F) : F :=
+  match inner with
+  | none => next
+  | some value => next + betaPower * value
+
+theorem authenticated_binary_fold {Digest : Type} {hash : List F → Digest}
+    {compress : Digest → Digest → Digest}
+    {half scaled beta current sibling low high : F} {bit : Bool} {inner : Option F}
+    {observed reference : List (FriMmcs.Level F Digest)}
+    (twoHalf : half + half = 1)
+    (paths : FriMmcs.QueryBinding hash compress (hash [if bit then sibling else current,
+        if bit then current else sibling]) (hash [low, high]) observed reference)
+    (leaf : hash [if bit then sibling else current, if bit then current else sibling] =
+        hash [low, high] → [if bit then sibling else current, if bit then current else sibling] = [low, high])
+    (cap : FriMmcs.queryRoot hash compress [[if bit then sibling else current, if bit then current else sibling]]
+      observed = FriMmcs.queryRoot hash compress [[low, high]] reference) :
+    rollIn (beta * beta) (circuitPair half scaled current sibling bit) inner =
+      rollIn (beta * beta) (nativePair half scaled low high) inner := by
+  obtain ⟨base, _⟩ := FriMmcs.same_mmcs_cap_binds_query paths (by cases bit <;> rfl) leaf cap
+  cases bit
+  · simp at base
+    obtain ⟨rfl, rfl⟩ := base
+    exact congrArg (fun x => rollIn (beta * beta) x inner)
+      (binary_fold_matches_native half scaled _ _ twoHalf false)
+  · simp at base
+    obtain ⟨rfl, rfl⟩ := base
+    exact congrArg (fun x => rollIn (beta * beta) x inner)
+      (binary_fold_matches_native half scaled _ _ twoHalf true)
+
+theorem authenticated_arity_four_fold {Digest : Type} {hash : List F → Digest}
+    {compress : Digest → Digest → Digest}
+    {half scaled inverseOmega beta current s₀ s₁ s₂ a b c d : F} {low high : Bool} {inner : Option F}
+    {observed reference : List (FriMmcs.Level F Digest)}
+    (twoHalf : half + half = 1)
+    (omegaSquare : inverseOmega * inverseOmega = -1)
+    (paths : FriMmcs.QueryBinding hash compress
+      (hash (circuitRow4 (bitValue low) (bitValue high) current s₀ s₁ s₂))
+      (hash [a, b, c, d]) observed reference)
+    (leaf : hash (circuitRow4 (bitValue low) (bitValue high) current s₀ s₁ s₂) = hash [a, b, c, d] →
+      circuitRow4 (bitValue low) (bitValue high) current s₀ s₁ s₂ = [a, b, c, d])
+    (cap : FriMmcs.queryRoot hash compress [[a, b, c, d]] reference =
+      FriMmcs.queryRoot hash compress [circuitRow4 (bitValue low) (bitValue high) current s₀ s₁ s₂] observed) :
+    let row := insertAt (slot low high) current [s₀, s₁, s₂]
+    let circuit := circuitFold4 half scaled inverseOmega (row[0]?.getD 0) (row[1]?.getD 0)
+      (row[2]?.getD 0) (row[3]?.getD 0)
+    rollIn (beta * beta * (beta * beta)) circuit inner =
+      rollIn (beta * beta * (beta * beta))
+        (nativeFold4 half (scaled + scaled) inverseOmega a b c d) inner := by
+  obtain ⟨base, _⟩ := FriMmcs.same_mmcs_cap_binds_query paths (by rfl) leaf cap.symm
+  have same : insertAt (slot low high) current [s₀, s₁, s₂] = [a, b, c, d] :=
+    (arity_four_inserts_current_evaluation current s₀ s₁ s₂ low high).symm.trans (List.cons.inj base).1
+  dsimp only
+  rw [same]
+  exact congrArg (fun x => rollIn (beta * beta * (beta * beta)) x inner)
+    (arity_four_fold_matches_native half scaled inverseOmega a b c d twoHalf omegaSquare)
+
+
 def horner (point : F) : List F → F
   | [] => 0
   | coeff :: rest => coeff + point * horner point rest

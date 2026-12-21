@@ -18,6 +18,11 @@ inductive AmountRows : Action → List (List Nat) → List (List Nat) → Prop w
   | merge {left right output : List Nat} (sum : SumRows 0 left right output) :
       AmountRows .merge [left, right] [output]
 
+theorem amount_rows_arity {action : Action} {inputs outputs : List (List Nat)}
+    (rows : AmountRows action inputs outputs) :
+    action.arity = (inputs.length, outputs.length) := by
+  cases rows <;> rfl
+
 theorem amount_rows_conserve {action : Action} {inputs outputs : List (List Nat)}
     (rows : AmountRows action inputs outputs) :
     totalAmount outputs = totalAmount inputs + (if action = .mint then 100 else 0) := by

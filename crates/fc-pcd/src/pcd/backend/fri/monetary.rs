@@ -521,7 +521,7 @@ fn prove_outputs<K>(
         .run()
         .map_err(|e| format!("monetary relation: {e}"))?;
     drop(prepared.circuit);
-    let proof = prepared.prover.prove(&traces).map_err(|e| e.to_string())?;
+    let proof = prepared::prove(&prepared.prover, &traces)?;
     drop(traces);
     let verifier = prepared.prover.verifier();
     drop(prepared.prover);

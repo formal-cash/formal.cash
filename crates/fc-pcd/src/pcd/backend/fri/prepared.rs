@@ -1,4 +1,5 @@
 use p3_circuit::ops::{generate_poseidon2_trace, generate_recompose_trace};
+use p3_circuit::tables::Traces;
 use p3_circuit::{Circuit, CircuitBuilder, ExprId, StatementExport};
 use p3_circuit_prover::batch_stark_prover::{
     poseidon2_air_builders_for_configs, recompose_preprocessor, PreparedCircuitProver,
@@ -6,7 +7,8 @@ use p3_circuit_prover::batch_stark_prover::{
 };
 use p3_circuit_prover::common::NpoPreprocessor;
 use p3_circuit_prover::{
-    BatchStarkProver, Poseidon2Prover, Poseidon2SharedPreprocessor, StatementPreprocessor,
+    BatchStarkProof, BatchStarkProver, Poseidon2Prover, Poseidon2SharedPreprocessor,
+    StatementPreprocessor,
 };
 use p3_koala_bear::default_koalabear_poseidon2_16;
 use p3_poseidon2_circuit_air::KoalaBearD4Width16;
@@ -121,4 +123,22 @@ pub(super) fn prepare_exports_with_policy(
         circuit,
         prover: prepared,
     })
+}
+
+pub(super) fn prove(
+    prover: &PreparedCircuitProver<FriStarkConfig>,
+    traces: &Traces<FriChallenge>,
+) -> Result<BatchStarkProof<FriStarkConfig>, String> {
+    if let Some(dir) = std::env::var_os("FC_PCD_FRI_RELATION_EXPORT") {
+        let (proof, data) = prover
+            .prove_with_legacy_data(traces)
+            .map_err(|err| err.to_string())?;
+        super::air_export::capture_lookup_counts(
+            std::path::Path::new(&dir),
+            &prover.verifier(),
+            &data,
+        )?;
+        return Ok(proof);
+    }
+    prover.prove(traces).map_err(|err| err.to_string())
 }

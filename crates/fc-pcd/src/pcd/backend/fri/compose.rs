@@ -414,7 +414,7 @@ fn compose<K>(
         .map_err(|e| format!("run linked circuit: {e}"))?;
     // run() consumes the runner. Proving uses the prepared relation and traces.
     drop(prepared.circuit);
-    let proof = prepared.prover.prove(&traces).map_err(|e| e.to_string())?;
+    let proof = prepared::prove(&prepared.prover, &traces)?;
     drop(traces);
     let verifier = prepared.prover.verifier();
     drop(prepared.prover);
