@@ -84,3 +84,86 @@ pub(super) fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     }
     result.map_err(|e| e.to_string())
 }
+
+/// The recovery directory is authoritative. Hold its lock across a wallet
+/// operation, including any external side effect. A stale local copy never wins.
+pub(super) struct Mirrored<'a> {
+    _guards: [File; 2],
+    local: &'a Path,
+    recovery: &'a Path,
+}
+
+impl<'a> Mirrored<'a> {
+    pub(super) fn new(local: &'a Path, recovery: &'a Path) -> Result<Self, String> {
+        let l = local.canonicalize().map_err(|e| e.to_string())?;
+        let r = recovery.canonicalize().map_err(|e| e.to_string())?;
+        if l == r {
+            return Err("separate recovery directory required".into());
+        }
+        let (first, second) = if l < r {
+            (local, recovery)
+        } else {
+            (recovery, local)
+        };
+        Ok(Self {
+            _guards: [locked(first)?, locked(second)?],
+            local,
+            recovery,
+        })
+    }
+
+    pub(super) fn initialize(&self) -> Result<(), String> {
+        if exists(&self.recovery.join("native.fcj"))? || exists(&self.local.join("native.fcj"))? {
+            return Err("native journal already exists".into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn load(&self) -> Result<Vec<u8>, String> {
+        // A previous rename may have succeeded despite a failed directory
+        // sync. Establish durability again before permitting a retry.
+        File::open(self.recovery)
+            .and_then(|dir| dir.sync_all())
+            .map_err(|e| e.to_string())?;
+        read(&self.recovery.join("native.fcj"))
+    }
+
+    pub(super) fn local(&self) -> Result<Option<Vec<u8>>, String> {
+        let path = self.local.join("native.fcj");
+        if exists(&path)? {
+            Ok(Some(read(&path)?))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub(super) fn sync_local(&self, bytes: &[u8]) -> Result<(), String> {
+        let path = self.local.join("native.fcj");
+        write(&path, bytes)
+    }
+
+    pub(super) fn commit(&self, bytes: &[u8]) -> Result<(), String> {
+        #[cfg(test)]
+        interrupt(1)?;
+        write(&self.recovery.join("native.fcj"), bytes)?;
+        #[cfg(test)]
+        interrupt(2)?;
+        self.sync_local(bytes)?;
+        #[cfg(test)]
+        interrupt(3)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static INTERRUPT: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+#[cfg(test)]
+fn interrupt(at: u8) -> Result<(), String> {
+    if INTERRUPT.get() == at {
+        INTERRUPT.set(0);
+        return Err("interrupted durable write".into());
+    }
+    Ok(())
+}

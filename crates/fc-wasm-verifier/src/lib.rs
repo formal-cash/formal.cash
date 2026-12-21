@@ -30,6 +30,21 @@ pub const FC_WASM_VERIFY_INVALID: i32 = 0;
 /// Return code: null pointer or malformed FFI buffer argument.
 pub const FC_WASM_ERR_BAD_ARG: i32 = -1;
 
+/// The WASM build lacks the native FRI registry, local chain and receiver
+/// opening. Callers must require FC_WASM_VERIFY_OK for credit.
+pub const FC_WASM_VERIFY_INCOMPLETE: i32 = -2;
+
+/// Explicit FCW2 capability check. This entry point never dereferences the
+/// packet or upgrades a partial check to payment acceptance.
+#[no_mangle]
+pub extern "C" fn fc_wasm_verify_native_v2(ptr: *const u8, len: usize) -> i32 {
+    if ptr.is_null() || len == 0 {
+        FC_WASM_ERR_BAD_ARG
+    } else {
+        FC_WASM_VERIFY_INCOMPLETE
+    }
+}
+
 /// Safe Rust verifier for serialized single-hop `ProofBundle` bytes.
 pub fn verify_bundle_bytes(bundle_bytes: &[u8]) -> Result<BundleVerifyReport, BundleVerifyError> {
     let bundle = ProofBundle::from_bytes(bundle_bytes)?;
@@ -502,6 +517,18 @@ pub extern "C" fn fc_wasm_prove_policy(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn native_requires_external_evidence() {
+        assert_eq!(
+            super::fc_wasm_verify_native_v2(b"FCW2".as_ptr(), 4),
+            super::FC_WASM_VERIFY_INCOMPLETE
+        );
+        assert_eq!(
+            super::fc_wasm_verify_native_v2(core::ptr::null(), 0),
+            super::FC_WASM_ERR_BAD_ARG
+        );
+    }
+
     use super::*;
     use fc_pcd::{
         build_and_prove_merged_dag_8hop, prove_sample_bundle, tamper_corrupt_whir_proof_bit,

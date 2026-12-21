@@ -863,3 +863,43 @@ pub fn provision_merge(source: &Path, root: &Path) -> Result<(), String> {
     );
     Ok(())
 }
+
+/// The only approved native profile in this experimental wallet. These
+/// public test openings and reduced FRI parameters are for Regtest only.
+pub(super) fn ironwood_registry() -> fc_pcd::pcd::backend::fri::native::Registry {
+    use fc_boundary::{
+        decode_hash32_hex,
+        pcd::Network,
+        settlement::{IronwoodNullifier as Token, SettlementMode},
+    };
+    use fc_pcd::pcd::{
+        backend::fri::native::Registry,
+        native::{OutputNote, Profile, SpendOpening},
+    };
+    let parse = |s: &str| decode_hash32_hex(s).expect("checked fixture");
+    let mut seals = include_str!("../../../../fixtures/pcd/v2/regtest-seals.txt")
+        .lines()
+        .map(parse);
+    let mut pins = include_str!("../../../../fixtures/pcd/v2/regtest-verifiers.txt")
+        .lines()
+        .map(parse);
+    let chain_genesis = parse("029f11d80ef9765602235e1bc9727e3eb6ba20839319f761fee920d63401e327");
+    let profile = Profile {
+        network: Network::Fixture,
+        chain_genesis,
+        asset: [2; 32],
+        mode: SettlementMode::IronwoodOpret,
+        checkpoint_height: 0,
+        checkpoint_block: chain_genesis,
+        authority: Token(seals.next().unwrap()),
+        cap: 100,
+    };
+    let first = SpendOpening::new(Token(seals.next().unwrap()), [11; 32]);
+    let initial = OutputNote::new(100, [1; 32], first.owner_seal(&profile).unwrap());
+    Registry {
+        genesis: profile.issue(initial).unwrap(),
+        mint: pins.next().unwrap(),
+        pay: pins.next().unwrap(),
+        linked: [pins.next().unwrap(), pins.next().unwrap()],
+    }
+}

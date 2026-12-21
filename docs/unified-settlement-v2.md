@@ -2,8 +2,7 @@
 
 PR 3 defines a Rust reference evaluator and wire formats. The V1 wallet,
 FCE1 validation, deployed proof registry and Plonky3 verifier pins stay unchanged.
-PR 4 adds a separate experimental native circuit. Wallet acceptance remains disabled. Never interpret a
-successfully decoded FCW2 packet as proof of payment.
+PR 4 adds a separate experimental native circuit. PR 6 enables the [Regtest wallet](#native-regtest-wallet) behind the pcd-fri feature. Production dispatch stays disabled. Decoding FCW2 alone cannot authorize credit.
 
 ## Who knows what
 
@@ -105,8 +104,8 @@ The verifier starts at the pinned authority and recomputes each effect and
 lineage from the independently authenticated path. It checks strictly increasing
 heights, distinct tokens and the final claim. The FCI2 proof packet contains the
 tag, public words as u32s and proof bytes. The pinned verifier artifact and
-chain evidence are separate. This experiment uses a linear path and leaves
-FCW2 wallet transport, Split and Merge proofs, and production parameters open.
+chain evidence are separate. PR 6 carries these fields in an encrypted
+FCW2 delivery. Split and Merge proofs and production parameters remain open.
 
 ### Funded qualification
 
@@ -204,4 +203,98 @@ symbolic programs, four ordered child calls, 104 matrices, 32 preprocessing
 words and the geometry of 12 outer and 16 child queries. The runner checks
 the attached statement and proof digest and exercises seven negative cases.
 These are fixture checks under dev_fast. Production soundness parameters,
-wallet acceptance and native Split and Merge circuits remain open.
+production wallet acceptance and native Split and Merge circuits remain open.
+
+## Native Regtest wallet
+
+The [wallet](../crates/fc-wallet/src/recursive_wallet/native.rs) supports the
+public 100-unit Fixture genesis and at most two Pay transitions. Each
+recovery identity can reserve one receiving seal and spend one input.
+An issuer identity has no incoming invoice. The locally selected registry
+fixes genesis and the four verifier identities. Neither the sender nor a hop
+number supplies verifier authority. Alice's initial note and opening are
+public test constants. Subsequent recipients generate independent blindings
+and X-Wing inbox seeds.
+
+### Recovery contract
+
+1. Supply two distinct, private directories and a recoverable 32-byte key.
+   Keep the recovery directory on durable storage. Both directories are
+   locked until the wallet is dropped. The recovery file is authoritative.
+   Each commit encrypts a single bounded journal, syncs a temporary file,
+   renames it and syncs the directory before mirroring it locally. On open,
+   an older authenticated local copy is repaired. A newer or unrelated local
+   journal fails closed. Restoring an empty device requires the latest
+   recovery directory and key. Simultaneous rollback of both copies is
+   outside this model.
+2. The L1 wallet must allocate one unused Ironwood note exclusively to this
+   identity and retain its own spending material. The journal stores the
+   nullifier, blinding and transport secret. Reopening returns the same
+   outstanding invoice. Duplicate provisioning fails. Independent recovery
+   directories cannot detect deliberate reuse of the same L1 inventory.
+   Deliver the invoice over an authenticated channel.
+3. The signer constructs a transaction without broadcasting. The adapter
+   inspects its exact bytes, token, single commitment, txid and expiry.
+   Preparation reserves the source and records the signed bytes, body
+   preimage, output nonce, clock and destination in the same snapshot as
+   the private opening and parent consignment. The profile digest binds
+   both the journal and invoice to the approved domain and verifier set.
+4. Resume with a fresh validated view. An unconfirmed transaction can be
+   submitted again byte-for-byte. Expiry and conflict retain the reservation.
+   The first confirmed call persists the locator. A subsequent call derives
+   the expected claim from the body and selected inclusion, proves it,
+   resolves the path again and durably enqueues the encrypted consignment.
+   Retry returns identical bytes until the receiver's acknowledgment is
+   persisted. Records are retained indefinitely for this bounded experiment.
+5. The receiver verifies every locator, proof, output opening and native
+   spend status before persisting credit and returning the encrypted
+   delivery's acknowledgment secret. Duplicate delivery recovers the same
+   acknowledgment. Re-inclusion of the same transaction can replace a
+   detached, unreserved credit. A changed locator invalidates the sender's
+   prior proof and acknowledgment. A detached ancestor blocks descendants.
+   A descendant whose signed commitment binds an obsolete parent claim
+   requires manual reconciliation. The wallet never silently signs a replacement.
+
+### Evidence boundary
+
+The [transport](../crates/fc-wallet/src/recursive_wallet/native/delivery.rs)
+encrypts the entire FCW2 packet to the invoice inbox. Its proof field contains
+a Postcard pair of verifier bytes and FCI2 bytes. The inner encrypted field
+contains FCN2 and a fresh acknowledgment secret, authenticated against the
+invoice, effect ID and proof packet hash. Each receipt row contains a
+canonical Postcard locator for block, height, transaction index, txid and
+Action index. The wallet follows parent indices from the tip, accepts only
+slot zero and derives the complete ordered path from independently selected
+v6 effects. It recomputes every effect ID and verifies the pinned proof and
+lineage. No recipient opening travels with the payment.
+
+The Chain adapter must distinguish failed lookup from confirmed absence,
+supply one validated fork, scope spend lookups to Ironwood and reject
+ambiguous carriers. The [funded driver](../tools/ironwood-regtest/README.md#funded-wallet-recovery)
+uses one isolated Zebra node and a closed set of fixture spends. It models
+neither an untrusted remote provider nor a general-purpose L1 wallet.
+The WASM entry point fc_wasm_verify_native_v2 reports incomplete verification
+(-2) on nonempty inputs. Credit requires explicit success (1).
+
+### Funded wallet measurements
+
+One disposable chain at 1,000 zat per logical action, heights 113–115,
+four logical actions per transaction, independent fee notes and concurrent
+regression builds produced the following observations. Timing varies with
+machine load and proof randomness.
+
+| Recipient | Seal Action | FCI2 B | Receipt table B | Encrypted wire B | Ironwood proof ms | FRI ms | Chain read ms | Wallet RSS KiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Alice | 1 | 60,128 | 106 | 63,600 | 1,658 | 133 | 208 | 2,656 |
+| Bob | 1 | 65,696 | 213 | 69,275 | 1,499 | 1,278 | 292 | 61,088 |
+| Carol | 0 | 62,528 | 320 | 66,214 | 3,177 | 1,355 | 375 | 192,176 |
+
+Each verifier occupied 459 bytes inside the wire. RSS samples cover the
+shared wallet process at each signing request, before proving that hop.
+They exclude Zebra and the native signer and do not measure peak memory.
+Chain read time covers the post-mining block, raw transaction and canonical
+hash RPCs. Projection and ancestor checks added 83, 166 and 247 ms.
+Bob restored to an empty local directory. All three recipients credited
+100 units exactly once despite a repeated delivery. The funded run uses
+public fixture keys. Fault injection and reorgs use the separate
+[wallet tests](../crates/fc-wallet/src/recursive_wallet/native/tests.rs).

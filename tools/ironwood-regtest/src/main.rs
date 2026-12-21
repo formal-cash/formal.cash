@@ -191,9 +191,12 @@ fn main() {
         changed[0] ^= 1;
         let other = hash(Some(changed));
         assert_ne!(msg, other);
-        let signed = u
-            .create_proof(&pk, &mut rng)
-            .unwrap()
+        let proof_start = std::time::Instant::now();
+        let proved = u.create_proof(&pk, &mut rng).unwrap();
+        if step.is_some() {
+            eprintln!("ironwood_proof_us={}", proof_start.elapsed().as_micros());
+        }
+        let signed = proved
             .apply_signatures(
                 rng,
                 msg,

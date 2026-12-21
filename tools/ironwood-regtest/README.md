@@ -89,3 +89,29 @@ and its reserved opening. The harness plays all roles with public fixture data
 and a single local node. It does not implement a remote inclusion proof,
 production key custody or wallet recovery. See the [PR 4 measurements and
 trust boundary](../../docs/unified-settlement-v2.md#native-fri-profile).
+
+## Funded wallet recovery
+
+Build the separate Zebra worker as above. From the repository root run
+
+```sh
+cargo build --profile iteration --locked -p fc-wallet --features pcd-fri --example native_regtest
+RAYON_NUM_THREADS=4 python3 tools/ironwood-regtest/regtest.py --marginal 1000 \
+  --zebrad /absolute/path/to/zebrad \
+  --wallet "${CARGO_TARGET_DIR:-target}/iteration/examples/native_regtest"
+cargo test --profile iteration --locked -p fc-wallet --features pcd-fri --lib recursive_wallet::native
+```
+
+Use disposable Regtest only. The [example](../../crates/fc-wallet/examples/native_regtest.rs)
+uses public keys and four separate recovery identities. The signer constructs
+and inspects a v6 transaction before publication. Its preflight position is
+synthetic and discarded. The driver waits for the wallet to submit identical
+journaled bytes before sending them to Zebra. It re-reads the mined bytes,
+checks the selected position and every ancestor and compares the mined Action
+with preflight. The closed test chain contains only the three fixture payments
+and their fee inputs. The fixture adapter has no general nullifier index.
+
+The wallet reopens between phases, restores Bob with an empty device directory,
+redelivers each encrypted packet and checks a single 100-unit credit. Carol
+uses her own inventory, local registry, delivered packet and the selected
+chain projection. See [measurements and recovery limits](../../docs/unified-settlement-v2.md#native-regtest-wallet).

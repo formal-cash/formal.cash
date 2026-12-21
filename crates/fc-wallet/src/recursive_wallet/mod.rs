@@ -2,6 +2,7 @@
 
 mod fixture;
 mod merge;
+pub mod native;
 mod qualification;
 mod split;
 mod storage;

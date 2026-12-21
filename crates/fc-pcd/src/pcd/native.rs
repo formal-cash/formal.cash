@@ -102,7 +102,7 @@ pub struct Genesis {
 }
 impl Genesis {
     #[cfg(feature = "pcd-fri")]
-    pub(crate) fn parameters(&self) -> (Profile, OutputNote) {
+    pub fn parameters(&self) -> (Profile, OutputNote) {
         (self.profile, self.initial)
     }
     pub fn domain(&self) -> SettlementDomain {
@@ -328,7 +328,7 @@ impl Inclusion<'_> {
     }
 
     /// The receipt verifier supplies parent IDs derived from the canonical path.
-    pub(crate) fn effect_id(&self, parents: impl ExactSizeIterator<Item = OutputId>) -> Hash32 {
+    pub fn effect_id(&self, parents: impl ExactSizeIterator<Item = OutputId>) -> Hash32 {
         let mut b = b"FCE2".to_vec();
         b.extend(context_bytes(self.domain.context));
         b.extend(self.block);
@@ -347,6 +347,51 @@ impl Inclusion<'_> {
         }
         b.extend(self.transition);
         digest(EFFECT, &b)
+    }
+}
+
+impl Body<'_> {
+    /// Derive expected outputs for the wallet after verifying the parent proof
+    /// and selecting the inclusion. This projection alone cannot authorize credit.
+    pub fn expected_outputs(
+        &self,
+        g: &Genesis,
+        tx: &Inclusion<'_>,
+    ) -> Result<Vec<NoteClaim>, Error> {
+        let id = tx.effect(g, self, &self.tokens(g))?;
+        self.project(g, id, tx)
+    }
+
+    fn project(
+        &self,
+        g: &Genesis,
+        event_id: Hash32,
+        tx: &Inclusion<'_>,
+    ) -> Result<Vec<NoteClaim>, Error> {
+        let mut lineage = context_bytes(g.domain.context);
+        lineage.push(self.inputs.len() as u8);
+        for i in self.inputs {
+            lineage.extend(pack_koala_root(&i.claim.lineage).ok_or(Error::Parent)?);
+        }
+        lineage.extend(event_id);
+        let lineage = hash_bytes(LINEAGE, &lineage);
+        let mut claims = Vec::new();
+        for (index, o) in self.outputs.iter().enumerate() {
+            let output = OutputId {
+                event_id,
+                output_index: index as u8,
+            };
+            claims.push(NoteClaim {
+                context: g.domain.context,
+                output,
+                commitment: o.commitment(g.domain.context)?,
+                lineage,
+                height: tx.height,
+                tx_position: tx.position,
+                policy_commitment: o.policy_commitment,
+            });
+        }
+        Ok(claims)
     }
 }
 
@@ -373,34 +418,16 @@ impl ReferenceLedger {
         if tokens.iter().any(|t| self.spent.contains(&t.0)) {
             return Err(Error::Duplicate);
         }
-        let mut lineage = context_bytes(g.domain.context);
-        lineage.push(body.inputs.len() as u8);
-        for i in body.inputs {
-            if self.live.get(&i.claim.output) != Some(&i.claim) {
-                return Err(Error::Parent);
-            }
-            lineage.extend(pack_koala_root(&i.claim.lineage).ok_or(Error::Parent)?);
+        if body
+            .inputs
+            .iter()
+            .any(|i| self.live.get(&i.claim.output) != Some(&i.claim))
+        {
+            return Err(Error::Parent);
         }
-        lineage.extend(event_id);
-        let lineage = hash_bytes(LINEAGE, &lineage);
-        let mut claims = Vec::new();
-        for (index, o) in body.outputs.iter().enumerate() {
-            let output = OutputId {
-                event_id,
-                output_index: index as u8,
-            };
-            if self.live.contains_key(&output) {
-                return Err(Error::Duplicate);
-            }
-            claims.push(NoteClaim {
-                context: g.domain.context,
-                output,
-                commitment: o.commitment(g.domain.context)?,
-                lineage,
-                height: tx.height,
-                tx_position: tx.position,
-                policy_commitment: o.policy_commitment,
-            });
+        let claims = body.project(g, event_id, tx)?;
+        if claims.iter().any(|c| self.live.contains_key(&c.output)) {
+            return Err(Error::Duplicate);
         }
         // No state mutation until all claims and input bindings are checked.
         for i in body.inputs {
