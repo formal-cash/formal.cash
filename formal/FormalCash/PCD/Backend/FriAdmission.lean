@@ -187,7 +187,7 @@ structure Trace (F : Type) [Lean.Grind.CommRing F] where
     STARK. It applies to the same trace for all checks, and separates
     polynomial recovery and compiled geometry from quotient and lookup
     identities. The proof propositions are external verification premises. -/
-structure Protocol {Proof F : Type} [Lean.Grind.CommRing F]
+structure ProtocolCore {Proof F : Type} [Lean.Grind.CommRing F]
     (native : NativeInput Proof) where
   shape : ArtifactPin → List TableShape
   programs : ArtifactPin → List (List (Expr F) × List (Expr F))
@@ -209,6 +209,10 @@ structure Protocol {Proof F : Type} [Lean.Grind.CommRing F]
       (∀ label, label ∈ expand false trace.terms ∨ label ∈ expand true trace.terms → label ∈ labels) ∧
       (labels.map key).Nodup ∧ (∀ x, FriLookupPolynomial.numerator x
         (FriLookupPolynomial.groupedRows embed key (expand false trace.terms) (expand true trace.terms) labels) = 0)
+/-- The trace's lookup bounds and unique writers are supplied by the
+    approved preprocessing layout, independently of the proof system. -/
+structure Protocol {Proof F : Type} [Lean.Grind.CommRing F]
+    (native : NativeInput Proof) extends ProtocolCore (F := F) native where
   preprocessing : ∀ pin words proof trace, commitsTrace pin words proof trace →
     total false trace.terms < AirBridge.KOALABEAR_P ∧ total true trace.terms < AirBridge.KOALABEAR_P ∧
       ((producers trace.terms).map fun term => term.label.1).Nodup

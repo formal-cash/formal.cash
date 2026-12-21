@@ -4,57 +4,99 @@ namespace FormalCash.PCD.FriPayImport
 
 open FriPortableImport
 
+structure Usage where
+  scalarElements : Nat
+  containerEntries : Nat
+  deriving DecidableEq, Repr
+
+def Usage.within (usage : Usage) : Bool :=
+  usage.scalarElements ≤ 2 ^ 24 && usage.containerEntries ≤ 2 ^ 20
+
+/-- Rust charges the expected statement via its alternate reader and the
+    attached statement via its counted vector before decoding the batch. -/
+def payStatementUsage : Usage := ⟨2 * 89, 2 * (89 + 1)⟩
+
+structure Cursor where
+  remaining : List UInt8
+  usage : Usage
+
 /-- Zhabu Hydrogen's PrimeFriWire consumption discipline, specialized to
     typed values and the portable artifact's fixed little-endian counts. -/
 structure Parser (α : Type) where
-  run : List UInt8 → Option (α × List UInt8)
-  consumes : ∀ {bytes value rest}, run bytes = some (value, rest) →
-    ∃ encoded, bytes = encoded ++ rest
+  read : Cursor → Option (α × Cursor)
+  consumes : ∀ {input value rest}, read input = some (value, rest) →
+    ∃ encoded, input.remaining = encoded ++ rest.remaining
 
 instance : Monad Parser where
-  pure value := ⟨fun bytes => some (value, bytes), by
-    intro bytes _ rest read
-    cases read
+  pure value := ⟨fun cursor => some (value, cursor), by
+    intro input _ rest parsed
+    cases parsed
     exact ⟨[], rfl⟩⟩
-  bind p next := ⟨fun bytes => do
-    let (value, rest) ← p.run bytes
-    (next value).run rest, by
-      intro bytes value rest read
-      cases first : p.run bytes with
-      | none => simp [first] at read
+  bind p next := ⟨fun input => do
+    let (value, rest) ← p.read input
+    (next value).read rest, by
+      intro input value rest parsed
+      cases first : p.read input with
+      | none => simp [first] at parsed
       | some result =>
         obtain ⟨head, tail⟩ := result
-        simp only [first] at read
-        change (next head).run tail = some (value, rest) at read
+        simp only [first] at parsed
+        change (next head).read tail = some (value, rest) at parsed
         obtain ⟨prefixBytes, headEq⟩ := p.consumes first
-        obtain ⟨tailBytes, tailEq⟩ := (next head).consumes read
+        obtain ⟨tailBytes, tailEq⟩ := (next head).consumes parsed
         exact ⟨prefixBytes ++ tailBytes, by rw [headEq, tailEq, List.append_assoc]⟩⟩
 
 private def reject : Parser α :=
-  ⟨fun _ => none, by intro _ _ _ read; contradiction⟩
+  ⟨fun _ => none, by intro _ _ _ parsed; contradiction⟩
 
 private def require (ok : Bool) : Parser Unit :=
   if ok then pure () else reject
 
 private def fixed (n : Nat) (decode : List UInt8 → Option α) : Parser α where
-  run bytes := if (bytes.take n).length = n then
-    (decode (bytes.take n)).map fun value => (value, bytes.drop n)
+  read input := if (input.remaining.take n).length = n then
+    (decode (input.remaining.take n)).map fun value =>
+      (value, { input with remaining := input.remaining.drop n })
     else none
   consumes := by
-    intro bytes value rest read
-    split at read
-    · cases decoded : decode (bytes.take n) with
-      | none => simp [decoded] at read
+    intro input value rest parsed
+    split at parsed
+    · cases decoded : decode (input.remaining.take n) with
+      | none => simp [decoded] at parsed
       | some data =>
-        simp [decoded] at read
-        exact ⟨bytes.take n, by rw [← read.2, List.take_append_drop]⟩
+        simp [decoded] at parsed
+        rw [← parsed.2]
+        exact ⟨input.remaining.take n, (List.take_append_drop n input.remaining).symm⟩
+    · contradiction
+
+private def charge (scalars entries : Nat) : Parser Unit where
+  read input :=
+    let usage : Usage := ⟨input.usage.scalarElements + scalars, input.usage.containerEntries + entries⟩
+    if usage.within then some ((), { input with usage := usage }) else none
+  consumes := by
+    intro input value rest read
+    dsimp only at read
+    split at read
+    · cases read
+      exact ⟨[], rfl⟩
+    · contradiction
+
+private def requireRemaining (size : Nat) : Parser Unit where
+  read input :=
+    if (input.remaining.take size).length = size then some ((), input) else none
+  consumes := by
+    intro input value rest read
+    split at read
+    · cases read
+      exact ⟨[], rfl⟩
     · contradiction
 
 private def byte : Parser UInt8 := fixed 1 List.head?
 private def count : Parser Nat := fixed 4 (fun bytes => (word bytes).map UInt32.toNat)
-private def scalar : Parser UInt32 := fixed 4 fun bytes => do
-  let value ← word bytes
-  if value.toNat < AirBridge.KOALABEAR_P then some value else none
+private def scalar : Parser UInt32 := do
+  charge 1 0
+  fixed 4 fun bytes => do
+    let value ← word bytes
+    if value.toNat < AirBridge.KOALABEAR_P then some value else none
 
 private def many (read : Parser α) : Nat → Parser (List α)
   | 0 => pure []
@@ -63,9 +105,11 @@ private def many (read : Parser α) : Nat → Parser (List α)
     let tail ← many read n
     return head :: tail
 
-private def vector (limit : Nat) (read : Parser α) : Parser (List α) := do
+private def vector (limit minimumItemBytes : Nat) (read : Parser α) : Parser (List α) := do
   let n ← count
   require (n ≤ limit)
+  requireRemaining (n * minimumItemBytes)
+  charge 0 (n + 1)
   many read n
 
 private def optional (read : Parser α) : Parser (Option α) := do
@@ -82,11 +126,11 @@ private def widthLimit := 2 ^ 20
 private def powerOfTwo (n : Nat) : Bool := n != 0 && n == 2 ^ n.log2
 private def digest := many scalar 8
 private def extension := many scalar 4
-private def extensionVector := vector widthLimit extension
-private def frontier := vector (2 ^ 20) digest
+private def extensionVector := vector widthLimit 16 extension
+private def frontier := vector (2 ^ 20) 32 digest
 
 private def cap : Parser (List (List UInt32)) := do
-  let roots ← vector (2 ^ 16) digest
+  let roots ← vector (2 ^ 16) 32 digest
   require (powerOfTwo roots.length)
   return roots
 
@@ -107,7 +151,7 @@ private def instanceReads : Parser OpenedInstance := do
   let preprocessedLocal ← optional extensionVector
   let preprocessedNext ← optional extensionVector
   require (!preprocessedNext.isSome || preprocessedLocal.isSome)
-  let quotientChunks ← vector roundLimit extensionVector
+  let quotientChunks ← vector roundLimit 4 extensionVector
   let random ← optional extensionVector
   let permutationLocal ← extensionVector
   let permutationNext ← extensionVector
@@ -126,13 +170,13 @@ structure FriBody where
 
 private def friBody : Parser FriBody := do
   let batchWork ← scalar
-  let commitments ← vector roundLimit cap
-  let phaseWork ← vector roundLimit scalar
-  let inputOpenings ← vector instancesLimit do
-    let rows ← vector queryLimit (vector instancesLimit (vector widthLimit scalar))
+  let commitments ← vector roundLimit 4 cap
+  let phaseWork ← vector roundLimit 4 scalar
+  let inputOpenings ← vector instancesLimit 8 do
+    let rows ← vector queryLimit 4 (vector instancesLimit 4 (vector widthLimit 4 scalar))
     return (rows, ← frontier)
-  let phaseOpenings ← vector roundLimit do
-    let rows ← vector queryLimit extensionVector
+  let phaseOpenings ← vector roundLimit 9 do
+    let rows ← vector queryLimit 4 extensionVector
     return (rows, ← frontier)
   let finalPolynomial ← extensionVector
   require (powerOfTwo finalPolynomial.length)
@@ -152,16 +196,17 @@ structure BatchBody where
   deriving BEq, Repr
 
 /-- Field and container order from the pinned native batch, FRI and Merkle
-    readers. Aggregate resource accounting remains a Rust obligation. -/
+    readers, including minimum-byte, scalar, and container admission checks.
+    Host allocation and verifier-side conversion costs remain external. -/
 def batchBody : Parser BatchBody := do
   let main ← cap
   let permutation ← optional cap
   let quotient ← cap
   let random ← optional cap
-  let instances ← vector instancesLimit instanceReads
+  let instances ← vector instancesLimit 4 instanceReads
   let fri ← friBody
-  let terminals ← vector instancesLimit (optional extension)
-  let degreeBits ← vector instancesLimit do
+  let terminals ← vector instancesLimit 1 (optional extension)
+  let degreeBits ← vector instancesLimit 4 do
     let degree ← count
     require (degree ≤ 32)
     return degree
@@ -169,9 +214,42 @@ def batchBody : Parser BatchBody := do
   let lookupWork ← optional scalar
   return ⟨main, permutation, quotient, random, instances, fri, terminals, degreeBits, lookupWork, ← scalar⟩
 
-def decodeBatchBody (bytes : List UInt8) : Option BatchBody := do
-  let (body, []) ← batchBody.run bytes | none
-  return body
+def decodeBatchBodyWithUsage (bytes : List UInt8) : Option (BatchBody × Usage) := do
+  let (body, rest) ← batchBody.read ⟨bytes, payStatementUsage⟩
+  if rest.remaining.isEmpty && rest.usage.within then some (body, rest.usage) else none
+
+def decodeBatchBody (bytes : List UInt8) : Option BatchBody :=
+  (decodeBatchBodyWithUsage bytes).map Prod.fst
+
+theorem batch_read_checks_wire_budget {bytes : List UInt8} {batch : BatchBody} {usage : Usage}
+    (decoded : decodeBatchBodyWithUsage bytes = some (batch, usage)) :
+    usage.scalarElements ≤ 2 ^ 24 ∧ usage.containerEntries ≤ 2 ^ 20 ∧
+      batchBody.read ⟨bytes, payStatementUsage⟩ = some (batch, ⟨[], usage⟩) := by
+  unfold decodeBatchBodyWithUsage at decoded
+  cases parsed : batchBody.read ⟨bytes, payStatementUsage⟩ with
+  | none => simp [parsed] at decoded
+  | some result =>
+    obtain ⟨value, rest⟩ := result
+    obtain ⟨remaining, actual⟩ := rest
+    cases remaining with
+    | cons b more => simp [parsed] at decoded
+    | nil =>
+      simp [parsed, Usage.within] at decoded
+      obtain ⟨bounds, rfl, rfl⟩ := decoded
+      exact ⟨bounds.1, bounds.2, rfl⟩
+
+theorem decoded_batch_has_wire_budget {bytes : List UInt8} {batch : BatchBody}
+    (decoded : decodeBatchBody bytes = some batch) :
+    ∃ usage, usage.scalarElements ≤ 2 ^ 24 ∧ usage.containerEntries ≤ 2 ^ 20 ∧
+      batchBody.read ⟨bytes, payStatementUsage⟩ = some (batch, ⟨[], usage⟩) := by
+  unfold decodeBatchBody at decoded
+  cases parsed : decodeBatchBodyWithUsage bytes with
+  | none => simp [parsed] at decoded
+  | some result =>
+    obtain ⟨value, usage⟩ := result
+    simp [parsed] at decoded
+    subst value
+    exact ⟨usage, batch_read_checks_wire_budget parsed⟩
 
 def decodePay (bytes : List UInt8) : Option (List UInt32 × BatchBody) := do
   let body ← openFrame 2 proofLimit bytes
@@ -182,7 +260,9 @@ def decodePay (bytes : List UInt8) : Option (List UInt32 × BatchBody) := do
 theorem parsed_pay_consumes_body {bytes : List UInt8} {words : List UInt32} {batch : BatchBody}
     (decoded : decodePay bytes = some (words, batch)) :
     words.length = 89 ∧ ∃ payload,
-      bytes = expectedProofPrefix bytes.length words ++ payload ∧ batchBody.run payload = some (batch, []) := by
+      bytes = expectedProofPrefix bytes.length words ++ payload ∧
+        ∃ usage, usage.scalarElements ≤ 2 ^ 24 ∧ usage.containerEntries ≤ 2 ^ 20 ∧
+          batchBody.read ⟨payload, payStatementUsage⟩ = some (batch, ⟨[], usage⟩) := by
   unfold decodePay at decoded
   cases frame : openFrame 2 proofLimit bytes with
   | none => simp [frame] at decoded
@@ -190,19 +270,17 @@ theorem parsed_pay_consumes_body {bytes : List UInt8} {words : List UInt32} {bat
     cases prefixRead : readProofPrefix 89 opened with
     | none => simp [frame, prefixRead] at decoded
     | some read =>
-      cases batchRead : batchBody.run read.remainder with
-      | none => simp [frame, prefixRead, decodeBatchBody, batchRead] at decoded
-      | some result =>
-        obtain ⟨value, tail⟩ := result
-        cases tail with
-        | cons head tail => simp [frame, prefixRead, decodeBatchBody, batchRead] at decoded
-        | nil =>
-          simp [frame, prefixRead, decodeBatchBody, batchRead] at decoded
-          obtain ⟨rfl, rfl⟩ := decoded
-          have width := (read_proof_prefix_binds_statement prefixRead).1
-          have sized : readProofPrefix read.words.length opened = some read := by simpa only [width] using prefixRead
-          exact ⟨width, read.remainder,
-            admitted_proof_contains_expected_statement frame sized rfl, batchRead⟩
+      cases batchRead : decodeBatchBody read.remainder with
+      | none => simp [frame, prefixRead, batchRead] at decoded
+      | some value =>
+        simp [frame, prefixRead, batchRead] at decoded
+        obtain ⟨rfl, rfl⟩ := decoded
+        have width := (read_proof_prefix_binds_statement prefixRead).1
+        have sized : readProofPrefix read.words.length opened = some read := by
+          simpa only [width] using prefixRead
+        exact ⟨width, read.remainder,
+          admitted_proof_contains_expected_statement frame sized rfl,
+          decoded_batch_has_wire_budget batchRead⟩
 
 /-- Verified admission shares the structural batch decoder with the
     standalone wire reader. Its callback interprets the typed body under

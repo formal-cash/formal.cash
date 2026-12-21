@@ -60,6 +60,12 @@ The reviewed Plonky3-lean revision is `9ca9e91f` with Plonky3 source at `24c2794
 | `BatchStark.full_verify_accepts` | The full model proves acceptance from successful shape, transcript, PCS, at-zeta and terminal checks. The direction needed for qualification is acceptance implying those verified stages, followed by the proof-system argument from those stages to a satisfying trace. |
 | `MerkleTree.mmcs.hax_reshaped.verify_batch.iff_binary`, `reads_binary` and `binding_binary` | These address the binary, single-index `verify_batch` path and match its per-level matrix layout and cap lookup. The pinned FRI PCS calls `verify_multi_batch`, which delegates to `verify_batch_pruned`. To use the single-path lemmas here, prove that each accepted shared-frontier query projects to the corresponding single path, and bind the instantiated Poseidon2 hasher and compressor. FRI folding arity and MMCS tree arity are separate in this comparison. |
 
+## Pay wire budgets and committed lookup counts
+
+The bounded Pay reader follows the pinned Rust field and vector checks. It starts with the resource charges for both copies of the 89-word statement, checks minimum remaining bytes before reading a vector, and charges every field scalar and every counted vector. The first archived Pay consumed the same 60,728-byte artifact and yielded the same statement and six table degrees. The Lean reader counted 15,007 scalar elements and 6,683 container entries through the batch body. Host allocation charges and verifier-dependent reconstruction after body decoding still need a Rust correspondence proof. [Metered Pay decoder](../formal/FormalCash/PCD/Backend/FriPayImport.lean)
+
+The lookup bound now composes in Lean from per-table budgets on the centered magnitudes of the committed WitnessChecks terms. Both sides of the expanded multiset are bounded by the sum of those table budgets. The native weighted-height check uses declared lookup weights. The committed budget includes the full magnitude of each preprocessed provider count and is checked separately. Across 159 compiled relations and 954 table instances, the replay maximum was 285,228 combined and 142,614 per side. Using this theorem for arbitrary accepted proofs still requires linking the recovered trace terms and unique writers to the approved preprocessing, alongside the cleared LogUp identity. [Committed lookup budget theorem](../formal/FormalCash/PCD/Backend/FriLookupBudget.lean)
+
 ## Reproduce
 
 ```sh

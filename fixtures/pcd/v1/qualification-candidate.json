@@ -38,7 +38,7 @@
     "merge/fixture/public/fixture.profile": "dfd9fd4d4ffefe4144d06074b7a997befc182253c523f11c4d6a8662a8b93712"
   },
   "open_audit_gates": [
-    "Prove that typed Rust verifier loading and native batch decoding refine the Lean Pay parser, including aggregate resource checks. Instantiate the native PCS, batch STARK, and LogUp premises of FriAdmission.Protocol.",
+    "Prove correspondence between the pinned Rust typed import and Lean Pay parser, including host allocation and verifier-dependent reconstruction. Instantiate the native PCS, batch STARK, and LogUp premises of FriAdmission.Protocol.",
     "Justify the compiled recursive wrapper readout and native child bridge, including the ordered Pair case, from the committed outer trace and approved layouts.",
     "Justify the compiled monetary leaf readout from the same trace and canonical index. This supplies the exact amount, carrier, asset-map, output metadata, and settlement path premises of the conditional settlement theorem."
   ],
@@ -551,6 +551,35 @@
       "catalog.txt": "3227e5588896ed4bbaa519f683597f70a25ef4efb975dddb5c2a1accdfd65efe",
       "links.txt": "107a6b66ed5c5dbd58fed1c0b80e50a6ef0a63b3a0328d7cfa15ac8c0a21b89e",
       "air-index.txt": "5434312ea4383d71574daa88c08295183575c3d0a9eae01fb04cde7f7758438d",
+      "query-pins.txt": "a44ca27eb005675c3b5c146455d521b351bac9f149b4fb57b95c1ae9e40b7df2",
+      "trace-pins.txt": "f94899c4eb98fba47dd4893670f3b0ae375ca6a2499d7243f1bb649752dedc46",
+      "admission-pins.txt": "14233c953ea397dbf6ac5c36c8be6f65b960da11ec0d328898795a5d6deda53e",
+      "lean-openings.txt": "f052bb1b2ba2ee20488561259c4097fed7650931457220d1816e161818f80b0b",
+      "lean-preprocessing.txt": "6bb1f8cc09db7df9838f8a9003a64e0de185c66a7ba8cb7023ecdccf8b4b5531"
+    }
+  },
+  "pay_wire_and_lookup_budget_audit": {
+    "status": "fixture budgets verified, arbitrary-proof refinement open",
+    "archive": "target/pcd-runs/revision4-qualification/fri-pay-count-audit",
+    "pay_scalar_elements": 15007,
+    "pay_container_entries": 6683,
+    "verified_outputs": 80,
+    "replayed_events": 79,
+    "audited_relations": 159,
+    "audited_tables": 954,
+    "maximum_lookup_magnitude_combined": 285228,
+    "maximum_lookup_magnitude_per_side": 142614,
+    "lean_headline_theorems": 206,
+    "independent_kernel_declarations": 7431,
+    "sha256": {
+      "lean-pay-import.txt": "93597dc2994eb304094e0109a56d7ece32febf6f92cdffcf0d64d5b9c6ae0cd1",
+      "committed-count-bounds.txt": "e73c9d3c51bb4fafc212dd00555e70a3a3070be5f4e3d514138177e3f9b05539",
+      "lean-audit.txt": "2a0c75ff4c06a4f3a8122c5527c820fb27455176599b7de14edf556c6f20158d",
+      "lean-certificate.export": "714fd0b2fed6d6326408ffcd33cb5b05b1af7e70e6d5a9474422564eba482439",
+      "runtime-replay.txt": "6d1b6f780e4fe73d955cff3bb072279d86c6d49187c14035b90b1d029b82b6e5",
+      "runtime-diagnostics.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "lean-workload-replay.txt": "47cc31fda332393619fc83fea8b6d5edc48deeffd8f611df0ff2740571c6bb9a",
+      "lookup-counts.txt": "75a56db8989b41860de9d85417cd4670ea48eedded6605f4427ec0759ab389c1",
       "query-pins.txt": "a44ca27eb005675c3b5c146455d521b351bac9f149b4fb57b95c1ae9e40b7df2",
       "trace-pins.txt": "f94899c4eb98fba47dd4893670f3b0ae375ca6a2499d7243f1bb649752dedc46",
       "admission-pins.txt": "14233c953ea397dbf6ac5c36c8be6f65b960da11ec0d328898795a5d6deda53e",
