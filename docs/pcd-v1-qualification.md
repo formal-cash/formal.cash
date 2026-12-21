@@ -97,6 +97,16 @@ The monetary wallet calls `open_fixture_proof` and `open_proof_words` with the p
 
 The first Pay fixture check takes the public verifier, expected statement serialized separately from the wallet-approved claim, and a Rust-accepted portable artifact. The fixture comparison exercises the actual Rust importer. The universal theorem still targets the source model. [First Pay import fixture](../formal/Tests/PcdFriRustPayImport.lean)
 
+### Mechanically extracted Reader cursor
+
+The separate cursor check extracts the exact bodies of `Reader::read_bytes` and `Reader::finish` from the pinned upstream source. The extraction retains the Reader fields and abstracts the unused limits value and unrelated error variants. Lean proves that every successful extracted byte read returns the same bytes and advanced cursor as `FriRustBatchReader.readBytes`, and that successful extracted finalization implies an empty unread suffix. The check uses the pinned Charon and Aeneas bundle and its standard library. [Extraction command](../scripts/check_pcd_pay_cursor.py) · [Cursor correspondence](../formal/Extraction/PayCursorRefinement.lean)
+
+```sh
+python3 scripts/check_pcd_pay_cursor.py "$p3_recursion_checkout" "$aeneas_distribution"
+```
+
+The direct wallet extraction emitted intermediate bodies for `open_fixture_proof`, `open_proof_words`, and `decode_verifier`, with unresolved associated-type constraints. It did not supply executable Lean bodies for the reached upstream typed import and nested batch routines. R03 and R04 still require a checked connection from those Rust routines and the reconstructed verifier to the Lean model. The cursor proof is checked separately from the shared certificate.
+
 For the first archived Pay, the pinned Rust importer re-encoded the 60,728-byte artifact byte for byte. The two Lean readers agreed on every decoded component. When the body was read inside a larger buffer, both left the four following bytes unread and agreed on 15,007 scalar elements and 6,683 container entries. The audit retained the comparison and source hashes. The fixture runner takes a portable Pay artifact as its input.
 
 ```sh
