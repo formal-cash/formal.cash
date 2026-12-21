@@ -20,21 +20,34 @@ structure Cursor where
   remaining : List UInt8
   usage : Usage
 
-/-- Zhabu Hydrogen's PrimeFriWire consumption discipline, specialized to
-    typed values and the portable artifact's fixed little-endian counts. -/
+def Cursor.append (cursor : Cursor) (suffix : List UInt8) : Cursor :=
+  { cursor with remaining := cursor.remaining ++ suffix }
+
+/-- A successful component read consumes a prefix and leaves any appended
+    suffix untouched, including when it runs inside a longer artifact. -/
 structure Parser (α : Type) where
   read : Cursor → Option (α × Cursor)
   consumes : ∀ {input value rest}, read input = some (value, rest) →
     ∃ encoded, input.remaining = encoded ++ rest.remaining
+  preservesSuffix : ∀ {input value rest}, read input = some (value, rest) →
+    ∀ suffix, read (input.append suffix) = some (value, rest.append suffix)
 
 instance : Monad Parser where
-  pure value := ⟨fun cursor => some (value, cursor), by
-    intro input _ rest parsed
-    cases parsed
-    exact ⟨[], rfl⟩⟩
-  bind p next := ⟨fun input => do
-    let (value, rest) ← p.read input
-    (next value).read rest, by
+  pure value := {
+    read := fun cursor => some (value, cursor)
+    consumes := by
+      intro input _ rest parsed
+      cases parsed
+      exact ⟨[], rfl⟩
+    preservesSuffix := by
+      intro input _ rest parsed suffix
+      cases parsed
+      rfl }
+  bind p next := {
+    read := fun input => do
+      let (value, rest) ← p.read input
+      (next value).read rest
+    consumes := by
       intro input value rest parsed
       cases first : p.read input with
       | none => simp [first] at parsed
@@ -44,10 +57,22 @@ instance : Monad Parser where
         change (next head).read tail = some (value, rest) at parsed
         obtain ⟨prefixBytes, headEq⟩ := p.consumes first
         obtain ⟨tailBytes, tailEq⟩ := (next head).consumes parsed
-        exact ⟨prefixBytes ++ tailBytes, by rw [headEq, tailEq, List.append_assoc]⟩⟩
+        exact ⟨prefixBytes ++ tailBytes, by rw [headEq, tailEq, List.append_assoc]⟩
+    preservesSuffix := by
+      intro input value rest parsed suffix
+      cases first : p.read input with
+      | none => simp [first] at parsed
+      | some result =>
+        obtain ⟨head, tail⟩ := result
+        simp only [first] at parsed
+        change (next head).read tail = some (value, rest) at parsed
+        rw [p.preservesSuffix first suffix]
+        exact (next head).preservesSuffix parsed suffix }
 
-private def reject : Parser α :=
-  ⟨fun _ => none, by intro _ _ _ parsed; contradiction⟩
+private def reject : Parser α where
+  read _ := none
+  consumes := by intro _ _ _ parsed; contradiction
+  preservesSuffix := by intro _ _ _ parsed; contradiction
 
 private def require (ok : Bool) : Parser Unit :=
   if ok then pure () else reject
@@ -68,6 +93,23 @@ private def fixed (n : Nat) (decode : List UInt8 → Option α) : Parser α wher
         exact ⟨input.remaining.take n, (List.take_append_drop n input.remaining).symm⟩
     · contradiction
 
+  preservesSuffix := by
+    intro input value rest parsed suffix
+    split at parsed
+    · rename_i size
+      have enough : n ≤ input.remaining.length := by
+        simp [List.length_take] at size
+        omega
+      simp [Cursor.append, List.take_append_of_le_length enough, size,
+        List.drop_append_of_le_length enough]
+      cases decoded : decode (input.remaining.take n) with
+      | none => simp [decoded] at parsed
+      | some data =>
+        simp [decoded] at parsed
+        obtain ⟨rfl, rfl⟩ := parsed
+        simp
+    · contradiction
+
 private def charge (scalars entries : Nat) : Parser Unit where
   read input :=
     let usage : Usage := ⟨input.usage.scalarElements + scalars, input.usage.containerEntries + entries⟩
@@ -76,6 +118,11 @@ private def charge (scalars entries : Nat) : Parser Unit where
     intro input value rest read
     cases read
     exact ⟨[], rfl⟩
+
+  preservesSuffix := by
+    intro input value rest parsed suffix
+    cases parsed
+    rfl
 
 private def requireRemaining (size : Nat) : Parser Unit where
   read input :=
@@ -87,13 +134,42 @@ private def requireRemaining (size : Nat) : Parser Unit where
       exact ⟨[], rfl⟩
     · contradiction
 
+  preservesSuffix := by
+    intro input value rest parsed suffix
+    split at parsed
+    · rename_i bounded
+      have enough : size ≤ input.remaining.length := by
+        simp [List.length_take] at bounded
+        omega
+      cases parsed
+      simp [Cursor.append, List.take_append_of_le_length enough, bounded]
+    · contradiction
+
 private def byte : Parser UInt8 := fixed 1 List.head?
 private def count : Parser Nat := fixed 4 (fun bytes => (word bytes).map UInt32.toNat)
-private def scalar : Parser UInt32 := do
+def readScalar : Parser UInt32 := do
   charge 1 0
   fixed 4 fun bytes => do
     let value ← word bytes
     if value.toNat < AirBridge.KOALABEAR_P then some value else none
+
+theorem read_scalar_from_word {input rest : Cursor} {bytes : List UInt8} {word : UInt32}
+    (decomposition : input.remaining = bytes ++ rest.remaining) (width : bytes.length = 4)
+    (decoded : FriPortableImport.word bytes = some word)
+    (canonical : word.toNat < AirBridge.KOALABEAR_P)
+    (resources : rest.usage = ⟨input.usage.scalarElements + 1, input.usage.containerEntries⟩) :
+    readScalar.read input = some (word, rest) := by
+  have head : input.remaining.take 4 = bytes := by
+    rw [decomposition, ← width, List.take_append_length]
+  have tail : input.remaining.drop 4 = rest.remaining := by
+    rw [decomposition, ← width, List.drop_append_length]
+  change (if (input.remaining.take 4).length = 4 then
+    ((FriPortableImport.word (input.remaining.take 4)).bind fun value =>
+      if value.toNat < AirBridge.KOALABEAR_P then some value else none).map fun value =>
+      (value, ⟨input.remaining.drop 4, ⟨input.usage.scalarElements + 1, input.usage.containerEntries⟩⟩)
+    else none) = some (word, rest)
+  rw [head, width, decoded, tail, ← resources]
+  simp [canonical]
 
 private def many (read : Parser α) : Nat → Parser (List α)
   | 0 => pure []
@@ -121,8 +197,8 @@ private def queryLimit := 4096
 private def widthLimit := 2 ^ 20
 
 private def powerOfTwo (n : Nat) : Bool := n != 0 && n == 2 ^ n.log2
-private def digest := many scalar 8
-private def extension := many scalar 4
+private def digest := many readScalar 8
+private def extension := many readScalar 4
 private def extensionVector := vector widthLimit 16 extension
 private def frontier := vector (2 ^ 20) 32 digest
 
@@ -166,18 +242,18 @@ structure FriBody where
   deriving BEq, Repr
 
 private def friBody : Parser FriBody := do
-  let batchWork ← scalar
+  let batchWork ← readScalar
   let commitments ← vector roundLimit 4 cap
-  let phaseWork ← vector roundLimit 4 scalar
+  let phaseWork ← vector roundLimit 4 readScalar
   let inputOpenings ← vector instancesLimit 8 do
-    let rows ← vector queryLimit 4 (vector instancesLimit 4 (vector widthLimit 4 scalar))
+    let rows ← vector queryLimit 4 (vector instancesLimit 4 (vector widthLimit 4 readScalar))
     return (rows, ← frontier)
   let phaseOpenings ← vector roundLimit 9 do
     let rows ← vector queryLimit 4 extensionVector
     return (rows, ← frontier)
   let finalPolynomial ← extensionVector
   require (powerOfTwo finalPolynomial.length)
-  return ⟨batchWork, commitments, phaseWork, inputOpenings, phaseOpenings, finalPolynomial, ← scalar⟩
+  return ⟨batchWork, commitments, phaseWork, inputOpenings, phaseOpenings, finalPolynomial, ← readScalar⟩
 
 structure BatchBody where
   main : List (List UInt32)
@@ -208,8 +284,15 @@ def batchBody : Parser BatchBody := do
     require (degree ≤ 32)
     return degree
   require (instances.length == terminals.length && instances.length == degreeBits.length)
-  let lookupWork ← optional scalar
-  return ⟨main, permutation, quotient, random, instances, fri, terminals, degreeBits, lookupWork, ← scalar⟩
+  let lookupWork ← optional readScalar
+  return ⟨main, permutation, quotient, random, instances, fri, terminals, degreeBits, lookupWork, ← readScalar⟩
+
+/-- The typed body reader leaves the same unread suffix even inside a
+    larger stream. Wire resource charges are independent of that suffix. -/
+theorem batch_read_preserves_suffix {input rest : Cursor} {body : BatchBody}
+    (read : batchBody.read input = some (body, rest)) (suffix : List UInt8) :
+    batchBody.read (input.append suffix) = some (body, rest.append suffix) :=
+  batchBody.preservesSuffix read suffix
 
 def decodeBatchBodyWithUsage (bytes : List UInt8) : Option (BatchBody × Usage) := do
   let (body, rest) ← batchBody.read ⟨bytes, payStatementUsage⟩

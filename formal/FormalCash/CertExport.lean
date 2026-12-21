@@ -621,6 +621,14 @@ def pcdFriTargets : List Name :=
   , `FormalCash.PCD.FriAdmission.accepted_bytes_supply_trace_handoff
   , `FormalCash.PCD.FriPayQualification.facts_to_settled_pay
   , `FormalCash.PCD.FriPayQualification.admitted_pay_has_settled_trace
+  , `FormalCash.PCD.FriBatchStages.verified_batch_iff_execution
+  , `FormalCash.PCD.FriBatchStages.approved_pay_exposes_pinned_execution
+  , `FormalCash.PCD.FriBatchStages.valid_execution_binds_pcs
+  , `FormalCash.PCD.FriPayImport.batch_read_preserves_suffix
+  , `FormalCash.PCD.FriRustBatchReader.position_read_preserves_suffix
+  , `FormalCash.PCD.FriRustBatchReader.position_koalabear_read_refines
+  , `FormalCash.PCD.FriPayChildExecution.checked_pay_child_supplies_settlement
+  , `FormalCash.PCD.FriPayChildExecution.admitted_pay_with_child_execution
   ]
 
 /-- All audited `FormalCash` headline theorems exported for `nanoda_lib`. -/

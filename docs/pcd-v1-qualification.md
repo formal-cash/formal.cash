@@ -54,6 +54,21 @@ The formal freeze for PR 7 remains pending. The archive validates these checks f
 
 Close those Pay premises and qualify the pinned revision 4 artifacts before using Ironwood or FCQ2 changes in this qualification track. The portable artifact and deployed proof-system correspondences remain PR 7 freeze gates.
 
+## Deterministic Pay execution and child evidence
+
+One `BatchExecution` carries the shape, transcript and typed opening request for a fixed pin, public statement and batch. The request contains the commitment openings, quotient domains and preprocessing index. The Lean verifier runs the shape, transcript and request builder once in its full execution. The standalone PCS check projects from the same preparation, and Lean proves that successful verification is equivalent to a valid execution record. Registry provisioning is a distinct input. Binding the decoded verifier to that provisioned pin still requires the reconstruction theorem. [Batch execution and approved artifact interface](../formal/FormalCash/PCD/Backend/FriBatchStages.lean)
+
+The 64-bit Reader source model proves the fixed-width KoalaBear read correspondence to Lean, including the cursor and scalar charge. Component parsers now prove that a successful read preserves an appended suffix, its decoded value and its usage. These are the primitive and composition lemmas for the full Rust batch reader refinement. An archived Pay prefix check also matched all 89 admitted Statement words and the final cursor at byte 379. The crate-level proof still needs the Rust component call correspondence, vectors and host allocation accounting. [Reader primitive correspondence](../formal/FormalCash/PCD/Backend/FriRustBatchReader.lean) · [Batch parser](../formal/FormalCash/PCD/Backend/FriPayImport.lean)
+
+The execution-preserving Pay theorem indexes both child executions by the original calls. The monetary readout receives the right child’s actual proof, pin, words and recovered trace through that index. The conclusion retains evidence of which leaf facts were read from that execution. The concrete compiler and canonical settlement projections still supply that readout. [Execution-indexed Pay theorem](../formal/FormalCash/PCD/Backend/FriPayChildExecution.lean)
+
+| Gate | Completion criterion |
+|---|---|
+| Deterministic import and execution | A successful pinned Rust import yields the same approved verifier, statement, typed batch, transcript, opening request, and successful Lean execution. The Rust source refinement and frontier/group readout remain open. |
+| Proof-system assumptions | State the scope of the PCS commitment and opening guarantee, the formal quotient and cleared LogUp conclusions, and the required challenge and key conditions. Apply them to one accepted execution and one committed trace. The current Lean implication remains conditional on those premises. |
+| Compiler and settlement | The approved layout supplies both ordered child readouts and the exact monetary child’s trace. The leaf evidence agrees with the externally supplied canonical settlement context. |
+| Release freeze | Extend the qualified Pay result to Mint, both Split projections and ordered Merge. Rerun both audits and pin the toolchains, code revisions, artifact and compiler metadata hashes, audit commands, theorem registry and assumption ledger. |
+
 ## Pay decoder, trace readout and upstream proofs
 
 The Pay import reuses the parser consumption discipline from Zhabu-Hydrogen’s PrimeFriWire. The pinned p3-recursion codec uses fixed-width little-endian counts where PrimeFriWire uses postcard varints. The Lean decoder reads typed batch commitments, opened instances, FRI input and fold openings, lookup terminals, degrees, and work witnesses. It checks exact byte consumption and binds the structured batch to the approved key and expected public words in the Lean import model. A runtime cross-check decoded the complete 60,728-byte artifact for the first archived Pay and matched the 89 Rust Statement words and all six table degrees. The audit retained only the comparison report. [Pay import and consumption proof](../formal/FormalCash/PCD/Backend/FriPayImport.lean)
