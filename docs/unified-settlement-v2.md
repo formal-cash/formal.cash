@@ -2,7 +2,7 @@
 
 PR 3 defines a Rust reference evaluator and wire formats. The V1 wallet,
 FCE1 validation, deployed proof registry and Plonky3 verifier pins stay unchanged.
-PR 4 adds a separate experimental native circuit. PR 6 enables the [Regtest wallet](#native-regtest-wallet) behind the pcd-fri feature. PR 7 adds [branching](#native-split-and-merge). Production dispatch stays disabled. Decoding FCW2 alone cannot authorize credit.
+PR 4 adds a separate experimental native circuit. PR 6 enables the [Regtest wallet](#native-regtest-wallet) behind the pcd-fri feature. PR 7 adds [branching](#native-split-and-merge). PR 8 adds [local verifier derivation](#derived-verifier-identities). Production dispatch stays disabled. Decoding FCW2 alone cannot authorize credit.
 
 ## Who knows what
 
@@ -302,9 +302,9 @@ public fixture keys. Fault injection and reorgs use the separate
 PR 7 adds a separate [DagWallet](../crates/fc-wallet/src/recursive_wallet/native/dag.rs)
 and [branch verifier](../crates/fc-pcd/src/pcd/backend/fri/native/dag.rs).
 The deployed scope of this experiment is disposable Ironwood Regtest with
-dev_fast and unconditional policy. The registry pins short diamonds and a
+dev_fast and unconditional policy. The original PR 7 registry pinned short diamonds and a
 64-payment prefix with 4/7-payment arms, Merge and one further Pay. Both
-parent orders are covered. Unknown routes fail before signing. Keep the
+parent orders are covered. PR 8 derives additional routes locally. Keep the
 linear and branching wallet stores separate.
 
 * Split proves the transition once. Two projections bind slots 0 and 1 to
@@ -356,3 +356,98 @@ the mint, 40/60 Split and 100-unit Merge occupied heights 113–115. The split
 deliveries were 68,543 and 68,927 B. The merged delivery was 68,464 B.
 Action indices 2 and 0 selected the seals around a fee input at 1.
 These are individual observations. Proof sizes vary between runs.
+
+## Derived verifier identities
+
+**PR 8 removes the need to enumerate payment histories in the native wallet.**
+The same Pay trace dimensions recur at every supported depth. Each parent
+verifier carries a preprocessing commitment that the next circuit pins as
+constants. Those constants change the successor's verifier identity.
+Consequently a single Pay verifier cannot authorize every depth. The wallet
+derives the exact verifier from the ordered receipt history.
+
+### Pay depth sweep
+
+The [per-depth CSV](../fixtures/pcd/v2/pay-depths.csv) records every Pay
+from depth 1 through 511. Depth 0 is the mint. Identity is SHA3-256 of the
+complete portable verifier artifact. Here shape means the ordered trace
+degree bits plus the public statement width. Matching these dimensions
+alone gives no authority to accept a proof.
+
+| Measurement | Result |
+|---|---|
+| Distinct Pay identities | 511 of 511 |
+| Distinct identities including Mint | 512 |
+| Pay trace degree bits at every depth | `[9, 8, 15, 13, 14, 2]` |
+| Pay public statement at every depth | 105 base words (one FCQ2 claim) |
+| Pay verifier at every depth | 459 bytes |
+| Cold compilation of all 511 Pay successors | 97.13 s and 105.43 s in two runs with four Rayon threads |
+
+This exercise compiled locally authorized relations and decoded their
+verifier artifacts. It did not prove 511 transactions. The 459-byte figure
+excludes the proof, receipt table and encrypted envelope. The timing includes
+sample loading and compilation and varies with host load. Cold work grows
+with the number of distinct uncached compositions.
+
+### How the wallet selects a verifier
+
+1. The [registry](../crates/fc-pcd/src/pcd/backend/fri/native/dag.rs) validates
+   the reachable receipt union, ordered references, slots, lineage and depth
+   before compiling. A child can only reference an earlier confirmed parent.
+2. Starting at the locally pinned mint, the [compiler](../crates/fc-pcd/src/pcd/backend/fri/native/dag/topology.rs)
+   derives Pay, both Split projections, or an ordered Pair followed by Merge.
+   It uses the same [composition code](../crates/fc-pcd/src/pcd/backend/fri/compose.rs)
+   as the prover. Four local leaf artifacts define Mint, Pay, Split and Merge.
+   Seven [local samples](../fixtures/pcd/v2/topology) totaling 613,743 bytes
+   supply allocation geometry, including Pair and two continuation shapes.
+   Only the derived child verifier supplies the recursive AIRs and preprocessing.
+3. A per-thread FIFO cache holds at most 1,024 compositions keyed by action and
+   ordered parent artifact hashes. Split caches both output artifacts. Eviction
+   requires recompilation. A cold recipient needs no sender cache or routing
+   table. The verifier bytes in a delivery must match local compilation exactly
+   before proof import. The wallet still needs authenticated chain evidence.
+4. The signer checks that the next composition fits the envelope and supported
+   geometry before signing. FCW2 permits 1,024 distinct effects and 512 levels
+   including Mint. Unsupported geometries fail closed. New `DagWallet` stores
+   use a separate profile ID. Use `DagWallet::open_pr7` for old stores and
+   their original signing routes. The linear wallet and FCE1 remain separate.
+
+### Qualification scope
+
+Local compilation reproduced all 99 previously pinned native routes. Tests
+cover reversed parent keys, both projection slots, cache clearing, replacement
+of a verifier, and the supported combinations of child dimensions. A cold
+wallet recovered 100 units after three consecutive split-merge diamonds with
+seven distinct effects. An unlisted three-payment prefix with two- and
+five-payment arms also passed. With real proofs and synthetic chain records,
+the 65-payment prefix followed by Split, Merge and Pay restored 69 effects.
+The original 64/4+7 exercise restored 79. A funded Zebra Regtest diamond
+separately merged 40 and 60 back to 100 with seal Action indices 1 and 2.
+
+In [Lean](../formal/FormalCash/PCD/Backend/FriNative.lean), `derived_artifacts`
+proves that a map satisfying every local compilation equation agrees with
+ordered tree replay. `lineage_artifact` transports that result to the selected
+slot of the certified tree under lineage binding. These theorems assume a
+fixed compiler and receipt interpretation. They do not establish Rust
+compiler refinement, soundness of dev_fast or chain authentication. The
+existing native DAG audit still omits outer query replay.
+
+### Reproduce the measurements
+
+Run from the repository root. The depth test writes the CSV only when
+`FC_NATIVE_DEPTH_CSV` is set. The sample export regenerates verified examples
+for the existing artifact identities. Proof bytes may vary between runs.
+
+```sh
+export RAYON_NUM_THREADS=4
+run=$(mktemp -d)
+FC_NATIVE_DEPTH_CSV="$run/pay-depths.csv" \
+  cargo test --profile iteration --locked -p fc-pcd --features pcd-fri --lib \
+  full_depth_identities -- --ignored --nocapture
+cmp "$run/pay-depths.csv" fixtures/pcd/v2/pay-depths.csv
+cargo test --profile iteration --locked -p fc-pcd --features pcd-fri --lib native::dag::topology
+FC_NATIVE_SAMPLE_EXPORT="$run" \
+  cargo test --profile iteration --locked -p fc-pcd --features pcd-fri --lib qualify_ordered_graphs
+cargo test --profile iteration --locked -p fc-wallet --features pcd-fri --lib \
+  native::dag -- --include-ignored --nocapture --test-threads=1
+```
