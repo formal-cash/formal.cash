@@ -57,6 +57,19 @@ variable {Proof F : Type} {registry : List ArtifactPin} {verify : WordVerifier}
   {role : ArtifactPin → Qualification.Action → Prop} {left right : FriRecursive.ChildCall F Proof}
   {wires : Wires} {value : Nat → Nat} {exported : ClaimWords}
 
+theorem pay_wires_equal {prior input output : ClaimWords}
+    (parentWords : left.words = prior.words) (stepWords : right.words = input.words ++ output.words)
+    (leftValues : wires.left.map value = left.words) (rightValues : wires.right.map value = right.words)
+    (statementValues : wires.statement.map value = exported.words)
+    (links : wires.left.map value = (wires.right.map value).take 89)
+    (slot : wires.statement.map value = ((wires.right.map value).drop 89).take 89) :
+    prior.words = input.words ∧ output.words = exported.words := by
+  rw [leftValues, rightValues, parentWords, stepWords, ← input.width,
+    List.take_left] at links
+  rw [statementValues, rightValues, stepWords, ← input.width, List.drop_left, input.width] at slot
+  rw [← output.width, List.take_length] at slot
+  exact ⟨links, slot.symm⟩
+
 theorem pay_wires_refine {prior input output : ClaimWords}
     (parentWords : left.words = prior.words) (stepWords : right.words = input.words ++ output.words)
     (purpose : role right.pin .pay)
@@ -65,11 +78,9 @@ theorem pay_wires_refine {prior input output : ClaimWords}
     (links : wires.left.map value = (wires.right.map value).take 89)
     (slot : wires.statement.map value = ((wires.right.map value).drop 89).take 89) :
     Projection registry verify role left right exported := by
-  rw [leftValues, rightValues, parentWords, stepWords, ← input.width,
-    List.take_left] at links
-  rw [statementValues, rightValues, stepWords, ← input.width, List.drop_left, input.width] at slot
-  rw [← output.width, List.take_length] at slot
-  exact .pay parentWords stepWords purpose links slot.symm
+  obtain ⟨inputLink, outputLink⟩ := pay_wires_equal parentWords stepWords
+    leftValues rightValues statementValues links slot
+  exact .pay parentWords stepWords purpose inputLink outputLink
 
 theorem split_wires_refine {prior input first second projected : ClaimWords} {slot : Nat}
     (parentWords : left.words = prior.words)

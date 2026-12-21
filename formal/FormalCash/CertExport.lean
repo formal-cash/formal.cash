@@ -611,6 +611,14 @@ def pcdFriTargets : List Name :=
   , `FormalCash.PCD.FriPayImport.decoded_batch_has_wire_budget
   , `FormalCash.PCD.FriLookupBudget.total_le_committed_budget
   , `FormalCash.PCD.FriLookupBudget.committed_budgets_bound_trace
+  , `FormalCash.PCD.FriBatchStages.verified_batch_exposes_checks
+  , `FormalCash.PCD.FriBatchStages.admitted_pay_exposes_checks
+  , `FormalCash.PCD.FriBatchStages.checked_pay_implies_native_acceptance
+  , `FormalCash.PCD.FriPrunedPath.projected_path_matches_frontier
+  , `FormalCash.PCD.FriPrunedPath.verified_frontier_projects_single_path
+  , `FormalCash.PCD.FriAdmission.accepted_bytes_supply_trace_handoff
+  , `FormalCash.PCD.FriPayQualification.facts_to_settled_pay
+  , `FormalCash.PCD.FriPayQualification.admitted_pay_has_settled_trace
   ]
 
 /-- All audited `FormalCash` headline theorems exported for `nanoda_lib`. -/
