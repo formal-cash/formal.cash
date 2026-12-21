@@ -213,6 +213,10 @@ const PCD_FRI_THEOREMS: &[&str] = &[
     "FormalCash.PCD.FriPayTrace.satisfying_pay_leaf_recovers_amounts",
     "FormalCash.PCD.FriPayTrace.statement_reads_from_air",
     "FormalCash.PCD.FriPayTrace.satisfying_pay_trace_projects",
+    "FormalCash.PCD.FriPayImport.batch_read_checks_wire_budget",
+    "FormalCash.PCD.FriPayImport.decoded_batch_has_wire_budget",
+    "FormalCash.PCD.FriLookupBudget.total_le_committed_budget",
+    "FormalCash.PCD.FriLookupBudget.committed_budgets_bound_trace",
 ];
 
 fn permitted_axioms() -> Vec<String> {

@@ -217,3 +217,7 @@ import FormalCash
 #print axioms FormalCash.PCD.FriPayTrace.satisfying_pay_leaf_recovers_amounts
 #print axioms FormalCash.PCD.FriPayTrace.statement_reads_from_air
 #print axioms FormalCash.PCD.FriPayTrace.satisfying_pay_trace_projects
+#print axioms FormalCash.PCD.FriPayImport.batch_read_checks_wire_budget
+#print axioms FormalCash.PCD.FriPayImport.decoded_batch_has_wire_budget
+#print axioms FormalCash.PCD.FriLookupBudget.total_le_committed_budget
+#print axioms FormalCash.PCD.FriLookupBudget.committed_budgets_bound_trace
