@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Run and summarize the macOS cold monetary FRI claim comparison."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+from statistics import median
+import subprocess
+from time import monotonic_ns
+
+
+ORDERS = ("forward", "reverse")
+MODES = ("full", "digest")
+STAGES = ("pair", "merge-step", "merge-link", "respend-step", "respend-link")
+
+
+def measure(worker, log, threads, args, sandbox=None):
+    command = ["/usr/bin/time", "-l"]
+    if sandbox:
+        command.extend(("/usr/bin/sandbox-exec", "-p", sandbox))
+    start = monotonic_ns()
+    with log.with_suffix(".log").open("w") as stdout, log.with_suffix(".time").open("w") as stderr:
+        subprocess.run(
+            [*command, worker, *args],
+            check=True,
+            stdout=stdout,
+            stderr=stderr,
+            env={**os.environ, "RAYON_NUM_THREADS": str(threads)},
+        )
+    elapsed_us = (monotonic_ns() - start) // 1000
+    timing = log.with_suffix(".time").read_text()
+    peak = int(re.search(r"(\d+)\s+maximum resident set size", timing)[1])
+    stages = [
+        dict(re.findall(r"(\w+)=(\[[^\]]*\]|\S+)", line))
+        for line in log.with_suffix(".log").read_text().splitlines()
+        if line.startswith("stage=")
+    ]
+    return {"elapsed_us": elapsed_us, "peak_rss_bytes": peak, "stages": stages}
+
+
+def summarize(trials):
+    result = {}
+    for threads in (2, 4):
+        result[threads] = {}
+        for mode in MODES:
+            runs = [r for r in trials if r["threads"] == threads and r["mode"] == mode]
+            phases = ("merge", "respend")
+            stages = [s for r in runs for phase in phases for s in r[phase]["stages"]]
+            metrics = {
+                "total_ms": median(sum(r[p]["elapsed_us"] for p in phases) for r in runs) / 1000,
+                "timing_ms": {p: median(r[p]["elapsed_us"] for r in runs) / 1000 for p in phases},
+                "peak_rss_mib": {p: max(r[p]["peak_rss_bytes"] for r in runs) / 2**20 for p in phases},
+                "stages": {},
+            }
+            for stage in STAGES:
+                rows = [s for s in stages if s["stage"] == f"cold-{stage}" and "proof_bytes" in s]
+                samples = [
+                    int(s["sampled_peak_rss_kib"][5:-1]) / 1024 for s in stages
+                    if s["stage"] == f"cold-{stage}" and s.get("sampled_peak_rss_kib", "").startswith("Some(")
+                ]
+                metrics["stages"][stage] = {
+                    "public_width": int(rows[0]["public_width"]),
+                    "degree_bits": sorted({tuple(json.loads(r["degree_bits"])) for r in rows}),
+                    "prove_ms": median(int(r["prove_us"]) for r in rows) / 1000,
+                    "proof_bytes": sorted({int(r["proof_bytes"]) for r in rows}),
+                    "sample_peak_mib": max(samples, default=None),
+                }
+            result[threads][mode] = metrics
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("worker", type=Path)
+    parser.add_argument("output", type=Path)
+    opts = parser.parse_args()
+    worker, out = opts.worker.resolve(strict=True), opts.output.resolve()
+    out.mkdir(parents=True)
+    tips = {(mode, order): out / f"tips-{mode}-{order}" for mode in MODES for order in ORDERS}
+    sandbox = "(version 1)(allow default)" + "".join(
+        f"(deny file-read* (subpath {json.dumps(str(path))}))" for path in tips.values()
+    )
+    for (mode, order), path in tips.items():
+        measure(worker, out / f"prepare-{mode}-{order}", 4, ("cold-prepare", order, path, mode))
+    for order in ORDERS:
+        for tip in ("tip-0.note", "tip-1.note"):
+            claims = [(tips[mode, order] / tip).read_bytes()[4:182] for mode in MODES]
+            if claims[0] != claims[1] or len(claims[0]) != 178:
+                raise RuntimeError(f"tip claim differs between encodings: {order} {tip}")
+
+    trials = []
+    merged_claims = {}
+    with (out / "trials.jsonl").open("w") as raw:
+        for repeat in range(1, 4):
+            thread_order = (2, 4) if repeat % 2 else (4, 2)
+            for order in ORDERS:
+                for threads in thread_order:
+                    modes = MODES if (repeat + threads // 2 + ORDERS.index(order)) % 2 else MODES[::-1]
+                    for mode in modes:
+                        name = f"{mode}-{order}-{threads}t-r{repeat}"
+                        merged = out / name
+                        merge = measure(worker, out / f"{name}-merge", threads,
+                                        ("cold-merge", order, tips[mode, order], merged, mode))
+                        claim = (merged / "merged.note").read_bytes()[4:182]
+                        if len(claim) != 178 or claim != merged_claims.setdefault(order, claim):
+                            raise RuntimeError(f"merged claim differs between encodings: {name}")
+                        respend = measure(worker, out / f"{name}-respend", threads,
+                                          ("cold-monetary-respend", order, merged, mode), sandbox)
+                        trial = dict(name=name, mode=mode, order=order, threads=threads,
+                                     repeat=repeat, merge=merge, respend=respend)
+                        trials.append(trial)
+                        print(json.dumps(trial), file=raw, flush=True)
+                        print(f"Verified {name}", flush=True)
+    (out / "summary.json").write_text(json.dumps(summarize(trials), indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()

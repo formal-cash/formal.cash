@@ -1,8 +1,10 @@
 //! Experimental FRI counter and PCD v1 monetary fixtures.
 mod monetary;
 pub use monetary::{
-    prepare_cold_merge, prove_fixture_event, run_cold_merge, run_cold_monetary_respend,
-    run_monetary_fork, run_monetary_prefix, run_pay_ab, verify_fixture_proof, FixtureProof,
+    prepare_cold_merge as prepare_cold_merge_with_statement, prove_fixture_event,
+    run_cold_merge as run_cold_merge_with_statement,
+    run_cold_monetary_respend as run_cold_monetary_respend_with_statement, run_monetary_fork,
+    run_monetary_prefix, run_pay_ab, verify_fixture_proof, ClaimStatement, FixtureProof,
 };
 
 mod compose;
@@ -23,6 +25,18 @@ use crate::in_circuit_recursion::{FriStarkConfig, FriVal};
 
 use compose::Input;
 use leaf::Action;
+
+pub fn prepare_cold_merge(reverse: bool, dir: &Path) -> Result<(), String> {
+    prepare_cold_merge_with_statement(reverse, dir, ClaimStatement::Full)
+}
+
+pub fn run_cold_merge(reverse: bool, tips: &Path, merged: &Path) -> Result<(), String> {
+    run_cold_merge_with_statement(reverse, tips, merged, ClaimStatement::Full)
+}
+
+pub fn run_cold_monetary_respend(reverse: bool, merged: &Path) -> Result<(), String> {
+    run_cold_monetary_respend_with_statement(reverse, merged, ClaimStatement::Full)
+}
 
 const WIDTH: usize = 3;
 struct Note;

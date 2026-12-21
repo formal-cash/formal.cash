@@ -33,6 +33,8 @@ All 48 payments per arm verified. A payment includes importing the parent, provi
 
 The run used the `iteration` profile and reduced `dev_fast` FRI settings on an Apple M2 Pro running macOS 27.2.1. The digest experiment covers mint and PayV1. The cold Merge and the existing wallet use the original claim statement. The results characterize the fixture at reduced parameters. Raw stage logs, external timings and aggregates are under `target/pcd-runs/revision4-circuit-cost/final`.
 
+The follow-on benchmark extends digest binding to both Split projections and compares the complete cold Merge path in both modes. [Cold Split and Merge benchmark](pcd-v1-cold-claim-ab.md)
+
 ## Reproduce on macOS
 
 Build the benchmark and run the invocations sequentially. The sandbox in the re-spend command blocks both prepared tip directories.

@@ -1,5 +1,6 @@
 use std::time::Instant;
 
+use fc_boundary::pcd::{NoteClaim, PairClaim};
 use p3_circuit::{CircuitBuilder, ExprId, NonPrimitiveOpId};
 use p3_circuit_prover::{BatchStarkProof, CircuitVerifier};
 use p3_field::{PrimeCharacteristicRing, PrimeField32};
@@ -13,7 +14,7 @@ use crate::in_circuit_recursion::{
     FriStarkConfig, FriVal, P2_REC_CFG,
 };
 
-use super::monetary::{ClaimStatement, MonetaryNote, MonetaryPair, MonetaryStep, CLAIM_WORDS};
+use super::monetary::{ClaimStatement, MonetaryNote, MonetaryPair, MonetaryStep};
 use super::{prepared, Certified, Note, Pair, Step, WIDTH};
 
 #[derive(Clone, Copy)]
@@ -83,10 +84,11 @@ impl<'a> Allocated<'a> {
     }
 }
 
-enum Composition {
+enum Composition<'a> {
     Link(usize),
     CounterPair,
     MonetaryPair,
+    DigestPair(&'a PairClaim),
 }
 
 pub(super) fn advance(
@@ -100,12 +102,7 @@ pub(super) fn monetary_advance(
     parent: Input<'_>,
     step: &Certified<MonetaryStep>,
 ) -> Result<Certified<MonetaryNote>, String> {
-    compose(
-        parent,
-        step.input(),
-        CLAIM_WORDS,
-        Composition::Link(CLAIM_WORDS),
-    )
+    monetary_advance_with_statement(parent, step, ClaimStatement::Full)
 }
 
 pub(super) fn monetary_advance_with_statement(
@@ -124,19 +121,30 @@ pub(super) fn monetary_advance_with_statement(
 pub(super) fn monetary_pair(
     left: Input<'_>,
     right: Input<'_>,
+    mode: ClaimStatement,
+    claims: &[NoteClaim],
 ) -> Result<Certified<MonetaryPair>, String> {
-    compose(left, right, CLAIM_WORDS, Composition::MonetaryPair)
+    match mode {
+        ClaimStatement::Full => compose(left, right, mode.width(), Composition::MonetaryPair),
+        ClaimStatement::Digest => {
+            let ordered = claims.try_into().map_err(|_| "monetary pair arity")?;
+            let pair =
+                PairClaim::new(ordered).map_err(|_| "monetary pair is not canonically ordered")?;
+            compose(left, right, mode.width(), Composition::DigestPair(&pair))
+        }
+    }
 }
 
 pub(super) fn monetary_merge(
     pair: &Certified<MonetaryPair>,
     step: &Certified<MonetaryStep>,
+    mode: ClaimStatement,
 ) -> Result<Certified<MonetaryNote>, String> {
     compose(
         pair.input(),
         step.input(),
-        2 * CLAIM_WORDS,
-        Composition::Link(CLAIM_WORDS),
+        2 * mode.width(),
+        Composition::Link(mode.width()),
     )
 }
 
@@ -166,7 +174,6 @@ fn pin_ordered_pair(
     left_targets: &[ExprId],
     right_targets: &[ExprId],
 ) -> Result<(), String> {
-    use fc_boundary::pcd::{NoteClaim, PairClaim};
     let decode = |words: &[FriVal]| {
         let mut bytes = Vec::with_capacity(NoteClaim::LEN);
         for word in words {
@@ -202,7 +209,7 @@ fn compose<K>(
     left: Input<'_>,
     right: Input<'_>,
     left_width: usize,
-    composition: Composition,
+    composition: Composition<'_>,
 ) -> Result<Certified<K>, String> {
     let start = Instant::now();
     let mut builder = prepared::builder();
@@ -212,7 +219,7 @@ fn compose<K>(
     let right_targets = right_child.statement();
     let successor_width = match composition {
         Composition::Link(width) => width,
-        Composition::CounterPair | Composition::MonetaryPair => 0,
+        Composition::CounterPair | Composition::MonetaryPair | Composition::DigestPair(_) => 0,
     };
     if left_targets.len() != left_width || right_targets.len() != left_width + successor_width {
         return Err("child statement widths do not match composition".into());
@@ -235,6 +242,20 @@ fn compose<K>(
             }
             Composition::MonetaryPair => {
                 pin_ordered_pair(&mut builder, left, right, left_targets, right_targets)?;
+            }
+            Composition::DigestPair(pair) => {
+                // Each verified child is bound to its own canonical slot.
+                // Digest values have no ordering relationship to output IDs.
+                for (targets, claim) in [left_targets, right_targets]
+                    .into_iter()
+                    .zip(pair.parents())
+                {
+                    for (&target, word) in targets.iter().zip(ClaimStatement::Digest.words(claim)?)
+                    {
+                        let constant = builder.define_const(FriChallenge::from(word));
+                        link_equal(&mut builder, target, constant);
+                    }
+                }
             }
             Composition::Link(_) => unreachable!(),
         }

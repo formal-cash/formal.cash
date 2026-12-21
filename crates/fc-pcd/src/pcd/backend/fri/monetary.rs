@@ -18,12 +18,11 @@ use super::{compose, path_budget::BudgetCircuit, prepared, wire, Certified};
 
 pub(super) const CLAIM_WORDS: usize = NoteClaim::LEN / 2;
 const NOTE_TAG: &[u8; 4] = b"FCM3";
-// Dedicated domain for the experimental claim statement. The canonical claim
-// codec and all monetary and settlement hash domains are unchanged.
-const HASH_PAY_CLAIM: u32 = 13;
+// Dedicated domain for the canonical NoteClaim used by the digest statement.
+const HASH_NOTE_CLAIM: u32 = 13;
 
 #[derive(Clone, Copy)]
-pub(super) enum ClaimStatement {
+pub enum ClaimStatement {
     Full,
     Digest,
 }
@@ -36,14 +35,14 @@ impl ClaimStatement {
         }
     }
 
-    fn words(self, claim: &NoteClaim) -> Result<Vec<FriVal>, String> {
+    pub(super) fn words(self, claim: &NoteClaim) -> Result<Vec<FriVal>, String> {
         match self {
             Self::Full => claim_words(claim),
             Self::Digest => {
                 let bytes = claim
                     .encode()
                     .map_err(|e| format!("encode monetary claim: {e:?}"))?;
-                Ok(hash_bytes(HASH_PAY_CLAIM, &bytes)
+                Ok(hash_bytes(HASH_NOTE_CLAIM, &bytes)
                     .limbs
                     .map(FriVal::from_u32)
                     .to_vec())
@@ -191,7 +190,7 @@ impl BudgetCircuit {
                 self.exports.extend(words.map(StatementExport::Base));
             }
             ClaimStatement::Digest => {
-                let digest = self.hash_bytes(HASH_PAY_CLAIM, bytes)?;
+                let digest = self.hash_bytes(HASH_NOTE_CLAIM, bytes)?;
                 self.exports.extend(digest.map(StatementExport::Extension));
             }
         }
@@ -222,11 +221,6 @@ fn build_relation(
     selected: usize,
     statement: ClaimStatement,
 ) -> Result<BudgetCircuit, String> {
-    if matches!(statement, ClaimStatement::Digest)
-        && !matches!(event.action, Action::Mint | Action::Pay)
-    {
-        return Err("digest statements support only mint and pay".into());
-    }
     let (num_inputs, num_outputs) = event.action.arity();
     if event.parents.len() != num_inputs
         || event.inputs.len() != num_inputs
@@ -729,10 +723,14 @@ fn imported_input<'a>(
 
 /// Run the short monetary fixture with two independently advanced split tips.
 pub fn run_monetary_fork(reverse: bool) -> Result<(), String> {
-    build_monetary_fork(reverse, None)
+    build_monetary_fork(reverse, None, ClaimStatement::Full)
 }
 
-fn build_monetary_fork(reverse: bool, tips: Option<&Path>) -> Result<(), String> {
+fn build_monetary_fork(
+    reverse: bool,
+    tips: Option<&Path>,
+    mode: ClaimStatement,
+) -> Result<(), String> {
     use std::collections::BTreeMap;
 
     let genesis = fixtures::fork_genesis();
@@ -744,7 +742,7 @@ fn build_monetary_fork(reverse: bool, tips: Option<&Path>) -> Result<(), String>
                 let tip = live
                     .get(&claim.output)
                     .ok_or("missing monetary branch tip")?;
-                write_fixture_note(dir, &format!("tip-{position}"), tip, claim)?;
+                write_fixture_note(dir, &format!("tip-{position}"), tip, claim, mode)?;
             }
             println!("serialized both monetary tips (reverse={reverse})");
             return Ok(());
@@ -756,40 +754,32 @@ fn build_monetary_fork(reverse: bool, tips: Option<&Path>) -> Result<(), String>
                 let note = live
                     .get(&claim.output)
                     .ok_or("missing monetary parent continuation")?;
-                import(note, claim)
+                import_fork_note(note, claim, mode)
             })
             .collect::<Result<Vec<_>, _>>()?;
         let inputs = parents
             .iter()
-            .map(|(authority, verified)| {
-                let TrustedPreparedInput::BatchStark { proof, statement } = verified.as_input()
-                else {
-                    return Err("expected monetary parent batch proof".into());
-                };
-                Ok(compose::Input {
-                    proof,
-                    verifier: authority.verifier(),
-                    claim: statement,
-                })
-            })
+            .map(|(authority, verified)| imported_input(authority, verified))
             .collect::<Result<Vec<_>, String>>()?;
         let mut outgoing = Vec::new();
         for (selected, claim) in event.projected.claims.iter().enumerate() {
             let note = match inputs.as_slice() {
-                [] if event.action == Action::Mint => prove(&genesis, event, selected)?,
+                [] if event.action == Action::Mint => {
+                    prove_with_statement(&genesis, event, selected, mode)?
+                }
                 [parent] => {
-                    let step = prove(&genesis, event, selected)?;
-                    compose::monetary_advance(*parent, &step)?
+                    let step = prove_with_statement(&genesis, event, selected, mode)?;
+                    compose::monetary_advance_with_statement(*parent, &step, mode)?
                 }
                 [left, right] if event.action == Action::Merge => {
-                    let pair = compose::monetary_pair(*left, *right)?;
+                    let pair = compose::monetary_pair(*left, *right, mode, &event.parents)?;
                     pair.report("monetary-fork-pair", index);
-                    let step = prove(&genesis, event, selected)?;
-                    compose::monetary_merge(&pair, &step)?
+                    let step = prove_with_statement(&genesis, event, selected, mode)?;
+                    compose::monetary_merge(&pair, &step, mode)?
                 }
                 _ => return Err("unregistered fork action".into()),
             };
-            import(&note, claim)?;
+            import_fork_note(&note, claim, mode)?;
             note.report(&format!("monetary-fork-{}-{selected}", event.label), index);
             outgoing.push((claim.output, note));
         }
@@ -805,9 +795,24 @@ fn build_monetary_fork(reverse: bool, tips: Option<&Path>) -> Result<(), String>
     Ok(())
 }
 
-pub fn prepare_cold_merge(reverse: bool, dir: &Path) -> Result<(), String> {
+fn import_fork_note(
+    note: &Certified<MonetaryNote>,
+    claim: &NoteClaim,
+    mode: ClaimStatement,
+) -> Result<
+    (
+        p3_recursion::artifact::TypedArtifactVerifier<crate::in_circuit_recursion::FriStarkConfig>,
+        p3_recursion::artifact::VerifiedArtifactProof<crate::in_circuit_recursion::FriStarkConfig>,
+    ),
+    String,
+> {
+    let packet = encode_packet(note, claim, mode)?;
+    open_packet(&note.verifier_bytes, &packet, claim, mode)
+}
+
+pub fn prepare_cold_merge(reverse: bool, dir: &Path, mode: ClaimStatement) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    build_monetary_fork(reverse, Some(dir))
+    build_monetary_fork(reverse, Some(dir), mode)
 }
 
 fn write_fixture_note(
@@ -815,10 +820,11 @@ fn write_fixture_note(
     name: &str,
     note: &Certified<MonetaryNote>,
     claim: &NoteClaim,
+    mode: ClaimStatement,
 ) -> Result<(), String> {
     fs::write(
         dir.join(format!("{name}.note")),
-        encode_packet(note, claim, ClaimStatement::Full)?,
+        encode_packet(note, claim, mode)?,
     )
     .map_err(|e| e.to_string())?;
     fs::write(dir.join(format!("{name}.verifier")), &note.verifier_bytes).map_err(|e| e.to_string())
@@ -828,6 +834,7 @@ fn read_fixture_note(
     dir: &Path,
     name: &str,
     claim: &NoteClaim,
+    mode: ClaimStatement,
 ) -> Result<
     (
         p3_recursion::artifact::TypedArtifactVerifier<crate::in_circuit_recursion::FriStarkConfig>,
@@ -848,37 +855,41 @@ fn read_fixture_note(
         }
         Ok(bytes)
     };
-    open_packet(
-        &read("verifier")?,
-        &read("note")?,
-        claim,
-        ClaimStatement::Full,
-    )
+    open_packet(&read("verifier")?, &read("note")?, claim, mode)
 }
 
-pub fn run_cold_merge(reverse: bool, tips: &Path, merged: &Path) -> Result<(), String> {
+pub fn run_cold_merge(
+    reverse: bool,
+    tips: &Path,
+    merged: &Path,
+    mode: ClaimStatement,
+) -> Result<(), String> {
     let start = Instant::now();
     let genesis = fixtures::fork_genesis();
     let fixture = fixtures::build(reverse).map_err(|e| format!("{e:?}"))?;
     let event = fixture.event("merge");
     let pair = super::measure_rss("cold-pair", || {
-        let (left_authority, left) = read_fixture_note(tips, "tip-0", &event.parents[0])?;
-        let (right_authority, right) = read_fixture_note(tips, "tip-1", &event.parents[1])?;
+        let (left_authority, left) = read_fixture_note(tips, "tip-0", &event.parents[0], mode)?;
+        let (right_authority, right) = read_fixture_note(tips, "tip-1", &event.parents[1], mode)?;
         compose::monetary_pair(
             imported_input(&left_authority, &left)?,
             imported_input(&right_authority, &right)?,
+            mode,
+            &event.parents,
         )
     })?;
     pair.report("cold-pair", 0);
     let step = super::measure_rss("cold-merge-step", || {
-        prove::<MonetaryStep>(&genesis, event, 0)
+        prove_with_statement::<MonetaryStep>(&genesis, event, 0, mode)
     })?;
     step.report("cold-merge-step", 0);
-    let note = super::measure_rss("cold-merge-link", || compose::monetary_merge(&pair, &step))?;
+    let note = super::measure_rss("cold-merge-link", || {
+        compose::monetary_merge(&pair, &step, mode)
+    })?;
     drop((pair, step));
     note.report("cold-merge-link", 0);
     fs::create_dir_all(merged).map_err(|e| e.to_string())?;
-    write_fixture_note(merged, "merged", &note, &event.projected.claims[0])?;
+    write_fixture_note(merged, "merged", &note, &event.projected.claims[0], mode)?;
     println!(
         "stage=cold-merge-total elapsed_us={}",
         start.elapsed().as_micros()
@@ -886,24 +897,26 @@ pub fn run_cold_merge(reverse: bool, tips: &Path, merged: &Path) -> Result<(), S
     Ok(())
 }
 
-pub fn run_cold_monetary_respend(reverse: bool, merged: &Path) -> Result<(), String> {
+pub fn run_cold_monetary_respend(
+    reverse: bool,
+    merged: &Path,
+    mode: ClaimStatement,
+) -> Result<(), String> {
     let start = Instant::now();
     let genesis = fixtures::fork_genesis();
     let fixture = fixtures::build(reverse).map_err(|e| format!("{e:?}"))?;
     let event = fixture.event("respend");
-    let (authority, verified) = read_fixture_note(merged, "merged", &event.parents[0])?;
-    let step = prove::<MonetaryStep>(&genesis, event, 0)?;
+    let (authority, verified) = read_fixture_note(merged, "merged", &event.parents[0], mode)?;
+    let step = prove_with_statement::<MonetaryStep>(&genesis, event, 0, mode)?;
     step.report("cold-respend-step", 0);
-    let note = compose::monetary_advance(imported_input(&authority, &verified)?, &step)?;
+    let note = compose::monetary_advance_with_statement(
+        imported_input(&authority, &verified)?,
+        &step,
+        mode,
+    )?;
     drop((step, verified, authority));
     let expected = &event.projected.claims[0];
-    let packet = encode_packet(&note, expected, ClaimStatement::Full)?;
-    open_packet(
-        &note.verifier_bytes,
-        &packet,
-        expected,
-        ClaimStatement::Full,
-    )?;
+    import_fork_note(&note, expected, mode)?;
     note.report("cold-respend-link", 0);
     println!(
         "stage=cold-respend-total elapsed_us={}",
@@ -950,6 +963,43 @@ mod tests {
             mode,
         );
         assert!(matches!(wrong, Err(error) if error.starts_with("run linked circuit:")));
+    }
+
+    #[test]
+    fn digest_split_projections_bind_to_their_canonical_pair_slots() {
+        let mode = ClaimStatement::Digest;
+        let genesis = fixtures::fork_genesis();
+        let fixture = fixtures::build(false).unwrap();
+        let mint =
+            prove_with_statement::<MonetaryNote>(&genesis, fixture.event("authority"), 0, mode)
+                .unwrap();
+        let pay = prove_with_statement(&genesis, fixture.event("pay"), 0, mode).unwrap();
+        let parent = compose::monetary_advance_with_statement(mint.input(), &pay, mode).unwrap();
+        let split = fixture.event("split");
+        let project = |slot| {
+            let step = prove_with_statement(&genesis, split, slot, mode).unwrap();
+            compose::monetary_advance_with_statement(parent.input(), &step, mode).unwrap()
+        };
+        let left = project(0);
+        let right = project(1);
+        let claims = &split.projected.claims;
+        import_fork_note(&left, &claims[0], mode).unwrap();
+        import_fork_note(&right, &claims[1], mode).unwrap();
+        assert!(import_fork_note(&left, &claims[1], mode).is_err());
+
+        let pair = compose::monetary_pair(left.input(), right.input(), mode, claims).unwrap();
+        let expected: Vec<_> = claims
+            .iter()
+            .flat_map(|claim| mode.words(claim).unwrap())
+            .collect();
+        assert_eq!(pair.claim, expected);
+        let swapped = compose::monetary_pair(right.input(), left.input(), mode, claims);
+        assert!(matches!(swapped, Err(error) if error.starts_with("run linked circuit:")));
+        let reversed_claims = [claims[1], claims[0]];
+        let reversed = compose::monetary_pair(right.input(), left.input(), mode, &reversed_claims);
+        assert!(
+            matches!(reversed, Err(error) if error == "monetary pair is not canonically ordered")
+        );
     }
 
     #[test]
