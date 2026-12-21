@@ -4,7 +4,7 @@
 use std::{fmt::Write as _, fs, path::Path};
 
 use fc_boundary::encode_hex;
-use p3_circuit::{Circuit, Op, StatementField, WitnessId};
+use p3_circuit::{Circuit, ExprId, Op, StatementField, WitnessId};
 use p3_circuit_prover::CircuitVerifier;
 use p3_field::{BasedVectorSpace, PrimeField32};
 use p3_recursion::artifact::{ArtifactLimits, PortableArtifactExport};
@@ -218,6 +218,59 @@ pub(super) fn capture_children(
     fs::write(
         Path::new(&dir).join(format!("{parent}-{left}-{right}.edge")),
         edge,
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Resolve composition's semantic targets through the same lowering and
+/// witness rewrite used by the prepared circuit. The checker compares these
+/// indices with the independent operation and Statement-sink export.
+pub(super) fn capture_wiring(
+    circuit: &Circuit<FriChallenge>,
+    verifier: &CircuitVerifier<FriStarkConfig>,
+    left: &[ExprId],
+    right: &[ExprId],
+    output: &[ExprId],
+    links: &[[ExprId; 3]],
+) -> Result<(), String> {
+    let Some(dir) = std::env::var_os("FC_PCD_FRI_RELATION_EXPORT") else {
+        return Ok(());
+    };
+    let artifact = verifier
+        .encode_verifier_artifact(ArtifactLimits::default())
+        .map_err(|e| format!("audit wiring verifier export: {e:?}"))?;
+    let mut wiring = String::new();
+    let resolve = |expr: &ExprId| {
+        let id = circuit
+            .expr_to_widx
+            .get(expr)
+            .ok_or_else(|| format!("no compiled witness for expression {expr:?}"))?;
+        Ok::<_, String>(
+            circuit
+                .witness_rewrite
+                .as_ref()
+                .and_then(|map| map.get(id))
+                .copied()
+                .unwrap_or(*id),
+        )
+    };
+    for (name, exprs) in [("left", left), ("right", right), ("output", output)] {
+        let row = exprs.iter().map(resolve).collect::<Result<Vec<_>, _>>()?;
+        write!(wiring, "{name}").unwrap();
+        ids(&mut wiring, &row);
+        wiring.push('\n');
+    }
+    let zero = resolve(&ExprId::ZERO)?;
+    writeln!(wiring, "zero {}", zero.0).unwrap();
+    for link in links {
+        let row = link.iter().map(resolve).collect::<Result<Vec<_>, _>>()?;
+        write!(wiring, "link").unwrap();
+        ids(&mut wiring, &row);
+        wiring.push('\n');
+    }
+    fs::write(
+        Path::new(&dir).join(format!("{}.wiring", audit_id(&artifact))),
+        wiring,
     )
     .map_err(|e| e.to_string())
 }

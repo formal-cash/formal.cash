@@ -254,11 +254,16 @@ fn pin_ordered_pair(
     Ok(())
 }
 
-fn link_equal(builder: &mut CircuitBuilder<FriChallenge>, left: ExprId, right: ExprId) {
+fn link_equal(
+    builder: &mut CircuitBuilder<FriChallenge>,
+    left: ExprId,
+    right: ExprId,
+) -> [ExprId; 3] {
     let difference = builder.sub(left, right);
     let negative = builder.sub(ExprId::ZERO, left);
     let zero = builder.add(left, negative);
     builder.connect(difference, zero);
+    [difference, negative, zero]
 }
 
 fn compose<K>(
@@ -286,13 +291,19 @@ fn compose<K>(
     if left_targets.len() != left_width || right_targets.len() != left_width + successor_width {
         return Err("child statement widths do not match composition".into());
     }
-    let (exports, claim) = if let Some((_, range)) = successor {
+    let mut audit_links = std::env::var_os("FC_PCD_FRI_RELATION_EXPORT")
+        .is_some()
+        .then(Vec::new);
+    let (exports, claim) = if let Some((_, range)) = &successor {
         for (&parent, &before) in left_targets.iter().zip(right_targets) {
-            link_equal(&mut builder, parent, before);
+            let sources = link_equal(&mut builder, parent, before);
+            if let Some(links) = &mut audit_links {
+                links.push(sources);
+            }
         }
         (
             right_targets[range.clone()].to_vec(),
-            right.claim[range].to_vec(),
+            right.claim[range.clone()].to_vec(),
         )
     } else {
         match composition {
@@ -331,6 +342,16 @@ fn compose<K>(
         &prepared.prover.verifier(),
         [left.verifier, right.verifier],
     )?;
+    if let Some(links) = audit_links {
+        super::constraint_export::capture_wiring(
+            &prepared.circuit,
+            &prepared.prover.verifier(),
+            left_targets,
+            right_targets,
+            &exports,
+            &links,
+        )?;
+    }
     let preparation = start.elapsed();
     let start = Instant::now();
     let (mut public, mut private) = left_child.pack()?;

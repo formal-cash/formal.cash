@@ -115,8 +115,14 @@ def ArtifactPin.dependencies (registry : List ArtifactPin) (pin : ArtifactPin) :
         entry.binding.profile = pin.binding.profile ∧ entry.rank < pin.rank)
 
 def ArtifactPin.check (registry : List ArtifactPin) (expected observed : ArtifactPin) : Bool :=
-  decide (expected = observed ∧ (observed.children.length = 0 ∨ observed.children.length = 2)) &&
-    observed.dependencies registry
+  decide (expected = observed ∧ ((observed.children = [] ∧ observed.rank = 0) ∨
+    observed.children.length = 2)) && observed.dependencies registry
+
+theorem checked_artifact_leaf_rank {registry : List ArtifactPin} {pin : ArtifactPin}
+    (checked : ArtifactPin.check registry pin pin = true) (leaf : pin.children = []) :
+    pin.rank = 0 := by
+  simp [ArtifactPin.check, leaf] at checked
+  exact checked.1
 
 theorem checked_artifact_edge_decreases {registry : List ArtifactPin}
     {expected observed : ArtifactPin} {child : ProfileId}

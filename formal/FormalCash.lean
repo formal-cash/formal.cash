@@ -6,7 +6,9 @@ import FormalCash.PCD.Settlement
 import FormalCash.PCD.Header
 import FormalCash.PCD.Qualification
 import FormalCash.PCD.CanonicalReplay
+import FormalCash.PCD.AuthenticatedReplay
 import FormalCash.PCD.Backend.Fri
+import FormalCash.PCD.Backend.FriDecomposition
 import FormalCash.Proofs.PolicySafety
 import FormalCash.Proofs.MintCap
 import FormalCash.Proofs.DAGSoundness

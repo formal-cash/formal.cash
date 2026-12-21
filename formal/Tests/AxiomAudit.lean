@@ -64,10 +64,22 @@ import FormalCash
 #print axioms FormalCash.PCD.CanonicalReplay.compatible_union_comm
 #print axioms FormalCash.PCD.CanonicalReplay.shared_record_counted_once
 #print axioms FormalCash.PCD.CanonicalReplay.qualification_branch_union
+#print axioms FormalCash.PCD.CanonicalReplay.qualification_branch_coverage
+#print axioms FormalCash.PCD.AuthenticatedReplay.settled_position_agrees
+#print axioms FormalCash.PCD.AuthenticatedReplay.settled_shared_input_agrees
+#print axioms FormalCash.PCD.AuthenticatedReplay.authenticated_histories_compatible
+#print axioms FormalCash.PCD.AuthenticatedReplay.authenticated_histories_replay
 
 -- FRI statement and conditional adapter obligations
 #print axioms FormalCash.PCD.Fri.unpack_pack_words
 #print axioms FormalCash.PCD.Fri.accepts_binds_statement
 #print axioms FormalCash.PCD.Fri.fri_accepted_has_provenance
 #print axioms FormalCash.PCD.Fri.checked_artifact_edge_decreases
+#print axioms FormalCash.PCD.Fri.checked_artifact_leaf_rank
 #print axioms FormalCash.PCD.Fri.checked_artifact_binds_statement
+#print axioms FormalCash.PCD.FriLinks.compiled_link_equal
+#print axioms FormalCash.PCD.FriLinks.compiled_link_statement
+#print axioms FormalCash.PCD.FriLinks.statement_active_binds_witness
+#print axioms FormalCash.PCD.FriAmounts.monetary_sum_conserves
+#print axioms FormalCash.PCD.FriDecomposition.registered_child_decreases
+#print axioms FormalCash.PCD.FriDecomposition.local_decomposition_of_refined_trace

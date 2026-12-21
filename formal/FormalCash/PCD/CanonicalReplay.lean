@@ -105,14 +105,139 @@ theorem compatible_union_comm {left right : List Event} (compat : Compatible lef
     exact compat.agreement a (List.mem_append.mpr (mem_union.mp ha))
       b (List.mem_append.mpr ((mem_union.mp hb).symm)) (Nat.le_antisymm ab ba)
 
-private theorem strictly_ordered {left right : List Event} (compat : Compatible left right) :
+private theorem strictly_ordered {left right : List Event}
+    (agreement : ∀ a ∈ left ++ right, ∀ b ∈ left ++ right, a.ordinal = b.ordinal → a = b) :
     (union left right).Pairwise (fun a b => a.ordinal < b.ordinal) := by
   refine ((ordered_union (left := left) (right := right)).and (union_nodup left right)).imp_of_mem ?_
   intro a b ha hb h
   have ha' : a ∈ left ++ right := List.mem_append.mpr (mem_union.mp ha)
   have hb' : b ∈ left ++ right := List.mem_append.mpr (mem_union.mp hb)
-  have ne : a.ordinal ≠ b.ordinal := fun he => h.2 (compat.agreement a ha' b hb' he)
+  have ne : a.ordinal ≠ b.ordinal := fun he => h.2 (agreement a ha' b hb' he)
   omega
+
+/-- Coverage of the no-gap canonical interval establishes exact replay positions. -/
+theorem union_dense_of_coverage {left right : List Event} {endOrdinal : Nat}
+    (agreement : ∀ a ∈ left ++ right, ∀ b ∈ left ++ right, a.ordinal = b.ordinal → a = b)
+    (coverage : ∀ ordinal, ordinal < endOrdinal ↔
+      ∃ e ∈ left ++ right, e.ordinal = ordinal) :
+    ∀ before event after, union left right = before ++ event :: after →
+      event.ordinal = before.length := by
+  have sorted : ((union left right).map Event.ordinal).Pairwise (· < ·) :=
+    List.pairwise_map.mpr (strictly_ordered agreement)
+  have same : (union left right).map Event.ordinal = List.range endOrdinal := by
+    apply List.Perm.eq_of_pairwise (le := (· < ·)) ?_ sorted List.pairwise_lt_range
+    · apply List.perm_iff_count.mpr
+      intro ordinal
+      have distinct : ((union left right).map Event.ordinal).Nodup :=
+        sorted.imp (fun h => Nat.ne_of_lt h)
+      rw [distinct.count, (List.nodup_range).count]
+      have member : ordinal ∈ (union left right).map Event.ordinal ↔ ordinal < endOrdinal := by
+        rw [coverage, List.mem_map]
+        simp only [mem_union, List.mem_append]
+      simp only [member, List.mem_range]
+    · intro a b _ _ ab ba
+      omega
+  intro before event after split
+  rw [split, List.map_append, List.map_cons] at same
+  have nth : (List.range endOrdinal)[before.length]? = some event.ordinal := by
+    rw [← same, List.getElem?_append_right (by simp)]
+    simp
+  have inRange : before.length < endOrdinal := by
+    by_cases h : before.length < endOrdinal
+    · exact h
+    · rw [List.getElem?_eq_none (by simpa using (Nat.le_of_not_gt h))] at nth
+      contradiction
+  rw [List.getElem?_range inRange] at nth
+  exact (Option.some.inj nth).symm
+
+private theorem sum_perm {left right : List Nat} (permutation : left.Perm right) :
+    left.sum = right.sum := by
+  induction permutation with
+  | nil => rfl
+  | cons _ _ ih => simp only [List.sum_cons, ih]
+  | swap => simp only [List.sum_cons, Nat.add_left_comm]
+  | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
+
+/-- Adding other branch events cannot change a step's input values. Each
+    referenced slot already has a producer in the step's normalized history. -/
+private theorem local_of_member_history {small big : List Event} {event : Event}
+    (smallDistinct : small.Nodup) (bigDistinct : big.Nodup)
+    (includes : ∀ a ∈ small, a ∈ big)
+    (agreement : ∀ a ∈ big, ∀ b ∈ big, a.ordinal = b.ordinal → a = b)
+    (localStep : Local small event) : Local big event := by
+  let relevant := fun producer : Event => (producer.outputs.any event.spends)
+  have relevantOfBig : ∀ producer ∈ big, relevant producer = true → producer ∈ small := by
+    intro producer inBig uses
+    obtain ⟨entry, output, used⟩ := List.any_eq_true.mp uses
+    have input : entry.1 ∈ event.inputs := by simpa [Event.spends] using used
+    obtain ⟨fromSmall, existsSmall, sameRef⟩ := localStep.producers entry.1 input
+    obtain ⟨other, inSmall, produced⟩ := List.mem_flatMap.mp existsSmall
+    have sameOrdinal := ordinal_of_output produced
+    rw [sameRef, ordinal_of_output output] at sameOrdinal
+    have same := agreement other (includes other inSmall) producer inBig sameOrdinal.symm
+    simpa [same] using inSmall
+  have same : (small.filter relevant).Perm (big.filter relevant) := by
+    apply List.perm_iff_count.mpr
+    intro producer
+    rw [(List.filter_sublist.nodup smallDistinct).count, (List.filter_sublist.nodup bigDistinct).count]
+    have member : producer ∈ small.filter relevant ↔ producer ∈ big.filter relevant := by
+      simp only [List.mem_filter]
+      exact ⟨fun ⟨inSmall, uses⟩ => ⟨includes producer inSmall, uses⟩,
+        fun ⟨inBig, uses⟩ => ⟨relevantOfBig producer inBig uses, uses⟩⟩
+    simp only [member]
+  let spent := fun producer : Event => producer.outputs.filter event.spends
+  have filtered (events : List Event) :
+      (allOutputs events).filter event.spends = (events.filter relevant).flatMap spent := by
+    unfold allOutputs
+    rw [List.filter_flatMap]
+    induction events with
+    | nil => rfl
+    | cons producer tail ih =>
+      cases used : relevant producer with
+      | false =>
+        have empty : spent producer = [] := by
+          apply List.eq_nil_iff_forall_not_mem.mpr
+          intro entry member
+          have hit := List.mem_filter.mp member
+          exact Bool.false_ne_true (used.symm.trans (List.any_eq_true.mpr ⟨entry, hit.1, hit.2⟩))
+        simp only [List.flatMap_cons, List.filter_cons, used, Bool.false_eq_true, ↓reduceIte]
+        show spent producer ++ _ = _
+        rwa [empty, List.nil_append]
+      | true =>
+        simp only [List.flatMap_cons, List.filter_cons, used, ↓reduceIte]
+        rw [ih]
+  have spending : ((allOutputs small).filter event.spends).Perm
+      ((allOutputs big).filter event.spends) := by
+    rw [filtered, filtered]
+    exact same.flatMap_right spent
+  refine ⟨localStep.arity, localStep.distinctInputs, localStep.positive, localStep.mintPosition,
+    ?_, localStep.earlier, spending.length_eq ▸ localStep.inputCount, ?_⟩
+  · intro ref used
+    obtain ⟨output, member, rfl⟩ := localStep.producers ref used
+    obtain ⟨producer, listed, entry⟩ := List.mem_flatMap.mp member
+    exact ⟨output, List.mem_flatMap.mpr ⟨producer, includes producer listed, entry⟩, rfl⟩
+  · have sameTotal : total ((allOutputs small).filter event.spends) =
+        total ((allOutputs big).filter event.spends) :=
+      sum_perm (spending.map Prod.snd)
+    rw [← sameTotal]
+    exact localStep.conserves
+
+/-- The local monetary checks can be made separately on the two histories. -/
+def HistoryLocal (history : List Event) : Prop :=
+  ∀ event ∈ history, Local (unique history) event
+
+theorem union_local_of_history {left right : List Event}
+    (leftLocal : HistoryLocal left) (rightLocal : HistoryLocal right)
+    (agreement : ∀ a ∈ left ++ right, ∀ b ∈ left ++ right, a.ordinal = b.ordinal → a = b)
+    {event : Event} (member : event ∈ union left right) : Local (union left right) event := by
+  have agreeInUnion : ∀ a ∈ union left right, ∀ b ∈ union left right,
+      a.ordinal = b.ordinal → a = b := fun a ha b hb =>
+    agreement a (List.mem_append.mpr (mem_union.mp ha)) b (List.mem_append.mpr (mem_union.mp hb))
+  rcases mem_union.mp member with ha | hb
+  · exact local_of_member_history (unique_nodup left) (union_nodup left right)
+      (fun a inside => mem_union.mpr (.inl (mem_unique.mp inside))) agreeInUnion (leftLocal event ha)
+  · exact local_of_member_history (unique_nodup right) (union_nodup left right)
+      (fun a inside => mem_union.mpr (.inr (mem_unique.mp inside))) agreeInUnion (rightLocal event hb)
 
 private theorem state_step {left right before : List Event} {event : Event} {after : List Event}
     (compat : Compatible left right) (split : union left right = before ++ event :: after) :
@@ -122,7 +247,7 @@ private theorem state_step {left right before : List Event} {event : Event} {aft
   have eventMem : event ∈ all := by simp [all, split]
   have checked := compat.localChecks event eventMem
   have ordinal := compat.dense before event after split
-  have chronology := strictly_ordered compat
+  have chronology := strictly_ordered compat.agreement
   rw [split] at chronology
   have prior : ∀ e ∈ before, e.ordinal < event.ordinal := by
     intro e he
@@ -243,6 +368,21 @@ private def leftSuffix := qualificationEvents.filter fun event =>
   [66, 68, 70, 72].contains event.ordinal
 private def rightSuffix := qualificationEvents.filter fun event =>
   [67, 69, 71, 73, 74, 75, 76].contains event.ordinal
+
+set_option maxRecDepth 8192 in
+/-- Check the no-gap premise directly on the unequal branch fixture. -/
+theorem qualification_branch_coverage (ordinal : Nat) :
+    ordinal < 77 ↔ ∃ event ∈ (splitPrefix ++ leftSuffix) ++ (splitPrefix ++ rightSuffix),
+      event.ordinal = ordinal := by
+  let positions := ((splitPrefix ++ leftSuffix) ++ (splitPrefix ++ rightSuffix)).map Event.ordinal
+  have complete : (List.range 77).all positions.contains = true := by decide
+  have bounded : positions.all (fun n => n < 77) = true := by decide
+  rw [← List.mem_map]
+  change ordinal < 77 ↔ ordinal ∈ positions
+  exact ⟨fun within => by
+      have found := List.all_eq_true.mp complete ordinal (List.mem_range.mpr within)
+      exact List.contains_iff_mem.mp found, fun member =>
+      of_decide_eq_true (List.all_eq_true.mp bounded ordinal member)⟩
 
 set_option maxRecDepth 8192 in
 /-- The concrete branch union retains 77 unique pre-Merge events. -/

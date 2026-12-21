@@ -38,3 +38,8 @@ moreLeanArgs = ["-DwarningAsError=true"]
 name = "pcd_fri_bindings"
 root = "Tests.PcdFriBindings"
 moreLeanArgs = ["-DwarningAsError=true"]
+
+[[lean_exe]]
+name = "pcd_fri_links"
+root = "Tests.PcdFriLinks"
+moreLeanArgs = ["-DwarningAsError=true"]

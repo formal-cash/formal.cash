@@ -427,6 +427,11 @@ def pcdSharedTargets : List Name :=
   , `FormalCash.PCD.CanonicalReplay.compatible_union_comm
   , `FormalCash.PCD.CanonicalReplay.shared_record_counted_once
   , `FormalCash.PCD.CanonicalReplay.qualification_branch_union
+  , `FormalCash.PCD.CanonicalReplay.qualification_branch_coverage
+  , `FormalCash.PCD.AuthenticatedReplay.settled_position_agrees
+  , `FormalCash.PCD.AuthenticatedReplay.settled_shared_input_agrees
+  , `FormalCash.PCD.AuthenticatedReplay.authenticated_histories_compatible
+  , `FormalCash.PCD.AuthenticatedReplay.authenticated_histories_replay
   ]
 
 def pcdFriTargets : List Name :=
@@ -434,7 +439,14 @@ def pcdFriTargets : List Name :=
   , `FormalCash.PCD.Fri.accepts_binds_statement
   , `FormalCash.PCD.Fri.fri_accepted_has_provenance
   , `FormalCash.PCD.Fri.checked_artifact_edge_decreases
+  , `FormalCash.PCD.Fri.checked_artifact_leaf_rank
   , `FormalCash.PCD.Fri.checked_artifact_binds_statement
+  , `FormalCash.PCD.FriLinks.compiled_link_equal
+  , `FormalCash.PCD.FriLinks.compiled_link_statement
+  , `FormalCash.PCD.FriLinks.statement_active_binds_witness
+  , `FormalCash.PCD.FriAmounts.monetary_sum_conserves
+  , `FormalCash.PCD.FriDecomposition.registered_child_decreases
+  , `FormalCash.PCD.FriDecomposition.local_decomposition_of_refined_trace
   ]
 
 /-- All audited `FormalCash` headline theorems exported for `nanoda_lib`. -/

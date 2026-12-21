@@ -95,6 +95,7 @@ def check_workload(lines, outputs, bindings, edges):
     require(len(events) == 79, "unexpected number of workload events")
     require(len(set(outputs.values())) == len(outputs), "duplicate output artifact")
     by_slot = {}
+    projections = {}
     next_output = 0
     for expected, event in enumerate(events):
         ordinal, inputs, amounts = event.groups()
@@ -110,6 +111,7 @@ def check_workload(lines, outputs, bindings, edges):
                 require(expected == 0 and artifact not in edges, "unexpected leaf output")
                 continue
             left, step = edges[artifact]
+            projections[artifact] = (len(parents), slots, slot)
             require(step not in edges and bindings[step][-1] == 89 * (len(parents) + slots),
                     "wrong monetary step relation shape")
             if len(parents) == 2:
@@ -118,6 +120,71 @@ def check_workload(lines, outputs, bindings, edges):
             else:
                 require(parents == [left], "continuation refers to a different prior output")
     require(next_output == len(outputs), "event trace omitted an output")
+    return projections
+
+
+def witness_rows(fields, tag):
+    require(fields[0] == tag, f"missing {tag} witness indices")
+    count, *wires = map(int, fields[1:])
+    require(count == len(wires), f"wrong witness count for {tag}")
+    return wires
+
+
+def link_catalog(directory, bindings, edges, projections):
+    require({path.stem for path in directory.glob("*.wiring")} == edges.keys(),
+            "missing or unexpected composition wiring")
+    for artifact, (left_child, right_child) in sorted(edges.items()):
+        path = directory / f"{artifact}.wiring"
+        left, right, output, zero, *links = [line.split() for line in path.read_text().splitlines()]
+        left = witness_rows(left, "left")
+        right = witness_rows(right, "right")
+        output = witness_rows(output, "output")
+        require(len(left) == bindings[left_child][-1] and len(right) == bindings[right_child][-1]
+                and len(output) == bindings[artifact][-1], f"wiring width differs for {artifact}")
+        program = bindings[artifact][1]
+        text = (directory / f"{program}.program").read_text().splitlines()
+        statement = next(line.split() for line in text if line.startswith("npo statement "))
+        # One ordered Statement input group contains all base outputs.
+        require(statement[3:] == ["1", str(len(output)), *map(str, output), "0"],
+                f"Statement sink differs from the composition output for {artifact}")
+        public = next(line.split() for line in text if line.startswith("public "))
+        require(set(left + right) <= set(witness_rows(public, "public")),
+                f"child statement target is outside the verifier public rows for {artifact}")
+        if artifact not in projections:
+            require(output == left + right and not links, f"wrong Pair statement order for {artifact}")
+            yield f"pair {artifact} {program}"
+            continue
+        parents, slots, slot = projections[artifact]
+        require(len(left) == 89 * parents and len(right) == 89 * (parents + slots)
+                and len(output) == 89 and len(links) == len(left),
+                f"wrong continuation statement layout for {artifact}")
+        start = len(left) + 89 * slot
+        require(output == right[start:start + 89],
+                f"wrong continuation output slot {slot} for {artifact}")
+        require(len(zero) == 2 and zero[0] == "zero" and f"const {zero[1]} 0 0 0 0" in text,
+                f"wrong zero constant in {artifact}")
+        zero_id = int(zero[1])
+        adds = set()
+        for line in text:
+            if line.startswith("alu Add "):
+                _, _, a, b, out, *_ = line.split()
+                a, b, out = map(int, (a, b, out))
+                adds.add((a, b, out))
+                adds.add((b, a, out))
+        yield f"linkset {artifact} {program} {parents} {slots} {slot}"
+        yield f"zero {zero_id}"
+        checked_adds = set()
+        checked_links = []
+        for a, b, link in zip(left, right, links):
+            difference, negative, joined = witness_rows(link, "link")
+            rows = {(b, difference, a), (a, negative, zero_id), (a, negative, joined)}
+            require(rows <= adds, f"missing lowered ALU row for {artifact}, wires {a}/{b}")
+            checked_adds.update(rows)
+            checked_links.append((a, b, difference, negative, joined, zero_id))
+        for row in sorted(checked_adds):
+            yield "add " + " ".join(map(str, row))
+        for link in checked_links:
+            yield "link " + " ".join(map(str, link))
 
 
 def catalog(bindings, edges, outputs):
@@ -148,6 +215,7 @@ def main():
     parser.add_argument("run", type=Path, help="original hash-pinned archive")
     parser.add_argument("audit", type=Path, help="runtime-replay.txt and export/ from Rust")
     parser.add_argument("output", type=Path, help="destination for the Lean catalog")
+    parser.add_argument("--links", type=Path, help="destination for compiled composition rows")
     args = parser.parse_args()
     candidate = json.loads(CANDIDATE.read_text())
     lines = (args.audit / "runtime-replay.txt").read_text().splitlines()
@@ -155,11 +223,14 @@ def main():
         outputs = validate_archive(args.run, lines, candidate)
         bindings = read_bindings(args.audit / "export", candidate)
         edges = read_edges(args.audit / "export", bindings)
-        check_workload(lines, outputs, bindings, edges)
+        projections = check_workload(lines, outputs, bindings, edges)
         report = list(catalog(bindings, edges, outputs))
+        links = list(link_catalog(args.audit / "export", bindings, edges, projections)) if args.links else []
     except (ValueError, KeyError, OSError) as error:
         parser.exit(1, f"FRI artifact audit failed: {error}\n")
     args.output.write_text("\n".join(report) + "\n")
+    if args.links:
+        args.links.write_text("\n".join(links) + "\n")
     print(f"[pcd-fri] {len(bindings)} compiled relations, {len(edges)} two-child verifiers, "
           f"{len(outputs)} archived outputs")
 
