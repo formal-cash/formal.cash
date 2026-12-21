@@ -116,6 +116,47 @@ fn query_geometry(
     Ok(geometry)
 }
 
+/// Record the portable framing and attached public words actually read by
+/// the successful typed import. The proof body remains private to the audit
+/// worker; the full proof and verifier are identified by their digests.
+fn capture_admitted_statement(
+    directory: &Path,
+    verifier_id: &str,
+    proof_id: &str,
+    proof_bytes: &[u8],
+    verifier: &CircuitVerifier<FriStarkConfig>,
+    statement: &[FriVal],
+) -> Result<(), String> {
+    // P3RCART framing (17 bytes), protocol revision (2 bytes), statement
+    // element count (4 bytes), then four bytes per KoalaBear field word.
+    let statement_bytes: Vec<_> = statement
+        .iter()
+        .flat_map(|word| word.as_canonical_u32().to_le_bytes())
+        .collect();
+    let head = proof_bytes
+        .get(..23 + statement_bytes.len())
+        .ok_or("accepted portable statement prefix is missing")?;
+    let cap = verifier
+        .common_data()
+        .preprocessed
+        .as_ref()
+        .ok_or("accepted qualification proof is missing preprocessing")?;
+    let cap_bytes = postcard::to_allocvec(&cap.commitment).map_err(|err| err.to_string())?;
+    let cap_id = audit_id(&cap_bytes);
+    let report = format!(
+        "admitted-statement-v1 {verifier_id} {cap_id} {proof_id} {} {}\nprefix {}\nstatement {}\n",
+        proof_bytes.len(),
+        statement.len(),
+        fc_boundary::encode_hex(head),
+        fc_boundary::encode_hex(&statement_bytes),
+    );
+    fs::write(
+        directory.join(format!("outer-{verifier_id}.admission")),
+        report,
+    )
+    .map_err(|err| err.to_string())
+}
+
 pub(super) fn capture_outer_queries(
     directory: &Path,
     proof_bytes: &[u8],
@@ -131,6 +172,14 @@ pub(super) fn capture_outer_queries(
     let digest = audit_id(proof_bytes);
     let geometry = query_geometry(verifier.config(), proof, &opening)?;
     fs::create_dir_all(directory).map_err(|err| err.to_string())?;
+    capture_admitted_statement(
+        directory,
+        &verifier_id,
+        &digest,
+        proof_bytes,
+        verifier,
+        claim,
+    )?;
     fs::write(
         directory.join(format!("outer-{verifier_id}.queries")),
         format!("outer-queries-v1 {verifier_id} {digest}\n{geometry}"),

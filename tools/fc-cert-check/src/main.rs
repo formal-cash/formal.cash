@@ -220,6 +220,18 @@ const PCD_FRI_THEOREMS: &[&str] = &[
     "FormalCash.PCD.FriActionReadout.verified_child_words_refine_actions",
     "FormalCash.PCD.FriActionReadout.decoded_note_trace_is_settled",
     "FormalCash.PCD.FriActionReadout.rust_accepted_action_has_settled_trace",
+    "FormalCash.PCD.FriPortableImport.opened_frame_binds_header",
+    "FormalCash.PCD.FriPortableImport.statement_words_roundtrip",
+    "FormalCash.PCD.FriPortableImport.read_proof_prefix_binds_statement",
+    "FormalCash.PCD.FriPortableImport.checked_import_binds_exact_inputs",
+    "FormalCash.PCD.FriPortableImport.admitted_proof_contains_expected_statement",
+    "FormalCash.PCD.FriPortableImport.portable_import_refines_native_admission",
+    "FormalCash.PCD.FriPortableImport.portable_import_recovers_compiled_trace",
+    "FormalCash.PCD.FriActionWiring.checked_action_words",
+    "FormalCash.PCD.FriActionWiring.pair_wires_refine",
+    "FormalCash.PCD.FriActionWiring.pay_wires_refine",
+    "FormalCash.PCD.FriActionWiring.split_wires_refine",
+    "FormalCash.PCD.FriActionWiring.merge_wires_refine",
 ];
 
 fn permitted_axioms() -> Vec<String> {

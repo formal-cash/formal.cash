@@ -224,3 +224,15 @@ import FormalCash
 #print axioms FormalCash.PCD.FriActionReadout.verified_child_words_refine_actions
 #print axioms FormalCash.PCD.FriActionReadout.decoded_note_trace_is_settled
 #print axioms FormalCash.PCD.FriActionReadout.rust_accepted_action_has_settled_trace
+#print axioms FormalCash.PCD.FriPortableImport.opened_frame_binds_header
+#print axioms FormalCash.PCD.FriPortableImport.statement_words_roundtrip
+#print axioms FormalCash.PCD.FriPortableImport.read_proof_prefix_binds_statement
+#print axioms FormalCash.PCD.FriPortableImport.checked_import_binds_exact_inputs
+#print axioms FormalCash.PCD.FriPortableImport.admitted_proof_contains_expected_statement
+#print axioms FormalCash.PCD.FriPortableImport.portable_import_refines_native_admission
+#print axioms FormalCash.PCD.FriPortableImport.portable_import_recovers_compiled_trace
+#print axioms FormalCash.PCD.FriActionWiring.checked_action_words
+#print axioms FormalCash.PCD.FriActionWiring.pair_wires_refine
+#print axioms FormalCash.PCD.FriActionWiring.pay_wires_refine
+#print axioms FormalCash.PCD.FriActionWiring.split_wires_refine
+#print axioms FormalCash.PCD.FriActionWiring.merge_wires_refine

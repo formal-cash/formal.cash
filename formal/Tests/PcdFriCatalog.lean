@@ -17,6 +17,11 @@ private def decodeHex : List Char → Option (List UInt8)
     return UInt8.ofNat (16 * upper + lower) :: (← decodeHex tail)
   | [_] => none
 
+def parseHexBytes (text : String) : Except String (List UInt8) :=
+  match decodeHex text.toList with
+  | some bytes => .ok bytes
+  | none => .error "invalid hexadecimal byte string"
+
 def hash (text : String) : Except String Hash32 :=
   match decodeHex text.toList >>= Hash32.ofBytes? with
   | some identity => .ok identity

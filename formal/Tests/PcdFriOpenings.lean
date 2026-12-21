@@ -1,5 +1,6 @@
 import FormalCash.PCD.Backend.FriOpeningLayout
 import FormalCash.PCD.Backend.FriQueryGeometry
+import FormalCash.PCD.Backend.FriPortableImport
 import Tests.PcdFriCatalog
 
 open FormalCash FormalCash.PCD FormalCash.PCD.Fri FormalCash.PCD.FriOpeningLayout Tests.PcdFriCatalog
@@ -98,15 +99,45 @@ private def queryGeometry (heightLogs : List Nat) (rows : List String) :
     throw "FRI query schedule differs from authenticated round geometry"
   return (n, n * decoded.length)
 
+private def checkAdmission (queries : System.FilePath) (artifact proof : String)
+    (pin : ArtifactPin) : IO Unit := do
+  let [header, framedPrefix, statement] ← readLines (queries / s!"outer-{artifact}.admission") |
+    throw (IO.userError "missing accepted portable Statement prefix")
+  fromResult do
+    let ["admitted-statement-v1", usedArtifact, cap, usedProof, size, count] := header.splitOn " " |
+      throw "malformed portable admission header"
+    unless usedArtifact == artifact && usedProof == proof &&
+        (← hash cap) == pin.binding.preprocessing do
+      throw "portable admission identity differs from the accepted query record"
+    let ["prefix", raw] := framedPrefix.splitOn " " | throw "malformed portable proof prefix"
+    let ["statement", accepted] := statement.splitOn " " | throw "malformed imported Statement"
+    let bytes ← parseHexBytes raw
+    let expectedBytes ← parseHexBytes accepted
+    let some words := FriPortableImport.statementWords expectedBytes |
+      throw "accepted Statement contains noncanonical base words"
+    let length ← nat size
+    let width ← nat count
+    unless width == 89 && words.length == width &&
+        words.all (fun word => word.toNat < 65536) && bytes.length ≤ length &&
+        length ≤ FriPortableImport.proofLimit do
+      throw "unexpected full-claim frame size or word count"
+    unless bytes == FriPortableImport.expectedProofPrefix length words do
+      throw "attached portable proof Statement differs from the accepted Statement"
+    let some read := FriPortableImport.readProofPrefix width (bytes.drop 17) |
+      throw "attached Statement prefix does not decode"
+    unless read.words == words && read.remainder.isEmpty do
+      throw "attached Statement prefix consumed a different byte range"
+
 def main (args : List String) : IO Unit := do
   let v2 := args.head? == some "--v2"
   let args := if v2 then args.drop 1 else args
   let catalog :: directory :: extra := args |
     throw (IO.userError "expected pinned catalog, opening directory, and optional query directory")
-  let queryPath ← match extra with
-    | [] => pure none
-    | [path] => pure (some (System.FilePath.mk path))
-    | _ => throw (IO.userError "expected at most one query export directory")
+  let (queryPath, verifyAdmission) ← match extra with
+    | [] => pure (none, false)
+    | [path] => pure (some (System.FilePath.mk path), false)
+    | [path, "--admission"] => pure (some (System.FilePath.mk path), true)
+    | _ => throw (IO.userError "expected a query export directory and optional --admission")
   let mut outputs := []
   let mut pins : List (Hash32 × String × ArtifactPin) := []
   for line in ← readLines catalog do
@@ -157,8 +188,14 @@ def main (args : List String) : IO Unit := do
         throw (IO.userError "malformed outer query report")
       unless artifact == output do throw (IO.userError "outer query artifact identity differs")
       let _ ← fromResult (hash proof)
+      if verifyAdmission then
+        let some (_, _, pin) := pins.find? (fun (_, label, _) => label == output) |
+          throw (IO.userError "missing portable admission artifact pin")
+        checkAdmission queries output proof pin
       let (count, rounds) ← fromResult (queryGeometry (← airDegrees path output) shape)
       outerQueries := outerQueries + count
       outerRoundRows := outerRoundRows + rounds
     IO.println s!"[pcd-fri] Checked {outerQueries} outer queries and {outerRoundRows} outer fold rows."
     IO.println s!"[pcd-fri] Checked {childQueries} child queries and {childRoundRows} child fold rows."
+    if verifyAdmission then
+      IO.println s!"[pcd-fri] Checked {outputs.length} exact attached portable Statements and preprocessing identities."

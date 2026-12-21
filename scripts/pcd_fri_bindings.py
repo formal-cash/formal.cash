@@ -364,6 +364,24 @@ def query_catalog(directory, outputs, edges):
         yield f"{path.name} {sha3(path.read_bytes())}"
 
 
+def admission_catalog(directory, outputs, bindings):
+    reports = {path.stem: path for path in directory.glob("*.admission")}
+    require(reports.keys() == {f"outer-{artifact}" for artifact in outputs.values()},
+            "missing or unexpected portable admission record")
+    for ordinal, artifact in sorted(outputs.items()):
+        stem = f"outer-{artifact}"
+        query_header = (directory / f"{stem}.queries").read_text().splitlines()[0].split()
+        require(len(query_header) == 3 and query_header[:2] == ["outer-queries-v1", artifact],
+                f"unexpected outer query identity at output {ordinal}")
+        path = reports[stem]
+        header, *_ = path.read_text().splitlines()
+        fields = header.split()
+        require(len(fields) == 6
+                and fields[:4] == ["admitted-statement-v1", artifact, bindings[artifact][0], query_header[2]],
+                f"portable import identity differs at output {ordinal}")
+        yield f"{ordinal} {artifact} {query_header[2]} {sha3(path.read_bytes())}"
+
+
 def trace_commitment_catalog(directory, outputs):
     reports = {path.stem: path for path in directory.glob("trace-*.commitment")}
     require(reports.keys() == {f"trace-{artifact}" for artifact in outputs.values()},
@@ -482,6 +500,8 @@ def main():
                         help="destination for authenticated query report identities")
     parser.add_argument("--trace-pins", type=Path,
                         help="destination for matched archived and recompiled trace commitments")
+    parser.add_argument("--admission-pins", type=Path,
+                        help="destination for exact portable proof Statement report pins")
     args = parser.parse_args()
     if (args.air is None) != (args.air_index is None):
         parser.error("--air and --air-index must be supplied together")
@@ -504,6 +524,8 @@ def main():
             airs, index = air_catalog(args.audit / "export", bindings)
         if args.openings:
             opening_pins = list(opening_catalog(args.audit / "export", bindings, edges))
+        if args.admission_pins:
+            admission_pins = list(admission_catalog(args.audit / "queries", outputs, bindings))
         if args.trace_pins:
             trace_pins = list(trace_commitment_catalog(args.audit / "queries", outputs))
         if args.query_pins:
@@ -526,6 +548,9 @@ def main():
         print(f"[pcd-fri] {len(opening_pins)} child opening layout and route records pinned")
     if args.preprocessing_links:
         args.preprocessing_links.write_text("\n".join(prep_links) + "\n")
+    if args.admission_pins:
+        args.admission_pins.write_text("\n".join(admission_pins) + "\n")
+        print(f"[pcd-fri] {len(admission_pins)} portable admission reports pinned")
     if args.trace_pins:
         args.trace_pins.write_text("\n".join(trace_pins) + "\n")
         print(f"[pcd-fri] {len(trace_pins)} matched archived and recompiled trace commitments pinned")
