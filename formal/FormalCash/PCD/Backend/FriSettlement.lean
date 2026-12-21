@@ -138,4 +138,55 @@ theorem checked_carrier_slot_consumes {fact : EventFactV1} {carrier : Carrier}
     exact .inl (first ▸ link)
   · exact .inr ⟨second, by simp [member], (carrier_encoding_injective secondValid valid equal) ▸ link⟩
 
+/-- Binding hypotheses for only the compression calls compared by these two
+    paths. There is no injectivity premise over the entire digest space. -/
+def PathBinding {α : Type} (hash : α → α → α) (a b : α) : Path α → Path α → Prop
+  | [], [] => True
+  | (false, l) :: left, (false, r) :: right =>
+    (hash (pathRoot hash a left) l = hash (pathRoot hash b right) r →
+      pathRoot hash a left = pathRoot hash b right) ∧ PathBinding hash a b left right
+  | (true, l) :: left, (true, r) :: right =>
+    (hash l (pathRoot hash a left) = hash r (pathRoot hash b right) →
+      pathRoot hash a left = pathRoot hash b right) ∧ PathBinding hash a b left right
+  | _, _ => False
+
+theorem same_position_same_leaf {α : Type} {hash : α → α → α}
+    {a b : α} {left right : Path α}
+    (binding : PathBinding hash a b left right)
+    (position : left.map Prod.fst = right.map Prod.fst)
+    (roots : pathRoot hash a left = pathRoot hash b right) : a = b := by
+  induction left generalizing right with
+  | nil =>
+    cases right with
+    | nil => exact roots
+    | cons head tail => simp at position
+  | cons head tail ih =>
+    cases right with
+    | nil => simp at position
+    | cons other rest =>
+      obtain ⟨bit, sibling⟩ := head
+      obtain ⟨otherBit, otherSibling⟩ := other
+      obtain ⟨sameBit, sameTail⟩ := List.cons.inj position
+      change bit = otherBit at sameBit
+      subst otherBit
+      cases bit with
+      | false => exact ih binding.2 sameTail (binding.1 roots)
+      | true => exact ih binding.2 sameTail (binding.1 roots)
+
+/-- Count, domain, and position are fixed by the compiled settlement path.
+    The two openings used in this comparison require their own binding premises. -/
+theorem bound_openings_agree {kind : TreeKind} {count index : Nat} {root a b : Digest}
+    {left right : Path Digest}
+    (nodes : PathBinding (node kind) a b left right)
+    (rootBinding :
+      rootCommitment kind count (pathRoot (node kind) a left) =
+          rootCommitment kind count (pathRoot (node kind) b right) →
+        pathRoot (node kind) a left = pathRoot (node kind) b right)
+    (la : BoundOpening kind count index root a left)
+    (lb : BoundOpening kind count index root b right) : a = b := by
+  obtain ⟨_, _, positionA, rootA⟩ := la
+  obtain ⟨_, _, positionB, rootB⟩ := lb
+  exact same_position_same_leaf nodes (positionA.trans positionB.symm)
+    (rootBinding (rootA.trans rootB.symm))
+
 end FormalCash.PCD.FriSettlement

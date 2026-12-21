@@ -217,6 +217,8 @@ def air_catalog(directory, bindings):
     report = []
     statement_index = set()
     alu_index = set()
+    poseidon_index = set()
+    recompose_index = set()
     air_cache = {}
     for file in sorted(files):
         version, artifact, statement, *tokens = file.read_text().split()
@@ -255,9 +257,16 @@ def air_catalog(directory, bindings):
                 statement_index.add((width, digest))
             if index == 2:
                 alu_index.add(digest)
+            if index == 3:
+                poseidon_index.add(digest)
+            if index == 4:
+                recompose_index.add(digest)
             report.append(f"air {artifact} {prep} {table} {degree} {digest}")
     checked = [f"statement {digest} {width}" for width, digest in sorted(statement_index)]
     checked.extend(f"alu {digest}" for digest in sorted(alu_index))
+    checked.extend(f"poseidon {digest}" for digest in sorted(poseidon_index))
+    checked.extend(f"recompose {digest}" for digest in sorted(recompose_index))
+    checked.extend(f"logup {digest}" for digest in sorted(air_cache))
     return report, checked
 
 

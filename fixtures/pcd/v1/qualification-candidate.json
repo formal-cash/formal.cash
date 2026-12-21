@@ -38,8 +38,9 @@
     "merge/fixture/public/fixture.profile": "dfd9fd4d4ffefe4144d06074b7a997befc182253c523f11c4d6a8662a8b93712"
   },
   "open_audit_gates": [
-    "Connect accepted outer proofs to the refined Note and Pair input statements using the recursive verifier and committed AIR table semantics, including Poseidon2, Recompose, and lookup-to-witness correspondence.",
-    "Show that compiled monetary step witnesses satisfy the full monetary and authenticated settlement relation, supply the common-prefix replay premises, and refine the full ledger model."
+    "Derive the committed circuit witness assignment and exact WitnessChecks multiset semantics under an explicit FRI and LogUp protocol contract, including the compiler producer invariant.",
+    "Derive bound child transcript and PCS opening checks from satisfaction of the compiled recursive verifier.",
+    "Prove that satisfaction of the compiled monetary step supplies the full ledger projection and authenticated settlement premises, including authorization, canonical paths, and carrier resolution."
   ],
   "artifact_audit": {
     "profile": "dev_fast",
@@ -120,6 +121,36 @@
       "negative-checks.txt": "be6504feff5f1d607e8e676a4fdc6b270cb98f7d53de5f07ce6b16bc3447398d",
       "rust-tests.txt": "ee494a3275c9a16da47382946a292a25ec14446df88a92e3fadf724f5a21f92c",
       "wallet-roundtrip.txt": "fde317706c18ccd6c8057a147de5668b5f30ba327ed8aa3218e41b5eaee9707c"
+    }
+  },
+  "table_semantics_audit": {
+    "status": "evidence pinned",
+    "archive": "target/pcd-runs/revision4-qualification/fri-semantics-audit",
+    "worker_sha256": "2ee34f65621c56f6c5178d29598c01185422618bf75a4cfc2d8fbe65127e440f",
+    "cargo_lock_sha256": "2f531567cd9f6aff3b32323d03d23b56da2c684304849b645fca611210505051",
+    "verified_outputs": 80,
+    "replayed_events": 79,
+    "poseidon_round_equations": 148,
+    "poseidon_chaining_equations": 42,
+    "recompose_bus_calls": 5,
+    "checked_logup_programs": 9,
+    "lean_headline_theorems": 105,
+    "independent_kernel_declarations": 5880,
+    "sha256": {
+      "catalog.txt": "3227e5588896ed4bbaa519f683597f70a25ef4efb975dddb5c2a1accdfd65efe",
+      "links.txt": "107a6b66ed5c5dbd58fed1c0b80e50a6ef0a63b3a0328d7cfa15ac8c0a21b89e",
+      "air-catalog.txt": "19377dec0e8a747a3db7d3a44ad506e8ca9641eba1e6df8c265e6b7cef8a1229",
+      "air-index.txt": "5434312ea4383d71574daa88c08295183575c3d0a9eae01fb04cde7f7758438d",
+      "runtime-replay.txt": "6d1b6f780e4fe73d955cff3bb072279d86c6d49187c14035b90b1d029b82b6e5",
+      "lean-workload-replay.txt": "47cc31fda332393619fc83fea8b6d5edc48deeffd8f611df0ff2740571c6bb9a",
+      "lean-artifact-bindings.txt": "3a561965f9640c6c1f76ffa4f9c4b9a1e4d7a2190c51bc4ccdfecd60cd0f90a8",
+      "lean-compiled-links.txt": "e63895e16968f5960f017233f5f967b59b8a9fc5980492e7106237876878c8a7",
+      "lean-symbolic-rows.txt": "acb7c3d158160c4adfc7b816841e1330ca3b60187b86a1376fc9adb8cc9d392b",
+      "lean-audit.txt": "1dbb38b0f1bae755b054514a27d5cf8abc4ea1bd0f5651014dd60049e1f3e59f",
+      "lean-certificate.export": "ec415cce5db5133a4c21250259d4be87a44ef58a299e9ac6f4dda2b9a9511c99",
+      "negative-checks.txt": "8cebf89dd273676baba2e1114b9327ad7a0084b02dd839527ff04bbfc1f6aea0",
+      "rust-tests.txt": "befa6dab010416e2231566805ed72aa230b9d58f4de39c0a464828f37780d9af",
+      "wallet-roundtrip.txt": "f9e4c9920273e27f91bccb91f2ed8f150de57259eb8bdd2eab29eb2202cee0ec"
     }
   }
 }

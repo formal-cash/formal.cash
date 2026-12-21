@@ -8,7 +8,11 @@ import FormalCash.PCD.Qualification
 import FormalCash.PCD.CanonicalReplay
 import FormalCash.PCD.AuthenticatedReplay
 import FormalCash.PCD.Backend.Fri
-import FormalCash.PCD.Backend.FriWrappers
+import FormalCash.PCD.Backend.FriRecursive
+import FormalCash.PCD.Backend.FriPoseidon
+import FormalCash.PCD.Backend.FriPoseidonRounds
+import FormalCash.PCD.Backend.FriRecompose
+import FormalCash.PCD.Backend.FriLocalStep
 import FormalCash.PCD.Backend.FriStatement
 import FormalCash.PCD.Backend.FriSettlement
 import FormalCash.Proofs.PolicySafety
