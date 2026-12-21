@@ -21,12 +21,13 @@ The clean run and replay are recorded under `target/pcd-runs/revision4-qualifica
 | Shared Lean audit | Local checks on the two histories and authenticated settlement imply compatible replay under the common canonical-prefix, carrier-resolution, and asset-binding premises. Zcash unique spending rules out conflicting consumers. Agreeing canonical positions decode to the same record. Lean also checked contiguous coverage and 77 unique events for the unequal pre-Merge fixture. |
 | Rust artifact replay | Reverified 80 archived proofs and recompiled all 79 events. All 80 output verifier artifacts still match the approved archived bytes. The catalog of 159 compiled relations and 80 ordered two-child verifier nodes is byte-identical to the previous audit. |
 | FRI statement and link audit | The compiled Statement sink uses the selected output slice in each of 79 continuations. The Pair sink uses the left and right child statements in order. Lean checked 7,120 parent-word links against the exported ALU rows and rejected altered witness connections and topology identities. |
-| FRI refinement lemmas | Under the witness-bus multiset semantics, an active Statement AIR row binds the public base value to its selected witness. The modeled byte and carry equations imply exact amount conservation. Refined Note and Pair traces imply the local decomposition law when the monetary step relation implies legality. Merge's rank decrease goes through the registered Pair and both child edges. |
-| Independent checker and runtime tests | Replayed 5,518 declarations and found all 68 registered theorems. The Rust and Lean replays agreed on all 79 events. The 31 Rust library tests and the encrypted cold wallet round-trip passed. |
+| Deployed AIR audit | Exported base-field equations, extension-field equations, and lookup tuples for all 954 table instances reconstructed from the deployed verifier pins. Lean matched the full Statement equations and WitnessChecks calls for widths 89, 178 and 267, and the baseline ALU Add and BoolCheck equations. Altered roots were rejected. |
+| FRI refinement lemmas | Full-claim statement equality identifies the canonical claim, including its output slot and settlement prefix. The wrapper lemmas derive Mint, Pay, Split, Merge and Pair traces from verified child statements and checked statement links. Monetary lemmas cover byte ranges, positive openings and conservation. Settlement lemmas recover individual authenticated paths from a correctly interpreted shared frontier and derive the consumed outpoint from the selected carrier bytes. |
+| Independent checker and runtime tests | Replayed 5,741 declarations and found all 85 registered theorems. All 80 archived verifiers matched byte for byte and the 79-event Rust and Lean replays agreed. The 31 Rust library tests and the encrypted cold wallet round-trip passed. |
 
-The original workload and verifier catalog remain pinned. The follow-up link audit regenerated the catalog and tied its compiler witness indices to the pinned operation lists. It exports topology and public metadata, with no wallet secrets or witness values.
+The original workload and verifier catalog remain pinned. The latest audit also reproduced the exact compiled link report and pinned the symbolic AIR catalog reconstructed from the same verifier descriptors and preprocessing commitments. The export contains public circuit topology and symbolic expressions, with no witness values, proof openings or wallet secrets.
 
-The formal freeze for PR 7 remains pending. The shared theorem takes a common canonical transaction lookup, authenticated carrier resolution, deterministic decoding of the committed transition, and the stated no-gap coverage premise. The runtime bridge still needs to show that accepted FRI histories supply those inputs and refine the full ledger model. On the FRI side, the local decomposition theorem now isolates two obligations. Accepted compiled verifier artifacts must yield the refined Note and Pair traces, including the recursive verifier, lookup and non-primitive AIR behavior. The compiled step relation must then imply full monetary and settlement legality, including the checked carrier and authenticated path constraints. [Candidate manifest](../fixtures/pcd/v1/qualification-candidate.json) · [Artifact catalog](../fixtures/pcd/v1/qualification-fri-bindings.txt) · [Revision 4 acceptance plan](../docs-private/recursive-pcd-1000-transfers.md)
+The formal freeze for PR 7 remains pending. The wrapper lemmas start from verified child statements with the checked word links. The runtime proof still needs to derive those inputs for every accepted outer proof. That requires the remaining recursive verifier and AIR refinement, including Poseidon2, Recompose and the lookup contract connecting committed rows to circuit witnesses. The step proofs establish specific arithmetic and settlement consequences. A proof that the compiled monetary steps supply all those premises, including the authenticated history and event openings, is still required. That proof must also establish the common-prefix and carrier-resolution premises used by the shared replay. [Candidate manifest](../fixtures/pcd/v1/qualification-candidate.json) · [Artifact catalog](../fixtures/pcd/v1/qualification-fri-bindings.txt) · [Revision 4 acceptance plan](../docs-private/recursive-pcd-1000-transfers.md)
 
 ## Reproduce
 
@@ -45,13 +46,15 @@ To audit the pinned archive and regenerate the catalog:
 
 ```sh
 run="$PWD/target/pcd-runs/revision4-qualification/run-a"
-audit="$PWD/target/pcd-runs/revision4-qualification/fri-link-audit"
+audit="$PWD/target/pcd-runs/revision4-qualification/fri-air-audit"
 mkdir -p "$audit"
 FC_PCD_FRI_RELATION_EXPORT="$audit/export" RAYON_NUM_THREADS=4 \
   "$worker" audit-qualification "$run" > "$audit/runtime-replay.txt"
-python3 scripts/pcd_fri_bindings.py "$run" "$audit" "$audit/catalog.txt" --links "$audit/links.txt"
+python3 scripts/pcd_fri_bindings.py "$run" "$audit" "$audit/catalog.txt" \
+  --links "$audit/links.txt" --air "$audit/air-catalog.txt" --air-index "$audit/air-index.txt"
 (cd formal && lake --quiet exe pcd_fri_bindings \
   ../fixtures/pcd/v1/qualification-fri-bindings.txt "$audit/catalog.txt")
 (cd formal && lake --quiet exe pcd_fri_links \
   ../fixtures/pcd/v1/qualification-fri-bindings.txt "$audit/links.txt")
+(cd formal && lake --quiet exe pcd_fri_statement "$audit/export" "$audit/air-index.txt")
 ```

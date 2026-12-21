@@ -8,6 +8,7 @@ pub use monetary::{
     FixtureProof,
 };
 
+mod air_export;
 mod compose;
 mod constraint_export;
 mod leaf;

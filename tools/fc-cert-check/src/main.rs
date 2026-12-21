@@ -79,6 +79,23 @@ const PCD_FRI_THEOREMS: &[&str] = &[
     "FormalCash.PCD.FriAmounts.monetary_sum_conserves",
     "FormalCash.PCD.FriDecomposition.registered_child_decreases",
     "FormalCash.PCD.FriDecomposition.local_decomposition_of_refined_trace",
+    "FormalCash.PCD.FriClaimWire.full_claim_length",
+    "FormalCash.PCD.FriClaimWire.canonical_claim_words_injective",
+    "FormalCash.PCD.FriWrappers.pair_words_refine",
+    "FormalCash.PCD.FriWrappers.mint_words_refine",
+    "FormalCash.PCD.FriWrappers.pay_words_refine",
+    "FormalCash.PCD.FriWrappers.split_words_refine",
+    "FormalCash.PCD.FriWrappers.merge_words_refine",
+    "FormalCash.PCD.FriStatement.checked_statement_air_matches",
+    "FormalCash.PCD.FriStatement.checked_statement_air_binds",
+    "FormalCash.PCD.FriStatement.checked_alu_add",
+    "FormalCash.PCD.FriStatement.checked_alu_bool",
+    "FormalCash.PCD.FriAmounts.monetary_byte_range",
+    "FormalCash.PCD.FriAmounts.monetary_opening_positive",
+    "FormalCash.PCD.FriSettlement.extracted_path_refines",
+    "FormalCash.PCD.FriSettlement.shared_paths_bind_all_roles",
+    "FormalCash.PCD.FriSettlement.coincident_paths_agree",
+    "FormalCash.PCD.FriSettlement.checked_carrier_slot_consumes",
 ];
 
 fn permitted_axioms() -> Vec<String> {

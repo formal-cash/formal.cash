@@ -178,6 +178,7 @@ pub(super) fn capture(
     }
     let program_id = audit_id(program.as_bytes());
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    super::air_export::capture(dir, &artifact_id, verifier)?;
     for (name, bytes) in [
         (format!("{artifact_id}.verifier"), artifact.as_slice()),
         (format!("{prep_id}.preprocessing"), commitment.as_slice()),

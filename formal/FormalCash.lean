@@ -8,7 +8,9 @@ import FormalCash.PCD.Qualification
 import FormalCash.PCD.CanonicalReplay
 import FormalCash.PCD.AuthenticatedReplay
 import FormalCash.PCD.Backend.Fri
-import FormalCash.PCD.Backend.FriDecomposition
+import FormalCash.PCD.Backend.FriWrappers
+import FormalCash.PCD.Backend.FriStatement
+import FormalCash.PCD.Backend.FriSettlement
 import FormalCash.Proofs.PolicySafety
 import FormalCash.Proofs.MintCap
 import FormalCash.Proofs.DAGSoundness

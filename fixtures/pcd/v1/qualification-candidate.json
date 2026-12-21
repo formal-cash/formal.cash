@@ -38,8 +38,8 @@
     "merge/fixture/public/fixture.profile": "dfd9fd4d4ffefe4144d06074b7a997befc182253c523f11c4d6a8662a8b93712"
   },
   "open_audit_gates": [
-    "Show that accepted Rust FRI histories supply the authenticated replay premises and refine the full ledger model.",
-    "Prove that the pinned compiled verifier yields refined Note and Pair traces and that its step constraints establish full monetary and settlement legality."
+    "Connect accepted outer proofs to the refined Note and Pair input statements using the recursive verifier and committed AIR table semantics, including Poseidon2, Recompose, and lookup-to-witness correspondence.",
+    "Show that compiled monetary step witnesses satisfy the full monetary and authenticated settlement relation, supply the common-prefix replay premises, and refine the full ledger model."
   ],
   "artifact_audit": {
     "profile": "dev_fast",
@@ -86,6 +86,40 @@
       "negative-checks.txt": "66d153ce5eefd54b9ae1c2d6a9a08611ca81adfb557dfbeeaa5286964b0067ae",
       "rust-tests.txt": "9e3daebceb1d14f410b622913a0240f9479d0c97f6cdde95b1852a114ac501ea",
       "wallet-roundtrip.txt": "cb17661d5b9a7dbf961948f8c1d51b8d64bf38d49aaa70d4165b85b9d913d275"
+    }
+  },
+  "symbolic_air_audit": {
+    "status": "evidence pinned",
+    "archive": "target/pcd-runs/revision4-qualification/fri-air-audit",
+    "worker_sha256": "2ee34f65621c56f6c5178d29598c01185422618bf75a4cfc2d8fbe65127e440f",
+    "cargo_lock_sha256": "2f531567cd9f6aff3b32323d03d23b56da2c684304849b645fca611210505051",
+    "verified_outputs": 80,
+    "compiled_relations": 159,
+    "symbolic_air_instances": 954,
+    "distinct_air_programs": 9,
+    "checked_statement_widths": [
+      89,
+      178,
+      267
+    ],
+    "checked_baseline_alu_roots": 8,
+    "lean_headline_theorems": 85,
+    "independent_kernel_declarations": 5741,
+    "sha256": {
+      "catalog.txt": "3227e5588896ed4bbaa519f683597f70a25ef4efb975dddb5c2a1accdfd65efe",
+      "links.txt": "107a6b66ed5c5dbd58fed1c0b80e50a6ef0a63b3a0328d7cfa15ac8c0a21b89e",
+      "air-catalog.txt": "19377dec0e8a747a3db7d3a44ad506e8ca9641eba1e6df8c265e6b7cef8a1229",
+      "air-index.txt": "3caffd15575f50d08985d94f1631a82d369006fb98ab003259450617b5c320d7",
+      "runtime-replay.txt": "6d1b6f780e4fe73d955cff3bb072279d86c6d49187c14035b90b1d029b82b6e5",
+      "lean-workload-replay.txt": "47cc31fda332393619fc83fea8b6d5edc48deeffd8f611df0ff2740571c6bb9a",
+      "lean-artifact-bindings.txt": "3a561965f9640c6c1f76ffa4f9c4b9a1e4d7a2190c51bc4ccdfecd60cd0f90a8",
+      "lean-compiled-links.txt": "e63895e16968f5960f017233f5f967b59b8a9fc5980492e7106237876878c8a7",
+      "lean-symbolic-rows.txt": "70d00c718f182fde406136f423f491d41d8329b0f0ac2d1e09c298f2df3902c2",
+      "lean-audit.txt": "7b576a01a7ecb16046a9057c95e7efd455f9905d3b6620d399e45e1403a9c7b7",
+      "lean-certificate.export": "ec5531ab0546491858945ebf32efae72404092425175766a83b6df88050e6a68",
+      "negative-checks.txt": "be6504feff5f1d607e8e676a4fdc6b270cb98f7d53de5f07ce6b16bc3447398d",
+      "rust-tests.txt": "ee494a3275c9a16da47382946a292a25ec14446df88a92e3fadf724f5a21f92c",
+      "wallet-roundtrip.txt": "fde317706c18ccd6c8057a147de5668b5f30ba327ed8aa3218e41b5eaee9707c"
     }
   }
 }

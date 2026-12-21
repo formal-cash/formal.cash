@@ -210,13 +210,68 @@ def catalog(bindings, edges, outputs):
         yield f"output {ordinal} {artifact}"
 
 
+def air_catalog(directory, bindings):
+    files = list(directory.glob("*.air-binding"))
+    require({path.stem for path in files} == bindings.keys(),
+            "missing or unexpected verifier AIR binding")
+    report = []
+    statement_index = set()
+    alu_index = set()
+    air_cache = {}
+    for file in sorted(files):
+        version, artifact, statement, *tokens = file.read_text().split()
+        require(version == "fri-air-bindings-v1" and artifact == file.stem and not len(tokens) % 4,
+                f"malformed verifier AIR binding for {file.stem}")
+        prep, program, _, width = bindings[artifact]
+        program_lines = (directory / f"{program}.program").read_text().splitlines()
+        degrees = next(line.split()[1:] for line in program_lines if line.startswith("degrees "))
+        matrices = {fields[1]: fields[3] for line in program_lines
+                    if (fields := line.split()) and fields[0] == "preprocessed"}
+        require(len(tokens) == 4 * len(degrees) and int(statement) == len(degrees) - 1,
+                f"unexpected verifier AIR order for {artifact}")
+        for index in range(len(degrees)):
+            tag, table, degree, digest = tokens[4 * index:4 * (index + 1)]
+            require(tag == "air" and table == str(index) and degree == degrees[index]
+                    and IDENTITY.fullmatch(digest), f"invalid AIR identity in {artifact}")
+            if digest not in air_cache:
+                data = (directory / f"{digest}.air").read_bytes()
+                require(sha3(data) == digest, f"symbolic AIR digest mismatch for {digest}")
+                header, *body = data.decode("ascii").splitlines()
+                version, pp, main, public, periodic = header.split()
+                require(version == "fri-air-v1" and int(main) > 0
+                        and sum(line.startswith("period ") for line in body) == int(periodic)
+                        and sum(line == "base" or line.startswith("base ") for line in body) == 1
+                        and sum(line == "extension" or line.startswith("extension ") for line in body) == 1,
+                        f"malformed symbolic AIR {digest}")
+                lookup_count = sum(line.startswith("lookup ") for line in body)
+                air_cache[digest] = (pp, int(public), lookup_count)
+            pp, public, lookup_count = air_cache[digest]
+            expected_lookup_count = next((int(line.split()[2]) for line in program_lines
+                                          if line.startswith(f"lookups {index} ")), 0)
+            require(pp == matrices.get(table, "0") and lookup_count == expected_lookup_count,
+                    f"symbolic AIR layout differs from compiled table {artifact}/{index}")
+            if table == statement:
+                require(public == width, f"symbolic Statement width differs for {artifact}")
+                statement_index.add((width, digest))
+            if index == 2:
+                alu_index.add(digest)
+            report.append(f"air {artifact} {prep} {table} {degree} {digest}")
+    checked = [f"statement {digest} {width}" for width, digest in sorted(statement_index)]
+    checked.extend(f"alu {digest}" for digest in sorted(alu_index))
+    return report, checked
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path, help="original hash-pinned archive")
     parser.add_argument("audit", type=Path, help="runtime-replay.txt and export/ from Rust")
     parser.add_argument("output", type=Path, help="destination for the Lean catalog")
     parser.add_argument("--links", type=Path, help="destination for compiled composition rows")
+    parser.add_argument("--air", type=Path, help="destination for symbolic verifier AIR bindings")
+    parser.add_argument("--air-index", type=Path, help="destination for the Lean AIR check index")
     args = parser.parse_args()
+    if (args.air is None) != (args.air_index is None):
+        parser.error("--air and --air-index must be supplied together")
     candidate = json.loads(CANDIDATE.read_text())
     lines = (args.audit / "runtime-replay.txt").read_text().splitlines()
     try:
@@ -226,11 +281,17 @@ def main():
         projections = check_workload(lines, outputs, bindings, edges)
         report = list(catalog(bindings, edges, outputs))
         links = list(link_catalog(args.audit / "export", bindings, edges, projections)) if args.links else []
+        if args.air:
+            airs, index = air_catalog(args.audit / "export", bindings)
     except (ValueError, KeyError, OSError) as error:
         parser.exit(1, f"FRI artifact audit failed: {error}\n")
     args.output.write_text("\n".join(report) + "\n")
     if args.links:
         args.links.write_text("\n".join(links) + "\n")
+    if args.air:
+        args.air.write_text("\n".join(airs) + "\n")
+        args.air_index.write_text("\n".join(index) + "\n")
+        print(f"[pcd-fri] {len(airs)} symbolic AIR table instances pinned")
     print(f"[pcd-fri] {len(bindings)} compiled relations, {len(edges)} two-child verifiers, "
           f"{len(outputs)} archived outputs")
 
