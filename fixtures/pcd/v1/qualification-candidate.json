@@ -38,9 +38,9 @@
     "merge/fixture/public/fixture.profile": "dfd9fd4d4ffefe4144d06074b7a997befc182253c523f11c4d6a8662a8b93712"
   },
   "open_audit_gates": [
-    "Prove that arbitrary accepted Rust FRI bytes imply a satisfying compiled trace and yield the authenticated child proof inputs. The archived trace commitment comparison uses regenerated fixture witnesses and separate child proofs.",
-    "Derive the formal quotient and cleared LogUp polynomial identities, key separation, and unique active writer addresses on the recovered compiled trace.",
-    "Derive the monetary rows, asset-map equality, authenticated fact paths, and canonical ledger links from that recovered trace."
+    "Establish the Rust typed import correspondence and the native PCS, batch STARK, and LogUp premises of FriAdmission.Protocol for arbitrary accepted proof bytes.",
+    "Justify the compiled recursive wrapper readout and native child bridge, including the ordered Pair case, from the committed outer trace and approved layouts.",
+    "Justify the compiled monetary leaf readout from the same trace and canonical index. This supplies the exact amount, carrier, asset-map, output metadata, and settlement path premises of the conditional settlement theorem."
   ],
   "artifact_audit": {
     "profile": "dev_fast",
@@ -339,6 +339,123 @@
       "lean-certificate.export": "17a50705e8d5a028ed9af9d3e440027eb68ac8f4a902605f44b28734dabc79b8",
       "rust-snapshot-tests.txt": "a8aec97806808af126d38c4dba03fc3d24891f3640a695d15f7b196a4ffc33f3",
       "wallet-snapshot-roundtrip.txt": "de35ddb5e66000f186da6cfc70082d98b85b54a52c1ea69fb6e56cbf515e5992"
+    }
+  },
+  "full_row_refinement_audit": {
+    "status": "evidence pinned; universal acceptance refinement open",
+    "archive": "target/pcd-runs/revision4-qualification/fri-full-row-audit",
+    "worker_sha256": "83577d6abf93a1ba7bff62bfdee9c25f922a1f32a90ef0e848fe8591e4e1a2cf",
+    "cargo_lock_sha256": "2f531567cd9f6aff3b32323d03d23b56da2c684304849b645fca611210505051",
+    "verified_outputs": 80,
+    "replayed_events": 79,
+    "matching_main_trace_commitments": 80,
+    "ordered_child_calls": 160,
+    "matrix_opening_requests": 4160,
+    "lookup_debugger_enabled": true,
+    "full_row_coverage": {
+      "debug_assertions_confirmed_for": [
+        "p3_batch_stark",
+        "p3_circuit_prover",
+        "fc_pcd"
+      ],
+      "distinct_compiled_relations": 159,
+      "table_instances_with_lookups": 954,
+      "trace_table_count_by_log_height": {
+        "2": 238,
+        "7": 155,
+        "8": 10,
+        "9": 232,
+        "13": 80,
+        "14": 81,
+        "15": 157,
+        "16": 1
+      },
+      "trace_rows_checked_by_air_and_lookup_debug_builder": 7334712
+    },
+    "lean_headline_theorems": 169,
+    "independent_kernel_declarations": 7035,
+    "sha256": {
+      "catalog.txt": "3227e5588896ed4bbaa519f683597f70a25ef4efb975dddb5c2a1accdfd65efe",
+      "links.txt": "107a6b66ed5c5dbd58fed1c0b80e50a6ef0a63b3a0328d7cfa15ac8c0a21b89e",
+      "air-catalog.txt": "19377dec0e8a747a3db7d3a44ad506e8ca9641eba1e6df8c265e6b7cef8a1229",
+      "air-index.txt": "5434312ea4383d71574daa88c08295183575c3d0a9eae01fb04cde7f7758438d",
+      "opening-pins.txt": "a443c03e3648cad7006c2a74fbe42bf90c08be8079ac6779100446d265303cd5",
+      "lean-preprocessing-input.txt": "f2ee5d40bf97233d851196828a2e495192255e6282ef3f8cbb05ee6171bb5068",
+      "runtime-replay.txt": "6d1b6f780e4fe73d955cff3bb072279d86c6d49187c14035b90b1d029b82b6e5",
+      "runtime-diagnostics.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "lean-workload-replay.txt": "47cc31fda332393619fc83fea8b6d5edc48deeffd8f611df0ff2740571c6bb9a",
+      "lean-artifact-bindings.txt": "3a561965f9640c6c1f76ffa4f9c4b9a1e4d7a2190c51bc4ccdfecd60cd0f90a8",
+      "lean-compiled-links.txt": "e63895e16968f5960f017233f5f967b59b8a9fc5980492e7106237876878c8a7",
+      "lean-symbolic-rows.txt": "acb7c3d158160c4adfc7b816841e1330ca3b60187b86a1376fc9adb8cc9d392b",
+      "lean-openings.txt": "f488a6009ae81dbee34a5ecec9bb7903268f938517b567b6aff3558f9deee205",
+      "lean-preprocessing.txt": "6bb1f8cc09db7df9838f8a9003a64e0de185c66a7ba8cb7023ecdccf8b4b5531",
+      "lookup-counts.txt": "75a56db8989b41860de9d85417cd4670ea48eedded6605f4427ec0759ab389c1",
+      "query-pins.txt": "a44ca27eb005675c3b5c146455d521b351bac9f149b4fb57b95c1ae9e40b7df2",
+      "trace-pins.txt": "f94899c4eb98fba47dd4893670f3b0ae375ca6a2499d7243f1bb649752dedc46",
+      "lean-audit.txt": "767e1db6af3bebc9a7adeff690430d007aae34717bcb3a9fecf3bc8290857f01",
+      "lean-certificate.export": "78cc7524e1347260aca22c41a52485271e6c6a993359f77b927ebf679c7e6f94",
+      "rust-build.txt": "d79169930c70006a996815b5b293a0ab422accd7a7860cf3a283c4ef749b2268",
+      "full-row-coverage.json": "cfe708f5619e2dab2ea9b3da17413f4f3728a00f2f6a2ecb42e9a48c1e942a15"
+    }
+  },
+  "admission_refinement_audit": {
+    "status": "conditional action refinement checked; universal Rust correspondence open",
+    "archive": "target/pcd-runs/revision4-qualification/fri-admission-refinement-audit",
+    "worker_sha256": "83577d6abf93a1ba7bff62bfdee9c25f922a1f32a90ef0e848fe8591e4e1a2cf",
+    "cargo_lock_sha256": "2f531567cd9f6aff3b32323d03d23b56da2c684304849b645fca611210505051",
+    "audited_actions": [
+      "Pay",
+      "Split",
+      "Merge"
+    ],
+    "verified_outputs": 80,
+    "replayed_events": 79,
+    "matching_main_trace_commitments": 80,
+    "ordered_child_calls": 160,
+    "matrix_opening_requests": 4160,
+    "lookup_debugger_enabled": true,
+    "full_row_coverage": {
+      "debug_assertions_confirmed_for": [
+        "p3_batch_stark",
+        "p3_circuit_prover",
+        "fc_pcd"
+      ],
+      "distinct_compiled_relations": 159,
+      "table_instances_with_lookups": 954,
+      "trace_table_count_by_log_height": {
+        "2": 238,
+        "7": 155,
+        "8": 10,
+        "9": 232,
+        "13": 80,
+        "14": 81,
+        "15": 157,
+        "16": 1
+      },
+      "trace_rows_checked_by_air_and_lookup_debug_builder": 7334712
+    },
+    "lean_headline_theorems": 185,
+    "independent_kernel_declarations": 7186,
+    "sha256": {
+      "catalog.txt": "3227e5588896ed4bbaa519f683597f70a25ef4efb975dddb5c2a1accdfd65efe",
+      "links.txt": "107a6b66ed5c5dbd58fed1c0b80e50a6ef0a63b3a0328d7cfa15ac8c0a21b89e",
+      "air-catalog.txt": "19377dec0e8a747a3db7d3a44ad506e8ca9641eba1e6df8c265e6b7cef8a1229",
+      "air-index.txt": "5434312ea4383d71574daa88c08295183575c3d0a9eae01fb04cde7f7758438d",
+      "opening-pins.txt": "a443c03e3648cad7006c2a74fbe42bf90c08be8079ac6779100446d265303cd5",
+      "lean-preprocessing-input.txt": "f2ee5d40bf97233d851196828a2e495192255e6282ef3f8cbb05ee6171bb5068",
+      "runtime-replay.txt": "6d1b6f780e4fe73d955cff3bb072279d86c6d49187c14035b90b1d029b82b6e5",
+      "runtime-diagnostics.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "lean-workload-replay.txt": "47cc31fda332393619fc83fea8b6d5edc48deeffd8f611df0ff2740571c6bb9a",
+      "lean-artifact-bindings.txt": "3a561965f9640c6c1f76ffa4f9c4b9a1e4d7a2190c51bc4ccdfecd60cd0f90a8",
+      "lean-compiled-links.txt": "e63895e16968f5960f017233f5f967b59b8a9fc5980492e7106237876878c8a7",
+      "lean-symbolic-rows.txt": "acb7c3d158160c4adfc7b816841e1330ca3b60187b86a1376fc9adb8cc9d392b",
+      "lean-openings.txt": "f488a6009ae81dbee34a5ecec9bb7903268f938517b567b6aff3558f9deee205",
+      "lean-preprocessing.txt": "6bb1f8cc09db7df9838f8a9003a64e0de185c66a7ba8cb7023ecdccf8b4b5531",
+      "lookup-counts.txt": "75a56db8989b41860de9d85417cd4670ea48eedded6605f4427ec0759ab389c1",
+      "query-pins.txt": "a44ca27eb005675c3b5c146455d521b351bac9f149b4fb57b95c1ae9e40b7df2",
+      "trace-pins.txt": "f94899c4eb98fba47dd4893670f3b0ae375ca6a2499d7243f1bb649752dedc46",
+      "lean-audit.txt": "5be4d5e46e2846b8dcd9151902565af48881e88268969aeb6c03df533a2573de",
+      "lean-certificate.export": "81c85a3c59e6b3431228c00583f07aeb2559a960d2904b54da7841c1b3da1616"
     }
   }
 }
