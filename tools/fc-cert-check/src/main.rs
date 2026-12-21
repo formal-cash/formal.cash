@@ -180,6 +180,22 @@ const PCD_FRI_THEOREMS: &[&str] = &[
     "FormalCash.PCD.FriChildOpeningWitness.recovered_argument_authenticates_requests",
     "FormalCash.PCD.FriTraceStatement.projected_expression_evaluates",
     "FormalCash.PCD.FriTraceStatement.projected_trace_satisfies_statement_roots",
+    "FormalCash.PCD.FriAdmission.statement_bytes_injective",
+    "FormalCash.PCD.FriAdmission.packed_claim_schedule_injective",
+    "FormalCash.PCD.FriAdmission.portable_statement_binds_claim",
+    "FormalCash.PCD.FriAdmission.admission_checks",
+    "FormalCash.PCD.FriAdmission.accepted_portable_words_verify",
+    "FormalCash.PCD.FriAdmission.native_child_reencodes_to_accepted_bytes",
+    "FormalCash.PCD.FriAdmission.table_identity_satisfies",
+    "FormalCash.PCD.FriAdmission.accepted_bytes_satisfy_compiled_trace",
+    "FormalCash.PCD.FriAcceptedChildren.satisfying_trace_yields_verified_children",
+    "FormalCash.PCD.FriAcceptedChildren.rust_accepted_wrapper_refines",
+    "FormalCash.PCD.FriAcceptedSettlement.checked_step_rows_settle_claim",
+    "FormalCash.PCD.FriAcceptedSettlement.verified_step_settles_claim",
+    "FormalCash.PCD.FriAcceptedSettlement.settled_decomposition_from_verified_wrappers",
+    "FormalCash.PCD.FriActionReadout.verified_child_words_refine_actions",
+    "FormalCash.PCD.FriActionReadout.decoded_note_trace_is_settled",
+    "FormalCash.PCD.FriActionReadout.rust_accepted_action_has_settled_trace",
 ];
 
 fn permitted_axioms() -> Vec<String> {
