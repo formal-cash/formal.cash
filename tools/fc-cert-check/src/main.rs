@@ -232,6 +232,11 @@ const PCD_FRI_THEOREMS: &[&str] = &[
     "FormalCash.PCD.FriActionWiring.pay_wires_refine",
     "FormalCash.PCD.FriActionWiring.split_wires_refine",
     "FormalCash.PCD.FriActionWiring.merge_wires_refine",
+    "FormalCash.PCD.FriPayImport.parsed_pay_consumes_body",
+    "FormalCash.PCD.FriPayImport.checked_pay_import_binds_decoded_batch",
+    "FormalCash.PCD.FriPayTrace.satisfying_pay_leaf_recovers_amounts",
+    "FormalCash.PCD.FriPayTrace.statement_reads_from_air",
+    "FormalCash.PCD.FriPayTrace.satisfying_pay_trace_projects",
 ];
 
 fn permitted_axioms() -> Vec<String> {

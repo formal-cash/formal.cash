@@ -38,7 +38,7 @@
     "merge/fixture/public/fixture.profile": "dfd9fd4d4ffefe4144d06074b7a997befc182253c523f11c4d6a8662a8b93712"
   },
   "open_audit_gates": [
-    "Prove the Rust typed verifier key and batch body decoder correspond to FriPortableImport for arbitrary accepted proof bytes. Instantiate the native PCS, batch STARK, and LogUp premises of FriAdmission.Protocol for that decoder.",
+    "Prove that typed Rust verifier loading and native batch decoding refine the Lean Pay parser, including aggregate resource checks. Instantiate the native PCS, batch STARK, and LogUp premises of FriAdmission.Protocol.",
     "Justify the compiled recursive wrapper readout and native child bridge, including the ordered Pair case, from the committed outer trace and approved layouts.",
     "Justify the compiled monetary leaf readout from the same trace and canonical index. This supplies the exact amount, carrier, asset-map, output metadata, and settlement path premises of the conditional settlement theorem."
   ],
@@ -522,6 +522,40 @@
       "rust-snapshot-tests.txt": "461ff612e3e8f791efe41339c3e45a7e937508e3c0e83ac9f64c5245b2bc5977",
       "wallet-snapshot-roundtrip.txt": "191ec8145a8aaa07f8cc803cbb4b38b8935a79d11d36ee43495c3f1ff87a2056",
       "rust-build.txt": "410ec9c1d454db4f983828faef8d704a39c1e43f8b70fedc5c75e6f137463243"
+    }
+  },
+  "pay_readout_audit": {
+    "status": "qualifying fixture checked, arbitrary-proof refinement open",
+    "archive": "target/pcd-runs/revision4-qualification/fri-pay-readout-audit",
+    "pay_artifact_bytes": 60728,
+    "pay_statement_words": 89,
+    "pay_table_degrees": [
+      9,
+      7,
+      15,
+      13,
+      14,
+      2
+    ],
+    "verified_outputs": 80,
+    "replayed_events": 79,
+    "lean_headline_theorems": 202,
+    "independent_kernel_declarations": 7390,
+    "sha256": {
+      "lean-pay-import.txt": "7bfede019e2f984f693a296e5870eabc9e674ad48c003f78533911097c448c07",
+      "lean-audit.txt": "79bb48b4860311f8689c576cc20f85cf54ebb2aaaefafb4b9d187dec2e9973be",
+      "lean-certificate.export": "345b904a6502fc8456873b49892abdb115ddf064c1dc91d3a7ce0f266716b931",
+      "runtime-replay.txt": "6d1b6f780e4fe73d955cff3bb072279d86c6d49187c14035b90b1d029b82b6e5",
+      "runtime-diagnostics.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "lean-workload-replay.txt": "47cc31fda332393619fc83fea8b6d5edc48deeffd8f611df0ff2740571c6bb9a",
+      "catalog.txt": "3227e5588896ed4bbaa519f683597f70a25ef4efb975dddb5c2a1accdfd65efe",
+      "links.txt": "107a6b66ed5c5dbd58fed1c0b80e50a6ef0a63b3a0328d7cfa15ac8c0a21b89e",
+      "air-index.txt": "5434312ea4383d71574daa88c08295183575c3d0a9eae01fb04cde7f7758438d",
+      "query-pins.txt": "a44ca27eb005675c3b5c146455d521b351bac9f149b4fb57b95c1ae9e40b7df2",
+      "trace-pins.txt": "f94899c4eb98fba47dd4893670f3b0ae375ca6a2499d7243f1bb649752dedc46",
+      "admission-pins.txt": "14233c953ea397dbf6ac5c36c8be6f65b960da11ec0d328898795a5d6deda53e",
+      "lean-openings.txt": "f052bb1b2ba2ee20488561259c4097fed7650931457220d1816e161818f80b0b",
+      "lean-preprocessing.txt": "6bb1f8cc09db7df9838f8a9003a64e0de185c66a7ba8cb7023ecdccf8b4b5531"
     }
   }
 }

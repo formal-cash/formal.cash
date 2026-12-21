@@ -236,3 +236,8 @@ import FormalCash
 #print axioms FormalCash.PCD.FriActionWiring.pay_wires_refine
 #print axioms FormalCash.PCD.FriActionWiring.split_wires_refine
 #print axioms FormalCash.PCD.FriActionWiring.merge_wires_refine
+#print axioms FormalCash.PCD.FriPayImport.parsed_pay_consumes_body
+#print axioms FormalCash.PCD.FriPayImport.checked_pay_import_binds_decoded_batch
+#print axioms FormalCash.PCD.FriPayTrace.satisfying_pay_leaf_recovers_amounts
+#print axioms FormalCash.PCD.FriPayTrace.statement_reads_from_air
+#print axioms FormalCash.PCD.FriPayTrace.satisfying_pay_trace_projects
