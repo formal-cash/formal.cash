@@ -2,7 +2,7 @@ use std::fs;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::Path;
 
-use fc_boundary::pcd::{NoteClaim, OutputId};
+use fc_boundary::pcd::{NoteClaim, OutputId, PairClaim};
 use fc_boundary::{
     eval_hash_call, CoinKind, Hash32, HashCall, Seal, ZcashOutpoint, ZcashOutput, ZcashOutputKind,
 };
@@ -12,7 +12,7 @@ use fc_pcd::pcd::{
         carrier_slots, event_id, monetary_hash, Action, Delivery, EventBody, Genesis,
         ProjectedEvent, ANCHOR_VERSION,
     },
-    backend::fri::{prove_fixture_event, prove_fixture_split, FixtureProof},
+    backend::fri::{prove_fixture_event, prove_fixture_merge, prove_fixture_split, FixtureProof},
     fixtures::{self, Event, CHECKPOINT, CONTEXT},
     settlement::{CanonicalChain, ChainPoint, SettlementIndex, ValidatedBlock},
 };
@@ -209,6 +209,18 @@ impl ForkRoute {
         [self.parent + 1, self.parent + 2]
     }
 
+    pub fn tips(self) -> [u16; 2] {
+        [self.parent + 9, self.parent + Self::LAST]
+    }
+
+    pub fn merged(self) -> u16 {
+        self.parent + Self::LAST + 1
+    }
+
+    pub fn final_recipient(self) -> u16 {
+        self.merged() + 1
+    }
+
     fn successor(self, ordinal: u16) -> Option<u16> {
         [Self::LEFT.as_slice(), Self::RIGHT.as_slice()]
             .into_iter()
@@ -228,10 +240,11 @@ impl Profile {
                 }
                 Ok(value)
             }
-            Some(2) => {
+            Some(2 | 3) => {
                 let (mut value, route): (Self, ForkRoute) = unpack(&bytes)?;
+                let added = if value.version == 3 { 2 } else { 0 };
                 if !(1..=64).contains(&route.parent)
-                    || value.hops.len() != usize::from(route.parent + ForkRoute::LAST + 1)
+                    || value.hops.len() != usize::from(route.parent + ForkRoute::LAST + 1 + added)
                     || value.blocks.len() + 1 != value.hops.len()
                 {
                     return Err("invalid fork fixture profile".into());
@@ -246,6 +259,9 @@ impl Profile {
     pub fn next_payment(&self, ordinal: Option<u16>) -> Result<u16, String> {
         let next = match (ordinal, self.fork) {
             (None, _) => Some(0),
+            (Some(i), Some(route)) if self.version == 3 && i == route.merged() => {
+                Some(route.final_recipient())
+            }
             (Some(i), Some(route)) if i >= route.parent => route.successor(i),
             (Some(i), _) => i.checked_add(1),
         };
@@ -262,6 +278,12 @@ impl Profile {
 
     pub fn output_slot(&self, ordinal: u16) -> u8 {
         u8::from(self.fork.is_some_and(|route| ordinal == route.outputs()[1]))
+    }
+
+    pub fn merge_route(&self) -> Result<ForkRoute, String> {
+        self.fork
+            .filter(|_| self.version == 3)
+            .ok_or_else(|| "no approved Merge in this fixture".into())
     }
 
     pub fn genesis(&self) -> Genesis {
@@ -428,17 +450,28 @@ pub fn provision(root: &Path, layers: u16) -> Result<(), String> {
     Ok(())
 }
 
-fn append_branch_event(
+fn append_wallet_event(
     profile: &mut Profile,
     chain: &mut SettlementIndex,
     action: Action,
-    parent: NoteClaim,
-    input: &Opening,
+    inputs: &[(NoteClaim, &Opening)],
     outputs: &[Opening],
 ) -> Result<Event, String> {
     let body_height = chain.tip().height;
-    let parents = [parent];
-    let spent = [input.outpoint()];
+    let parents: Vec<_> = inputs.iter().map(|(claim, _)| *claim).collect();
+    let spent: Vec<_> = inputs
+        .iter()
+        .map(|(_, opening)| opening.outpoint())
+        .collect();
+    let pair = if action == Action::Merge {
+        let ordered = parents
+            .as_slice()
+            .try_into()
+            .map_err(|_| "expected two Merge claims")?;
+        Some(PairClaim::new(ordered).map_err(|e| format!("invalid Merge pair: {e:?}"))?)
+    } else {
+        None
+    };
     let outputs: Vec<_> = outputs.iter().map(Opening::delivery).collect();
     let transition = EventBody {
         action,
@@ -449,7 +482,10 @@ fn append_branch_event(
     }
     .digest(CONTEXT)
     .map_err(|e| format!("{e:?}"))?;
-    if chain.has_spend_since_checkpoint(&spent[0]) {
+    if spent
+        .iter()
+        .any(|outpoint| chain.has_spend_since_checkpoint(outpoint))
+    {
         return Err("branch fixture parent is already spent".into());
     }
     let txid = nonce()?;
@@ -467,6 +503,11 @@ fn append_branch_event(
         },
         monetary_hash,
     );
+    let wire_inputs = spent
+        .iter()
+        .rev()
+        .map(|outpoint| (outpoint.txid, outpoint.vout, true))
+        .collect();
     let block = Block {
         height: body_height
             .checked_add(1)
@@ -475,7 +516,7 @@ fn append_branch_event(
         previous: profile.blocks.last().ok_or("missing fixture block")?.id,
         effects: vec![Effect {
             txid,
-            inputs: vec![(spent[0].txid, spent[0].vout, true)],
+            inputs: wire_inputs,
             opret: Some(anchor),
         }],
     };
@@ -484,11 +525,16 @@ fn append_branch_event(
         .map_err(|e| format!("{e:?}"))?;
     profile.blocks.push(block);
     let tip = chain.tip();
-    let point = ChainPoint {
-        height: parent.height,
-        prefix: parent.prefix,
-    };
-    let settlement = chain.witness(0, &[point]).map_err(|e| format!("{e:?}"))?;
+    let parent_points: Vec<_> = parents
+        .iter()
+        .map(|parent| ChainPoint {
+            height: parent.height,
+            prefix: parent.prefix,
+        })
+        .collect();
+    let settlement = chain
+        .witness(0, &parent_points)
+        .map_err(|e| format!("{e:?}"))?;
     let wire_slots = carrier_slots(&settlement.fact, &spent).map_err(|e| format!("{e:?}"))?;
     let id = event_id(CONTEXT, txid, transition);
     let claims = outputs
@@ -511,15 +557,18 @@ fn append_branch_event(
         label: "wallet-branch",
         action,
         body_height,
-        parents: parents.to_vec(),
-        inputs: vec![input.delivery()],
+        parents,
+        inputs: inputs
+            .iter()
+            .map(|(_, opening)| opening.delivery())
+            .collect(),
         outputs,
-        spent: spent.to_vec(),
-        parent_points: vec![point],
+        spent,
+        parent_points,
         tip,
         projected: ProjectedEvent {
             claims,
-            pair: None,
+            pair,
             settlement,
             wire_slots,
             transition_digest: transition,
@@ -612,12 +661,11 @@ pub fn provision_fork(source: &Path, parent: u16, root: &Path) -> Result<(), Str
         Opening::new(60, keys[0].funding())?,
         Opening::new(40, keys[1].funding())?,
     ];
-    let split = append_branch_event(
+    let split = append_wallet_event(
         &mut profile,
         &mut chain,
         Action::Split,
-        claim,
-        &input,
+        &[(claim, &input)],
         &openings,
     )?;
     let split_proofs = prove_fixture_split(&genesis, &split, (&verifier, &proof))?;
@@ -658,12 +706,11 @@ pub fn provision_fork(source: &Path, parent: u16, root: &Path) -> Result<(), Str
         let ordinal = parent + offset;
         let key = Keys::new(Some(ordinal))?;
         let opening = Opening::new(input.amount, key.funding())?;
-        let event = append_branch_event(
+        let event = append_wallet_event(
             &mut profile,
             &mut chain,
             Action::Pay,
-            *claim,
-            input,
+            &[(*claim, input)],
             std::slice::from_ref(&opening),
         )?;
         let next = prove_fixture_event(&genesis, &event, Some((&proof.verifier, &proof.proof)))?;
@@ -692,5 +739,127 @@ pub fn provision_fork(source: &Path, parent: u16, root: &Path) -> Result<(), Str
     write(&path, &pack(&(profile, route))?)?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o400)).map_err(|e| e.to_string())?;
     println!("fork_parent={parent}");
+    Ok(())
+}
+
+/// Provision Merge and one re-spend from the two credited PR 5 tip backups.
+pub fn provision_merge(source: &Path, root: &Path) -> Result<(), String> {
+    let public = source.join("public");
+    let mut profile = Profile::load(&public)?;
+    if profile.version != 2 {
+        return Err("Merge source must be a completed PR 5 fork fixture".into());
+    }
+    let route = profile.fork.ok_or("missing source fork route")?;
+    let [left, right] = route.tips();
+    let directories = [
+        source.join(format!("w{left:03}")),
+        source.join(format!("w{right:03}")),
+    ];
+    let height = CHECKPOINT.height + profile.blocks.len() as u32;
+    let workers = [
+        super::Worker::open(&public, &directories[0], height)?,
+        super::Worker::open(&public, &directories[1], height)?,
+    ];
+    let _locks = [
+        super::storage::locked(&directories[0])?,
+        super::storage::locked(&directories[1])?,
+    ];
+    let restore = |worker: &super::Worker<'_>, ordinal| {
+        if worker.ordinal()? != ordinal {
+            return Err("unexpected identity in Merge source backup".into());
+        }
+        let (opening, proof, claim) = worker
+            .previous(true)?
+            .ok_or("missing credited Merge source")?;
+        let verifier = worker.verifier(ordinal)?;
+        Ok::<_, String>((claim, opening, FixtureProof { proof, verifier }))
+    };
+    let mut tips = [restore(&workers[0], left)?, restore(&workers[1], right)?];
+    if [tips[0].1.amount, tips[1].1.amount] != [60, 40]
+        || tips[0].1.outpoint() == tips[1].1.outpoint()
+    {
+        return Err("expected distinct 60 and 40 unit fork tips".into());
+    }
+    tips.sort_by_key(|tip| tip.0.output);
+    let genesis = profile.genesis();
+    let mut chain = profile.chain(height)?;
+    let f = Keys::new(Some(route.merged()))?;
+    let g = Keys::new(Some(route.final_recipient()))?;
+    let merged_opening = Opening::new(genesis.cap, f.funding())?;
+    let final_opening = Opening::new(genesis.cap, g.funding())?;
+    let merge = append_wallet_event(
+        &mut profile,
+        &mut chain,
+        Action::Merge,
+        &[(tips[0].0, &tips[0].1), (tips[1].0, &tips[1].1)],
+        std::slice::from_ref(&merged_opening),
+    )?;
+    let merge_proof = prove_fixture_merge(
+        &genesis,
+        &merge,
+        [
+            (&tips[0].2.verifier, &tips[0].2.proof),
+            (&tips[1].2.verifier, &tips[1].2.proof),
+        ],
+    )?;
+    let pay = append_wallet_event(
+        &mut profile,
+        &mut chain,
+        Action::Pay,
+        &[(merge.projected.claims[0], &merged_opening)],
+        std::slice::from_ref(&final_opening),
+    )?;
+    let pay_proof = prove_fixture_event(
+        &genesis,
+        &pay,
+        Some((&merge_proof.verifier, &merge_proof.proof)),
+    )?;
+
+    let create = |path: &Path| {
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(path)
+            .map_err(|e| e.to_string())
+    };
+    create(root)?;
+    create(&root.join("public"))?;
+    create(&root.join("merge"))?;
+    for (ordinal, src) in [left, right].into_iter().zip(directories) {
+        let dir = root.join("merge").join(format!("w{ordinal:03}"));
+        create(&dir)?;
+        for file in ["keys", "backup"] {
+            write(&dir.join(file), &read(&src.join(file))?)?;
+        }
+        let name = format!("v{ordinal:03}");
+        let verifier_file = root.join("public").join(&name);
+        write(&verifier_file, &read(&public.join(&name))?)?;
+        fs::set_permissions(verifier_file, fs::Permissions::from_mode(0o400))
+            .map_err(|e| e.to_string())?;
+    }
+    record_fork_output(root, &mut profile, &f, &merge, 0, &merge_proof.verifier)?;
+    record_fork_output(root, &mut profile, &g, &pay, 0, &pay_proof.verifier)?;
+    write(
+        &root.join("merge/merge.invoice"),
+        &pack(&Invoice {
+            opening: merged_opening,
+            txid: merge.projected.settlement.fact.txid,
+        })?,
+    )?;
+    write(
+        &root.join(format!("w{:03}/invoice", route.merged())),
+        &pack(&Invoice {
+            opening: final_opening,
+            txid: pay.projected.settlement.fact.txid,
+        })?,
+    )?;
+    profile.version = 3;
+    let path = root.join("public/fixture.profile");
+    write(&path, &pack(&(profile, route))?)?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o400)).map_err(|e| e.to_string())?;
+    println!(
+        "merge_parent_height={height} merged={} final={}",
+        route.merged(),
+        route.final_recipient()
+    );
     Ok(())
 }

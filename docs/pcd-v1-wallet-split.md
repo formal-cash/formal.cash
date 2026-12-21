@@ -21,6 +21,8 @@ The run summary and operation log are under `target/pcd-runs/revision4-pr5/w64-f
 
 The run interrupted Split preparation and inclusion, removed the transient invoice, and forced an outbox failure after sealing both deliveries. It resumed from the journal, rejected slot 0 at the slot 1 recipient, credited a duplicate left delivery once, and rejected an acknowledgement for the wrong slot. The left branch completed its first payment while the right recipient was offline. The right slot's resent ciphertext matched the original byte for byte. The consumed W₆₄ input failed the current-spendability restore after Split.
 
+Both saved tip backups were reused by the encrypted wallet Merge. [PR 6 wallet Merge and cold re-spend](pcd-v1-wallet-merge.md)
+
 ## Reproduce
 
 Use the fixture directory from a verified PR 4 run and a new output directory.

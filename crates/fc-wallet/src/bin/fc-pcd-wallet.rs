@@ -1,7 +1,9 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use fc_wallet::recursive_wallet::{provision, provision_fork, Worker};
+use fc_wallet::recursive_wallet::{
+    provision, provision_fork, provision_merge, MergeWorker, Worker,
+};
 
 fn run() -> Result<(), String> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
@@ -11,6 +13,21 @@ fn run() -> Result<(), String> {
         }
         [mode, source, parent, root] if mode == "provision-fork" => {
             provision_fork(Path::new(source), parent.parse().map_err(|_| "invalid parent ordinal")?, Path::new(root))
+        }
+        [mode, source, root] if mode == "provision-merge" => {
+            provision_merge(Path::new(source), Path::new(root))
+        }
+        [mode, public, left, right, height, rest @ ..] if mode.ends_with("-merge") => {
+            let worker = MergeWorker::open(Path::new(public), Path::new(left), Path::new(right),
+                height.parse().map_err(|_| "invalid Merge fixture head")?)?;
+            match (mode.as_str(), rest) {
+                ("restore-merge", []) => worker.restore_tips(),
+                ("prepare-merge", []) => worker.prepare(),
+                ("include-merge", []) => worker.include(),
+                ("finalize-merge" | "resume-merge", [out]) => worker.finalize(Path::new(out)),
+                ("ack-merge", [packet]) => worker.acknowledge(Path::new(packet)),
+                _ => Err("unknown Merge operation or arguments".into()),
+            }
         }
         [mode, public, wallet, height, rest @ ..] => {
             let worker = Worker::open(Path::new(public), Path::new(wallet),

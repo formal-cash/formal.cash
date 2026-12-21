@@ -1,6 +1,7 @@
 //! Process-oriented wallet worker for the registered settlement fixtures.
 
 mod fixture;
+mod merge;
 mod split;
 mod storage;
 
@@ -25,8 +26,9 @@ use crate::backup::{
     sha3_256, XWingKem,
 };
 
-pub use fixture::{provision, provision_fork};
+pub use fixture::{provision, provision_fork, provision_merge};
 use fixture::{Hop, Invoice, Keys, Opening, Profile};
+pub use merge::MergeWorker;
 use storage::{exists, load, locked, nonce, pack, read, unpack, write};
 
 const VERSION: u8 = 1;
@@ -97,14 +99,26 @@ impl<'a> Worker<'a> {
             .profile
             .fork
             .is_some_and(|route| ordinal > route.parent);
+        let merged = self
+            .profile
+            .merge_route()
+            .is_ok_and(|route| ordinal >= route.merged());
         ProofProfile {
             backend: BackendId::Fri,
-            profile_id: sha3_256(if branched {
+            profile_id: sha3_256(if merged {
+                b"fc-pcd-wallet-merge-fixture-fri-dev-fast-v3"
+            } else if branched {
                 b"fc-pcd-wallet-fork-fixture-fri-dev-fast-v2"
             } else {
                 b"fc-pcd-wallet-fixture-fri-dev-fast-v1"
             }),
-            max_layer: Some(if branched { 77 } else { 64 }),
+            max_layer: Some(if merged {
+                79
+            } else if branched {
+                77
+            } else {
+                64
+            }),
             max_proof: MAX_PROOF,
             max_delivery: 4096,
         }

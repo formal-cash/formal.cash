@@ -2,7 +2,7 @@
 mod monetary;
 pub use monetary::{
     prepare_cold_merge as prepare_cold_merge_with_statement, prove_fixture_event,
-    prove_fixture_split, run_cold_merge as run_cold_merge_with_statement,
+    prove_fixture_merge, prove_fixture_split, run_cold_merge as run_cold_merge_with_statement,
     run_cold_monetary_respend as run_cold_monetary_respend_with_statement, run_monetary_fork,
     run_monetary_prefix, run_pay_ab, verify_fixture_proof, ClaimStatement, ColdProfile,
     FixtureProof,

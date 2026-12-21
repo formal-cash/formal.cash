@@ -629,6 +629,32 @@ pub fn prove_fixture_split(
     ])
 }
 
+/// Prove an ordered two-input wallet Merge and return an ordinary continuation.
+pub fn prove_fixture_merge(
+    genesis: &Genesis,
+    event: &Event,
+    parents: [(&[u8], &[u8]); 2],
+) -> Result<FixtureProof, String> {
+    let [left_claim, right_claim] = event.parents.as_slice() else {
+        return Err("Merge requires exactly two parents".into());
+    };
+    if event.action != Action::Merge {
+        return Err("expected a Merge event".into());
+    }
+    let (left, left_proof) = open_fixture_proof(parents[0].0, parents[0].1, left_claim)?;
+    let (right, right_proof) = open_fixture_proof(parents[1].0, parents[1].1, right_claim)?;
+    let mode = ClaimStatement::Full;
+    let pair = compose::monetary_pair(
+        imported_input(&left, &left_proof)?,
+        imported_input(&right, &right_proof)?,
+        mode,
+        &event.parents,
+    )?;
+    drop((left, left_proof, right, right_proof));
+    let step = prove::<MonetaryStep>(genesis, event, 0)?;
+    compose::monetary_merge(&pair, &step, mode).map(Into::into)
+}
+
 /// Produce one continuation using the prior serialized proof as the only parent.
 pub fn prove_fixture_event(
     genesis: &Genesis,
