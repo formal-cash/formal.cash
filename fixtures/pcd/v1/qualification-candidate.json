@@ -747,5 +747,32 @@
       "direct-extraction-versions.txt": "cc2913b5d181d164027e5a5abfaa4ab78371f882179845c69a45ceebd79f3eaf",
       "extraction-sha256.txt": "31d7745ccf8538c1763508cbb878c29e9d412ea28a24bfc6a3323db4753a349c"
     }
+  },
+  "koalabear_d4_extraction_audit": {
+    "status": "concrete Rust call graph extracted and source-sliced D4 reader proved; full nested correspondence open",
+    "archive": "target/pcd-runs/revision4-qualification/fri-koalabear-d4-extraction-audit",
+    "audited_revision": "bc9fe46",
+    "verified_outputs": 80,
+    "replayed_events": 79,
+    "lean_headline_theorems": 233,
+    "independent_kernel_declarations": 7852,
+    "separately_checked_reader_theorems": [
+      "read_u32_refines",
+      "read_koalabear_refines",
+      "read_d4_refines"
+    ],
+    "sha256": {
+      "koalabear-d4-ir.txt": "894f6ea0b141c5ea54af98e9c295c6ed6f5cbf8e2d4c7f633267f42668e96518",
+      "charon-wallet-koalabear-d4.txt": "2748a14a5c81876fac396cf08b390c95c2fc831c252053fe1c6cc0eac51f621d",
+      "aeneas-wallet-koalabear-d4.txt": "c3475b856eea869a0db5e6d70d67c6543533e371036cffebed6691cbb5a67f85",
+      "lean-extracted-d4.txt": "6af7fbe479edf39ce0b1dbd45ee652e22694dce94543252314f33f856fe509bf",
+      "runtime-replay.txt": "6d1b6f780e4fe73d955cff3bb072279d86c6d49187c14035b90b1d029b82b6e5",
+      "catalog.txt": "3227e5588896ed4bbaa519f683597f70a25ef4efb975dddb5c2a1accdfd65efe",
+      "lean-workload-replay.txt": "47cc31fda332393619fc83fea8b6d5edc48deeffd8f611df0ff2740571c6bb9a",
+      "lean-openings.txt": "f052bb1b2ba2ee20488561259c4097fed7650931457220d1816e161818f80b0b",
+      "lean-preprocessing.txt": "6bb1f8cc09db7df9838f8a9003a64e0de185c66a7ba8cb7023ecdccf8b4b5531",
+      "lean-audit.txt": "5f9c6cfcde1446a92bc01277a72d17506352fca6c8d2be41de947d8c3f6cadc8",
+      "lean-certificate.export": "bed34844d4390be38279bc4ebdf54d27a9376c52aab5138254035be98ce5df22"
+    }
   }
 }

@@ -1,4 +1,4 @@
-"""Check a source-sliced extraction of the pinned Pay Reader cursor in Lean."""
+"""Check the source-sliced Pay cursor and KoalaBear-D4 reads in Lean."""
 import argparse
 import hashlib
 import json
@@ -14,12 +14,16 @@ CHARON = "bea3fcc27f625ee05ffe2a1acd1d761e8d2f32b9"
 AENEAS = "aeneas nightly-2026.12.19-ab0f217"
 RUST = "nightly-2026-11-25"
 WIRE = "recursion/src/artifact/wire.rs"
+ASSEMBLY = "recursion/src/artifact/assembly.rs"
+LIMITS = "recursion/src/verifier/limits.rs"
 IMPORTS = (
     "Aeneas.Data.Discriminant",
     "Aeneas.Std.Slice",
     "Aeneas.Std.Core.CoreOption",
     "Aeneas.Std.Core.Convert",
     "Aeneas.Std.Scalar.CheckedOps.Add",
+    "Aeneas.Std.Scalar.CoreConvertNum",
+    "Aeneas.Std.Array.ArraySlice",
 )
 
 
@@ -34,14 +38,42 @@ def exact_item(pattern, text):
     return matches[0]
 
 
-def cursor_source(wire):
+def cursor_source(wire, scalar_limit):
     reader = exact_item(r"^pub\(crate\) struct Reader<'a> \{.*?^\}", wire)
     read = exact_item(r"^    pub\(crate\) fn read_bytes\(.*?^    \}", wire)
     finish = exact_item(r"^    pub\(crate\) const fn finish\(self\).*?^    \}$", wire)
-    # Neither method inspects ArtifactLimits. They construct only these errors.
-    return ("pub struct ArtifactLimits;\n"
-            "pub enum ArtifactError { LengthOverflow, Truncated, TrailingBytes }\n"
-            f"{reader}\nimpl<'a> Reader<'a> {{\n{read}\n{finish}\n}}\n")
+    read_u32 = exact_item(r"^    pub\(crate\) fn read_u32\(.*?^    \}", wire)
+    native_field = exact_item(r"^    pub\(crate\) fn read_field<.*?^    \}", wire)
+    # Keep the upstream scalar charge and U32 branch. The slice records the
+    # canonical word instead of its native Montgomery representation.
+    charge = exact_item(r"^        let scalar_elements = self.*?^        self.scalar_elements = scalar_elements;", native_field)
+    charge = charge.replace("self.limits.verifier.max_total_scalar_elements", "SCALAR_LIMIT")
+    u32_branch = exact_item(r"^            FieldWidth::U32 => \{.*?^            \}", native_field)
+    read_word = exact_item(r"^                let value = self.read_u32\(\)\?;$", u32_branch)
+    exact_item(r"<F as QuotientMap<u32>>::from_canonical_checked\(value\)\s*"
+               r"\.ok_or\(ArtifactError::NonCanonicalField\)", u32_branch)
+    read_extension = exact_item(r"^    pub\(crate\) fn read_extension<.*?^    \}", wire)
+    exact_item(r"EF::from_basis_coefficients_fn\(\|_\| \{", read_extension)
+    exact_item(r"match self.read_field\(encoding\) \{", read_extension)
+    koala = (f"    fn read_koalabear(&mut self) -> Result<u32, ArtifactError> {{\n{charge}\n"
+             f"        {read_word.strip()}\n"
+             "        if value < KOALABEAR_PRIME { Ok(value) } else { Err(ArtifactError::NonCanonicalField) }\n"
+             "    }")
+    # This is the first-order success path for the four coefficients, in
+    # basis order. It avoids extracting the generic closure in read_extension.
+    d4 = """    fn read_d4(&mut self) -> Result<[u32; 4], ArtifactError> {
+        let c0 = self.read_koalabear()?;
+        let c1 = self.read_koalabear()?;
+        let c2 = self.read_koalabear()?;
+        let c3 = self.read_koalabear()?;
+        Ok([c0, c1, c2, c3])
+    }"""
+    return ("const KOALABEAR_PRIME: u32 = 0x7f000001;\n"
+            f"const SCALAR_LIMIT: usize = {scalar_limit};\n"
+            "pub struct ArtifactLimits;\n"
+            "pub enum ArtifactError { LengthOverflow, Truncated, TrailingBytes, NonCanonicalField, "
+            "DecodeLimitExceeded { component: &'static str, actual: usize, limit: usize } }\n"
+            f"{reader}\nimpl<'a> Reader<'a> {{\n{read}\n{read_u32}\n{koala}\n{d4}\n{finish}\n}}\n")
 
 
 def check(source, dist):
@@ -50,12 +82,18 @@ def check(source, dist):
 
     if output("git", "rev-parse", "HEAD", cwd=source) != RECURSION:
         raise ValueError("Unexpected p3-recursion revision")
-    if output("git", "status", "--porcelain", "--", WIRE, cwd=source):
-        raise ValueError("The pinned Reader source has local changes")
+    if output("git", "status", "--porcelain", "--", WIRE, ASSEMBLY, LIMITS, cwd=source):
+        raise ValueError("The pinned Reader, suite binding or limits have local changes")
     if not output(dist / "charon", "version").endswith(f"({CHARON})"):
         raise ValueError("Unexpected Charon release")
     if output(dist / "aeneas", "-version") != AENEAS:
         raise ValueError("Unexpected Aeneas release")
+
+    exact_item(r"^ordinary_impl!\(KoalaBearD4Poseidon2BinaryConfig, KoalaBear, "
+               r"BinomialExtensionField<KoalaBear, 4>, 8, FieldEncoding::u32\(\), "
+               r"koala_bear_d4_poseidon2_binary\);$", (source / ASSEMBLY).read_text())
+    scalar_shift = int(exact_item(r"^\s+max_total_scalar_elements: 1 << (\d+),$",
+                                  (source / LIMITS).read_text()))
 
     formal = ROOT / "formal"
     lean_toolchain = (formal / "lean-toolchain").read_text().strip()
@@ -71,11 +109,11 @@ def check(source, dist):
         work = Path(temp)
         wire = (source / WIRE).read_bytes()
         print(f"Reader source SHA-256 {hashlib.sha256(wire).hexdigest()}", flush=True)
-        (work / "source_cursor.rs").write_text(cursor_source(wire.decode()))
+        (work / "source_cursor.rs").write_text(cursor_source(wire.decode(), 1 << scalar_shift))
         charon_env = {**os.environ, "RUSTUP_TOOLCHAIN": RUST}
         command(dist / "charon", "rustc", "--preset=aeneas", "--sysroot", "default",
                 "--dest-file", "source_cursor.llbc", "--", "--crate-name", "source_cursor",
-                "--crate-type=lib", "source_cursor.rs", cwd=work, env=charon_env)
+                "--crate-type=lib", "--edition=2024", "source_cursor.rs", cwd=work, env=charon_env)
         if json.loads((work / "source_cursor.llbc").read_text())["has_errors"]:
             raise ValueError("The source slice failed extraction")
         command(dist / "aeneas", "-backend", "lean", "source_cursor.llbc", "-dest", ".",

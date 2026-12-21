@@ -107,6 +107,12 @@ python3 scripts/check_pcd_pay_cursor.py "$p3_recursion_checkout" "$aeneas_distri
 
 The direct wallet extraction emitted intermediate bodies for `open_fixture_proof`, `open_proof_words`, and `decode_verifier`, with unresolved associated-type constraints. It did not supply executable Lean bodies for the reached upstream typed import and nested batch routines. R03 and R04 still require a checked connection from those Rust routines and the reconstructed verifier to the Lean model. The cursor proof is checked separately from the shared certificate.
 
+### KoalaBear-D4 specialization
+
+Fully monomorphizing from the monetary Pay entry point gives a Charon intermediate representation with no extraction errors. It contains concrete bodies for the typed importer, nested batch, FRI and MMCS readers, and their counted-vector and extension reads. The pinned extraction tools stop at the Lean boundary. Aeneas requires its Charon preset, whose tuple configuration conflicts with full monomorphization. The compatible partial-monomorphization attempt panicked while substituting trait items.
+
+The separate source-slice check now also proves little-endian `u32` reads, KoalaBear reads in canonical-word representation, and a four-coefficient read in basis order. It checks the pinned binary suite and scalar-budget defaults before extraction. The D4 slice uses four consecutive scalar reads in place of the generic `from_basis_coefficients_fn` closure. Lean proves that successful reads of this slice match `FriPayImport.extension`, including the resulting unread suffix and wire charges. It remains necessary to connect the native closure and nested vector, cap and FRI routines to the checked Lean parser. [Specialized extraction](../scripts/check_pcd_pay_cursor.py) · [Refinement proofs](../formal/Extraction/PayCursorRefinement.lean)
+
 For the first archived Pay, the pinned Rust importer re-encoded the 60,728-byte artifact byte for byte. The two Lean readers agreed on every decoded component. When the body was read inside a larger buffer, both left the four following bytes unread and agreed on 15,007 scalar elements and 6,683 container entries. The audit retained the comparison and source hashes. The fixture runner takes a portable Pay artifact as its input.
 
 ```sh
