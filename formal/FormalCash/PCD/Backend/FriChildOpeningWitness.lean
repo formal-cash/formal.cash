@@ -31,7 +31,7 @@ private theorem indexed_reads_match_values {assignment : Assignment} {tuples : L
     have rest := ih (fun t member => reads t (List.mem_cons_of_mem _ member))
     simp [List.mapM_cons, head, rest]
 
-private theorem matrix_reads_match_values {assignment : Assignment} {matrix : MatrixRows}
+theorem matrix_reads_match_values {assignment : Assignment} {matrix : MatrixRows}
     (reads : ∀ row ∈ matrix.points, ∀ tuple ∈ row, assignment tuple.1 = some tuple.2) :
     readMatrix assignment matrix = some matrix.values := by
   cases matrix with

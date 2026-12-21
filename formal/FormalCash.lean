@@ -17,6 +17,8 @@ import FormalCash.PCD.Backend.FriChildOpeningWitness
 import FormalCash.PCD.Backend.FriActionReadout
 import FormalCash.PCD.Backend.FriPortableImport
 import FormalCash.PCD.Backend.FriActionWiring
+import FormalCash.PCD.Backend.FriPayImport
+import FormalCash.PCD.Backend.FriPayTrace
 import FormalCash.PCD.Backend.FriPreprocessing
 import FormalCash.PCD.Backend.FriSettlementWitness
 import FormalCash.PCD.Backend.FriFold
