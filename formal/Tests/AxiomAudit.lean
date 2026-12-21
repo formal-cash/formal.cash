@@ -267,5 +267,11 @@ import FormalCash
 #print axioms FormalCash.PCD.FriRustBatchReader.position_koalabear_read_refines
 #print axioms FormalCash.PCD.FriRustBatchReader.read_batch_proof_refines
 #print axioms FormalCash.PCD.FriRustBatchReader.read_batch_proof_preserves_suffix
+#print axioms FormalCash.PCD.FriPayVerifierBinding.first_pay_verifier_reconstructs
+#print axioms FormalCash.PCD.FriPayVerifierBinding.first_pay_cap_matches_preprocessing_export
+#print axioms FormalCash.PCD.FriPayVerifierBinding.first_pay_verifier_binds_registry
+#print axioms FormalCash.PCD.FriPayVerifierBinding.first_pay_import_exposes_execution
+#print axioms FormalCash.PCD.FriPayCompilerLayout.checked_pay_layout_binds_program
+#print axioms FormalCash.PCD.FriPayCompilerLayout.checked_pay_layout_reads_statement
 #print axioms FormalCash.PCD.FriPayChildExecution.checked_pay_child_supplies_settlement
 #print axioms FormalCash.PCD.FriPayChildExecution.admitted_pay_with_child_execution

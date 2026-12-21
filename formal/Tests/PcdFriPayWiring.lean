@@ -1,7 +1,7 @@
-import FormalCash.PCD.Backend.FriActionWiring
+import FormalCash.PCD.Backend.FriPayCompilerLayout
 import Tests.PcdFriCatalog
 
-open FormalCash.PCD FriLinks FriActionWiring Tests.PcdFriCatalog
+open FormalCash.PCD FriLinks FriActionWiring FriPayCompilerLayout Tests.PcdFriCatalog
 
 private def lines (text : String) : List (List String) :=
   ((text.splitOn "\n").filter (!·.isEmpty)).map (·.splitOn " ")
@@ -35,13 +35,16 @@ private def checkPayWiring (wiring program : List (List String)) : Except String
   let "npo" :: "statement" :: _ :: "1" :: width :: fields :=
     (program.find? fun line => line.take 2 == ["npo", "statement"]).getD [] |
     throw "missing compiled Statement sink"
-  unless fields.getLast? == some "0" &&
-      (← parseWires "output" ("output" :: width :: fields.dropLast)) == output do
-    throw "Statement sink and output wires differ"
+  unless fields.getLast? == some "0" do throw "wrong Statement output group"
+  let sink ← parseWires "output" ("output" :: width :: fields.dropLast)
+  let some targets := program.find? (fun line => line.head? == some "public") |
+    throw "missing compiled public input order"
+  let publicTargets ← parseWires "public" targets
   unless links.length == left.length do throw "wrong equality count"
   let parsed ← (links.zip (left.zip right)).mapM fun (line, (l, r)) => parseLink line l r zeroId
   let wires : Wires := ⟨left, right, output, parsed⟩
-  return wires.check (← readProgramAdds program) [zeroId] 1 1 0
+  let compiled : ProgramWiring := ⟨publicTargets, sink, ← readProgramAdds program, [zeroId]⟩
+  return checkPayLayout compiled wires
 
 /-- Audit the first Pay artifact selected by the pinned catalog and the
     checked replay schedule. Read its actual witness order and ALU rows. -/

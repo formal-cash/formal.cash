@@ -69,6 +69,22 @@ The execution-preserving Pay theorem indexes both child executions by the origin
 | Compiler and settlement | The approved layout supplies both ordered child readouts and the exact monetary child’s trace. The leaf evidence agrees with the externally supplied canonical settlement context. |
 | Release freeze | Extend the qualified Pay result to Mint, both Split projections and ordered Merge. Rerun both audits and pin the toolchains, code revisions, artifact and compiler metadata hashes, audit commands, theorem registry and assumption ledger. |
 
+## PR 7 proof obligations
+
+Track deployment premises separately from the theorem count. During development, check the changed Lean modules first, then rerun independent certificate verification and the affected fixture checks against pinned archive evidence. The release freeze still requires a clean qualification run.
+
+| ID | Obligation | Current evidence |
+|---|---|---|
+| R03 | Connect successful Rust batch execution to the positioned reader model | Open. The full nested model refines the Lean reader and preserves the unread suffix. |
+| R04 | Bind the reconstructed first Pay verifier to the approved registry | The Lean instance supplies the concrete pin and descriptor, eliminating its generic reconstruction premise. The native Rust decoder and constructor still need correspondence to this instance. |
+| R06 | Relate pinned verifier stages and pruned frontier to the Lean execution | Open. The phase inversion and filled-frontier projection supply the downstream targets. |
+| C01 | Check the ordered Pay Statement and parent links | The reusable Lean layout checker proves that accepted metadata supplies the Statement sink and parent-word equations. The first Pay fixture is a client. |
+| C03 | Construct the wrapper readout for arbitrary satisfying rows | Open. In particular, establish the exact role-specific opening addresses and native child readouts. |
+| C04 / S02 | Construct the monetary readout and its agreement with canonical settlement | Open. The conditional theorem retains the exact verified monetary child through settlement. |
+| P01 | Instantiate the deployed proof-system guarantees | Open. Keep the PCS-to-trace, quotient, and LogUp assumptions explicit and separate from implementation correspondence. |
+
+The first Pay key is provisioned from exact approved verifier bytes and the pinned registry. The Lean reader checks its FRI configuration, packing, primitive and nonprimitive table descriptors, Statement schema, trace degrees, preprocessing cap, and matrix routing. The ordered child pins and topology are supplied by the separately pinned registry. A concrete proof of successful reconstruction and a general successful-import lemma replace the abstract reconstruction parameter for this Lean instance. The archive check compares the key against the original wallet verifier and the exported opening and preprocessing metadata. [First Pay verifier binding](../formal/FormalCash/PCD/Backend/FriPayVerifierBinding.lean) · [Pay layout checker](../formal/FormalCash/PCD/Backend/FriPayCompilerLayout.lean)
+
 ## Nested batch reader refinement
 
 `read_batch_proof_refines` covers every successful read in the positional source model of the pinned KoalaBear-D4 binary FRI batch codec. The proof composes fixed-width reads, count checks, vector allocation charges, item loops, and option tags through commitments, opened instances, extension coefficients, FRI input and commit-phase openings, pruned Merkle paths, lookup terminals, degree bits, and work witnesses. It identifies the typed result and the exact unread suffix, with the same scalar and container-entry charges. The suffix may be nonempty. [Nested reader and refinement theorem](../formal/FormalCash/PCD/Backend/FriRustBatchReader.lean)
@@ -145,6 +161,9 @@ python3 scripts/pcd_fri_bindings.py "$run" "$audit" "$audit/catalog.txt" \
   > "$audit/lean-compiled-links.txt"
 (cd formal && lake env lean --run Tests/PcdFriPayWiring.lean "$audit/catalog.txt" "$audit/export") \
   > "$audit/lean-pay-wiring.txt"
+(cd formal && lake env lean --run Tests/PcdFriPayVerifier.lean \
+  "$run/prefix/fixture/public/v001" "$audit/catalog.txt" "$audit/export") \
+  > "$audit/lean-pay-verifier.txt"
 (cd formal && lake --quiet exe pcd_fri_statement "$audit/export" "$audit/air-index.txt") \
   > "$audit/lean-symbolic-rows.txt"
 (cd formal && lake --quiet exe pcd_fri_openings \
