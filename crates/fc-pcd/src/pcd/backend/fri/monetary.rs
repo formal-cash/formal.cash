@@ -610,6 +610,25 @@ pub fn verify_fixture_proof(
     open_fixture_proof(verifier, proof, claim).map(|_| ())
 }
 
+/// Prove a wallet fixture Split once and return its two spendable projections.
+pub fn prove_fixture_split(
+    genesis: &Genesis,
+    event: &Event,
+    (verifier, proof): (&[u8], &[u8]),
+) -> Result<[FixtureProof; 2], String> {
+    let [claim] = event.parents.as_slice() else {
+        return Err("Split requires exactly one parent".into());
+    };
+    let (authority, verified) = open_fixture_proof(verifier, proof, claim)?;
+    let input = imported_input(&authority, &verified)?;
+    let mode = ClaimStatement::Full;
+    let step = prove_split(genesis, event, mode.into())?;
+    Ok([
+        compose::monetary_split_projection(input, &step, mode, 0)?.into(),
+        compose::monetary_split_projection(input, &step, mode, 1)?.into(),
+    ])
+}
+
 /// Produce one continuation using the prior serialized proof as the only parent.
 pub fn prove_fixture_event(
     genesis: &Genesis,

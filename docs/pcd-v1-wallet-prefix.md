@@ -33,6 +33,8 @@ The authenticated W₆₄ backup, its local fixture keys and the public profile 
 
 The two-hop integration test forced fresh-process exits after prepare, inclusion, delivery and credit. It deleted the transient invoice after prepare, then recovered from the authenticated journal. It also checked byte-identical resend after an outbox failure, idempotent credit, wrong-recipient and tamper rejection, and refusal to restore outside the visible prefix. The existing wallet library tests, recursive envelope codec test and shared-only build passed.
 
+The credited W₆₄ backup was used for the wallet Split and independent branches. [PR 5 wallet Split](pcd-v1-wallet-split.md)
+
 ## Reproduce
 
 ```sh

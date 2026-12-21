@@ -1,6 +1,7 @@
-//! Process-oriented wallet worker for the registered linear settlement fixture.
+//! Process-oriented wallet worker for the registered settlement fixtures.
 
 mod fixture;
+mod split;
 mod storage;
 
 use std::path::Path;
@@ -24,7 +25,7 @@ use crate::backup::{
     sha3_256, XWingKem,
 };
 
-pub use fixture::provision;
+pub use fixture::{provision, provision_fork};
 use fixture::{Hop, Invoice, Keys, Opening, Profile};
 use storage::{exists, load, locked, nonce, pack, read, unpack, write};
 
@@ -87,15 +88,23 @@ impl<'a> Worker<'a> {
             .ok_or_else(|| "mint authority cannot receive a payment".into())
     }
 
-    fn next(&self) -> u16 {
-        self.keys.ordinal.map_or(0, |ordinal| ordinal + 1)
+    fn next(&self) -> Result<u16, String> {
+        self.profile.next_payment(self.keys.ordinal)
     }
 
-    fn proof_profile() -> ProofProfile {
+    fn proof_profile(&self, ordinal: u16) -> ProofProfile {
+        let branched = self
+            .profile
+            .fork
+            .is_some_and(|route| ordinal > route.parent);
         ProofProfile {
             backend: BackendId::Fri,
-            profile_id: sha3_256(b"fc-pcd-wallet-fixture-fri-dev-fast-v1"),
-            max_layer: Some(64),
+            profile_id: sha3_256(if branched {
+                b"fc-pcd-wallet-fork-fixture-fri-dev-fast-v2"
+            } else {
+                b"fc-pcd-wallet-fixture-fri-dev-fast-v1"
+            }),
+            max_layer: Some(if branched { 77 } else { 64 }),
             max_proof: MAX_PROOF,
             max_delivery: 4096,
         }
@@ -148,7 +157,7 @@ impl<'a> Worker<'a> {
             monetary_hash,
         );
         if claim.context != CONTEXT
-            || claim.output.output_index != 0
+            || claim.output.output_index != self.profile.output_slot(ordinal)
             || claim.prefix != point.prefix
             || fact.txid != hop.txid
             || fact.tx_position != claim.tx_position
@@ -162,7 +171,7 @@ impl<'a> Worker<'a> {
 
     fn ad(&self, label: &[u8], ordinal: u16, hop: &Hop) -> Result<Vec<u8>, String> {
         let mut data = label.to_vec();
-        data.extend(Self::proof_profile().profile_id);
+        data.extend(self.proof_profile(ordinal).profile_id);
         data.extend(ordinal.to_le_bytes());
         data.extend(hop.claim()?.encode().map_err(|e| format!("{e:?}"))?);
         data.extend(sha3_256(&hop.inbox));
@@ -187,7 +196,7 @@ impl<'a> Worker<'a> {
             proof,
             encrypted_delivery: &encrypted_delivery,
         }
-        .encode(&Self::proof_profile())
+        .encode(&self.proof_profile(ordinal))
         .map_err(|e| format!("{e:?}"))?;
         let encrypted = encrypt_xwing_backup_blob(
             &plain,
@@ -225,7 +234,7 @@ impl<'a> Worker<'a> {
             &self.ad(b"fc-pcd-payment-envelope-v1", ordinal, hop)?,
         )
         .map_err(|e| format!("authenticate continuation: {e:?}"))?;
-        let profile = Self::proof_profile();
+        let profile = self.proof_profile(ordinal);
         let record = RecursiveV1::decode(&plain, &profile).map_err(|e| format!("{e:?}"))?;
         let envelope = record.envelope(&profile).map_err(|e| format!("{e:?}"))?;
         if envelope.layer != Some(ordinal) || envelope.claim != expected {
@@ -294,9 +303,15 @@ impl<'a> Worker<'a> {
 
     pub fn restore_payment(&self) -> Result<(), String> {
         let _lock = locked(self.dir)?;
-        self.previous(true)?
+        let (opening, _, claim) = self
+            .previous(true)?
             .ok_or("mint authority has no credited payment")?;
-        println!("restored={}", self.ordinal()?);
+        println!(
+            "restored={} amount={} output_slot={}",
+            self.ordinal()?,
+            opening.amount,
+            claim.output.output_index
+        );
         Ok(())
     }
 
@@ -334,7 +349,7 @@ impl<'a> Worker<'a> {
     }
 
     fn check_invoice(&self, invoice: &Invoice) -> Result<(), String> {
-        let next = self.profile.hop(self.next())?;
+        let next = self.profile.hop(self.next()?)?;
         if invoice.txid != next.txid
             || invoice.opening.funding != next.funding
             || invoice.opening.vout != 0
@@ -377,7 +392,7 @@ impl<'a> Worker<'a> {
         let output = vec![invoice.opening.delivery()];
         let body_height = self
             .profile
-            .hop(self.next())?
+            .hop(self.next()?)?
             .claim()?
             .height
             .checked_sub(1)
@@ -391,7 +406,7 @@ impl<'a> Worker<'a> {
         }
         .digest(CONTEXT)
         .map_err(|e| format!("{e:?}"))?;
-        if digest != self.profile.hop(self.next())?.transition {
+        if digest != self.profile.hop(self.next()?)?.transition {
             return Err("intent differs from approved fixture transition".into());
         }
         Ok((action, body_height, parents, output, spent, digest))
@@ -399,9 +414,9 @@ impl<'a> Worker<'a> {
 
     fn read_pending(&self) -> Result<Pending, String> {
         let pending: Pending = self.restore("pending")?;
-        let expected = self.profile.hop(self.next())?;
+        let expected = self.profile.hop(self.next()?)?;
         if pending.version != JOURNAL_VERSION
-            || pending.ordinal != self.next()
+            || pending.ordinal != self.next()?
             || pending.claim != expected.claim()?.encode().map_err(|e| format!("{e:?}"))?
             || pending.transition != expected.transition
         {
@@ -415,7 +430,7 @@ impl<'a> Worker<'a> {
         let _lock = locked(self.dir)?;
         if exists(&self.dir.join("pending"))? {
             self.read_pending()?;
-            println!("pending={}", self.next());
+            println!("pending={}", self.next()?);
             return Ok(());
         }
         let invoice: Invoice = load(&self.dir.join("invoice"))?;
@@ -429,11 +444,11 @@ impl<'a> Worker<'a> {
             "pending",
             &Pending {
                 version: JOURNAL_VERSION,
-                ordinal: self.next(),
+                ordinal: self.next()?,
                 invoice,
                 claim: self
                     .profile
-                    .hop(self.next())?
+                    .hop(self.next()?)?
                     .claim()?
                     .encode()
                     .map_err(|e| format!("{e:?}"))?
@@ -444,14 +459,14 @@ impl<'a> Worker<'a> {
                 wire: None,
             },
         )?;
-        println!("prepared={}", self.next());
+        println!("prepared={}", self.next()?);
         Ok(())
     }
 
     pub fn record_inclusion(&self) -> Result<(), String> {
         let _lock = locked(self.dir)?;
         let mut pending = self.read_pending()?;
-        let claim = self.check_claim(self.next())?;
+        let claim = self.check_claim(self.next()?)?;
         let root = pack_koala_root(&claim.prefix).ok_or("invalid inclusion root")?;
         if pending.inclusion.is_some_and(|value| value != root) {
             return Err("pending inclusion changed".into());
@@ -460,7 +475,7 @@ impl<'a> Worker<'a> {
             pending.inclusion = Some(root);
             self.store("pending", &pending)?;
         }
-        println!("included={}", self.next());
+        println!("included={}", self.next()?);
         Ok(())
     }
 
@@ -468,13 +483,13 @@ impl<'a> Worker<'a> {
         let _lock = locked(self.dir)?;
         let time = Instant::now();
         let mut pending = self.read_pending()?;
-        let claim = self.check_claim(self.next())?;
+        let claim = self.check_claim(self.next()?)?;
         if pending.inclusion != pack_koala_root(&claim.prefix) {
             return Err("durable inclusion required before finalization".into());
         }
         if let Some(wire) = &pending.wire {
             write(out, wire)?;
-            println!("resent={} wire_bytes={}", self.next(), wire.len());
+            println!("resent={} wire_bytes={}", self.next()?, wire.len());
             return Ok(());
         }
         let previous = self.previous(false)?;
@@ -522,11 +537,11 @@ impl<'a> Worker<'a> {
                 .as_deref()
                 .zip(previous.as_ref().map(|(_, proof, _)| proof.as_slice())),
         )?;
-        if proof.verifier != self.verifier(self.next())? {
+        if proof.verifier != self.verifier(self.next()?)? {
             return Err("generated verifier differs from approved schedule".into());
         }
         let prove_us = prove_start.elapsed().as_micros();
-        let wire = self.seal_packet(self.next(), &pending.invoice.opening, &proof.proof)?;
+        let wire = self.seal_packet(self.next()?, &pending.invoice.opening, &proof.proof)?;
         let wire_bytes = wire.len();
         pending.wire = Some(wire);
         self.store("pending", &pending)?;
@@ -538,7 +553,7 @@ impl<'a> Worker<'a> {
                 .ok_or("missing finalized delivery")?,
         )?;
         println!("finalized={} proof_bytes={} wire_bytes={wire_bytes} prove_us={prove_us} finalize_us={}",
-            self.next(), proof.proof.len(), time.elapsed().as_micros());
+            self.next()?, proof.proof.len(), time.elapsed().as_micros());
         Ok(())
     }
 
@@ -547,7 +562,7 @@ impl<'a> Worker<'a> {
     pub fn acknowledge(&self, packet: &Path) -> Result<(), String> {
         let _lock = locked(self.dir)?;
         let mut pending = self.read_pending()?;
-        let claim = self.check_claim(self.next())?;
+        let claim = self.check_claim(self.next()?)?;
         if pending.inclusion != pack_koala_root(&claim.prefix)
             || pending.wire.as_deref() != Some(read(packet)?.as_slice())
         {
@@ -557,7 +572,7 @@ impl<'a> Worker<'a> {
             pending.acknowledged = true;
             self.store("pending", &pending)?;
         }
-        println!("acknowledged={}", self.next());
+        println!("acknowledged={}", self.next()?);
         Ok(())
     }
 

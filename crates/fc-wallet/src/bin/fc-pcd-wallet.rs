@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use fc_wallet::recursive_wallet::{provision, Worker};
+use fc_wallet::recursive_wallet::{provision, provision_fork, Worker};
 
 fn run() -> Result<(), String> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
@@ -9,10 +9,18 @@ fn run() -> Result<(), String> {
         [mode, root, layers] if mode == "provision" => {
             provision(Path::new(root), layers.parse().map_err(|_| "invalid layer count")?)
         }
+        [mode, source, parent, root] if mode == "provision-fork" => {
+            provision_fork(Path::new(source), parent.parse().map_err(|_| "invalid parent ordinal")?, Path::new(root))
+        }
         [mode, public, wallet, height, rest @ ..] => {
             let worker = Worker::open(Path::new(public), Path::new(wallet),
                 height.parse().map_err(|_| "invalid fixture head")?)?;
             match (mode.as_str(), rest) {
+                ("prepare-split", []) => worker.prepare_split(),
+                ("include-split", []) => worker.include_split(),
+                ("finalize-split", [left, right]) => worker.finalize_split([Path::new(left), Path::new(right)]),
+                ("resume-split", [slot, out]) => worker.resume_split_slot(slot.parse().map_err(|_| "invalid slot")?, Path::new(out)),
+                ("ack-split", [slot, packet]) => worker.acknowledge_split(slot.parse().map_err(|_| "invalid slot")?, Path::new(packet)),
                 ("prepare", []) => worker.prepare_payment(),
                 ("include", []) => worker.record_inclusion(),
                 ("finalize", [out]) => worker.finalize_payment(Path::new(out)),
@@ -23,7 +31,7 @@ fn run() -> Result<(), String> {
                 _ => Err("unknown wallet worker operation or arguments".into()),
             }
         }
-        _ => Err("usage: fc-pcd-wallet provision <root> <layers> | <operation> <public> <wallet> <height> [packet]".into()),
+        _ => Err("usage: fc-pcd-wallet provision <root> <layers> | provision-fork <source> <parent> <root> | <operation> <public> <wallet> <height> [packet]".into()),
     }
 }
 

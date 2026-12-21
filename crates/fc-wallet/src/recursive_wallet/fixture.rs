@@ -2,18 +2,23 @@ use std::fs;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::Path;
 
-use fc_boundary::pcd::NoteClaim;
-use fc_boundary::{CoinKind, Hash32, Seal, ZcashOutpoint, ZcashOutput, ZcashOutputKind};
+use fc_boundary::pcd::{NoteClaim, OutputId};
+use fc_boundary::{
+    eval_hash_call, CoinKind, Hash32, HashCall, Seal, ZcashOutpoint, ZcashOutput, ZcashOutputKind,
+};
 use fc_csv::{Note, Policy, SpendAuth, ZcashV7Tx};
 use fc_pcd::pcd::{
-    application::{monetary_hash, Delivery, Genesis},
-    backend::fri::prove_fixture_event,
-    fixtures::{self, CHECKPOINT, CONTEXT},
-    settlement::{SettlementIndex, ValidatedBlock},
+    application::{
+        carrier_slots, event_id, monetary_hash, Action, Delivery, EventBody, Genesis,
+        ProjectedEvent, ANCHOR_VERSION,
+    },
+    backend::fri::{prove_fixture_event, prove_fixture_split, FixtureProof},
+    fixtures::{self, Event, CHECKPOINT, CONTEXT},
+    settlement::{CanonicalChain, ChainPoint, SettlementIndex, ValidatedBlock},
 };
 use serde::{Deserialize, Serialize};
 
-use super::storage::{load, nonce, pack, write};
+use super::storage::{load, nonce, pack, read, unpack, write};
 use crate::backup::{sha3_256, XWingKem};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -186,18 +191,77 @@ pub(super) struct Profile {
     initial_note: Hash32,
     hops: Vec<Hop>,
     blocks: Vec<Block>,
+    #[serde(skip)]
+    pub fork: Option<ForkRoute>,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub(super) struct ForkRoute {
+    pub parent: u16,
+}
+
+impl ForkRoute {
+    const LEFT: [u16; 5] = [1, 3, 5, 7, 9];
+    const RIGHT: [u16; 8] = [2, 4, 6, 8, 10, 11, 12, 13];
+    const LAST: u16 = 13;
+
+    pub fn outputs(self) -> [u16; 2] {
+        [self.parent + 1, self.parent + 2]
+    }
+
+    fn successor(self, ordinal: u16) -> Option<u16> {
+        [Self::LEFT.as_slice(), Self::RIGHT.as_slice()]
+            .into_iter()
+            .flat_map(|branch| branch.windows(2))
+            .find_map(|edge| (self.parent + edge[0] == ordinal).then_some(self.parent + edge[1]))
+    }
 }
 
 impl Profile {
     pub fn load(dir: &Path) -> Result<Self, String> {
-        let value: Self = load(&dir.join("fixture.profile"))?;
-        if value.version != 1
-            || !(2..=65).contains(&value.hops.len())
-            || value.blocks.len() != value.hops.len()
-        {
-            return Err("unsupported fixture profile".into());
+        let bytes = read(&dir.join("fixture.profile"))?;
+        match bytes.first() {
+            Some(1) => {
+                let value: Self = unpack(&bytes)?;
+                if !(2..=65).contains(&value.hops.len()) || value.blocks.len() != value.hops.len() {
+                    return Err("invalid linear fixture profile".into());
+                }
+                Ok(value)
+            }
+            Some(2) => {
+                let (mut value, route): (Self, ForkRoute) = unpack(&bytes)?;
+                if !(1..=64).contains(&route.parent)
+                    || value.hops.len() != usize::from(route.parent + ForkRoute::LAST + 1)
+                    || value.blocks.len() + 1 != value.hops.len()
+                {
+                    return Err("invalid fork fixture profile".into());
+                }
+                value.fork = Some(route);
+                Ok(value)
+            }
+            _ => Err("unsupported fixture profile".into()),
         }
-        Ok(value)
+    }
+
+    pub fn next_payment(&self, ordinal: Option<u16>) -> Result<u16, String> {
+        let next = match (ordinal, self.fork) {
+            (None, _) => Some(0),
+            (Some(i), Some(route)) if i >= route.parent => route.successor(i),
+            (Some(i), _) => i.checked_add(1),
+        };
+        next.filter(|i| usize::from(*i) < self.hops.len())
+            .ok_or_else(|| "no approved one-output payment for this wallet".into())
+    }
+
+    pub fn split_outputs(&self, parent: u16) -> Result<[u16; 2], String> {
+        self.fork
+            .filter(|route| route.parent == parent)
+            .map(ForkRoute::outputs)
+            .ok_or_else(|| "no approved Split for this wallet".into())
+    }
+
+    pub fn output_slot(&self, ordinal: u16) -> u8 {
+        u8::from(self.fork.is_some_and(|route| ordinal == route.outputs()[1]))
     }
 
     pub fn genesis(&self) -> Genesis {
@@ -357,8 +421,276 @@ pub fn provision(root: &Path, layers: u16) -> Result<(), String> {
             initial_note: genesis.initial_note,
             hops,
             blocks,
+            fork: None,
         })?,
     )?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o400)).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn append_branch_event(
+    profile: &mut Profile,
+    chain: &mut SettlementIndex,
+    action: Action,
+    parent: NoteClaim,
+    input: &Opening,
+    outputs: &[Opening],
+) -> Result<Event, String> {
+    let body_height = chain.tip().height;
+    let parents = [parent];
+    let spent = [input.outpoint()];
+    let outputs: Vec<_> = outputs.iter().map(Opening::delivery).collect();
+    let transition = EventBody {
+        action,
+        body_height,
+        parents: &parents,
+        outputs: &outputs,
+        spent: &spent,
+    }
+    .digest(CONTEXT)
+    .map_err(|e| format!("{e:?}"))?;
+    if chain.has_spend_since_checkpoint(&spent[0]) {
+        return Err("branch fixture parent is already spent".into());
+    }
+    let txid = nonce()?;
+    let leaf = eval_hash_call(
+        &HashCall::MerkleLeaf {
+            asset_id: CONTEXT.asset,
+            tx_digest: transition,
+        },
+        monetary_hash,
+    );
+    let anchor = eval_hash_call(
+        &HashCall::Opret {
+            version: ANCHOR_VERSION,
+            merkle_root: leaf,
+        },
+        monetary_hash,
+    );
+    let block = Block {
+        height: body_height
+            .checked_add(1)
+            .ok_or("fixture height overflow")?,
+        id: nonce()?,
+        previous: profile.blocks.last().ok_or("missing fixture block")?.id,
+        effects: vec![Effect {
+            txid,
+            inputs: vec![(spent[0].txid, spent[0].vout, true)],
+            opret: Some(anchor),
+        }],
+    };
+    chain
+        .append(block.validated())
+        .map_err(|e| format!("{e:?}"))?;
+    profile.blocks.push(block);
+    let tip = chain.tip();
+    let point = ChainPoint {
+        height: parent.height,
+        prefix: parent.prefix,
+    };
+    let settlement = chain.witness(0, &[point]).map_err(|e| format!("{e:?}"))?;
+    let wire_slots = carrier_slots(&settlement.fact, &spent).map_err(|e| format!("{e:?}"))?;
+    let id = event_id(CONTEXT, txid, transition);
+    let claims = outputs
+        .iter()
+        .enumerate()
+        .map(|(i, output)| NoteClaim {
+            context: CONTEXT,
+            output: OutputId {
+                event_id: id,
+                output_index: i as u8,
+            },
+            commitment: output.note.commitment(monetary_hash),
+            prefix: tip.prefix,
+            height: tip.height,
+            tx_position: settlement.fact.tx_position,
+            event_rank: 0,
+        })
+        .collect();
+    Ok(Event {
+        label: "wallet-branch",
+        action,
+        body_height,
+        parents: parents.to_vec(),
+        inputs: vec![input.delivery()],
+        outputs,
+        spent: spent.to_vec(),
+        parent_points: vec![point],
+        tip,
+        projected: ProjectedEvent {
+            claims,
+            pair: None,
+            settlement,
+            wire_slots,
+            transition_digest: transition,
+        },
+    })
+}
+
+fn record_fork_output(
+    root: &Path,
+    profile: &mut Profile,
+    keys: &Keys,
+    event: &Event,
+    slot: usize,
+    verifier: &[u8],
+) -> Result<(), String> {
+    let ordinal = keys.ordinal.ok_or("missing branch ordinal")?;
+    if usize::from(ordinal) != profile.hops.len() {
+        return Err("branch fixture outputs are outside schedule order".into());
+    }
+    let dir = root.join(format!("w{ordinal:03}"));
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&dir)
+        .map_err(|e| e.to_string())?;
+    write(&dir.join("keys"), &pack(keys)?)?;
+    let file = root.join("public").join(format!("v{ordinal:03}"));
+    write(&file, verifier)?;
+    fs::set_permissions(file, fs::Permissions::from_mode(0o400)).map_err(|e| e.to_string())?;
+    profile.hops.push(Hop {
+        claim: event.projected.claims[slot]
+            .encode()
+            .map_err(|e| format!("{e:?}"))?
+            .to_vec(),
+        transition: event.projected.transition_digest,
+        txid: event.projected.settlement.fact.txid,
+        funding: keys.funding(),
+        inbox: XWingKem::keygen_from_seed(&keys.inbox),
+        verifier_digest: sha3_256(verifier),
+    });
+    Ok(())
+}
+
+/// Extend an existing credited prefix using its verified final backup.
+pub fn provision_fork(source: &Path, parent: u16, root: &Path) -> Result<(), String> {
+    if !(1..=64).contains(&parent) {
+        return Err("invalid fork parent ordinal".into());
+    }
+    let source_public = source.join("public");
+    let parent_name = format!("w{parent:03}");
+    let source_parent = source.join(&parent_name);
+    let height = CHECKPOINT.height + u32::from(parent) + 1;
+    let worker = super::Worker::open(&source_public, &source_parent, height)?;
+    let _lock = super::storage::locked(&source_parent)?;
+    let (input, proof, claim) = worker
+        .previous(true)?
+        .ok_or("missing verified fork parent")?;
+    if worker.ordinal()? != parent || input.amount != 100 {
+        return Err("unexpected fork parent identity or amount".into());
+    }
+    let verifier = worker.verifier(parent)?;
+    let mut profile = Profile::load(&source_public)?;
+    if profile.version != 1 || profile.hops.len() != usize::from(parent) + 1 {
+        return Err("fork source must end at the credited linear parent".into());
+    }
+    let mut chain = profile.chain(height)?;
+    let genesis = profile.genesis();
+    let create = |path: &Path| {
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(path)
+            .map_err(|e| e.to_string())
+    };
+    create(root)?;
+    create(&root.join("public"))?;
+    create(&root.join(&parent_name))?;
+    for name in ["keys", "backup"] {
+        write(
+            &root.join(&parent_name).join(name),
+            &read(&source_parent.join(name))?,
+        )?;
+    }
+    write(
+        &root.join("public").join(format!("v{parent:03}")),
+        &verifier,
+    )?;
+    let route = ForkRoute { parent };
+    let [left, right] = route.outputs();
+    let keys = [Keys::new(Some(left))?, Keys::new(Some(right))?];
+    let openings = [
+        Opening::new(60, keys[0].funding())?,
+        Opening::new(40, keys[1].funding())?,
+    ];
+    let split = append_branch_event(
+        &mut profile,
+        &mut chain,
+        Action::Split,
+        claim,
+        &input,
+        &openings,
+    )?;
+    let split_proofs = prove_fixture_split(&genesis, &split, (&verifier, &proof))?;
+    for slot in 0..2 {
+        record_fork_output(
+            root,
+            &mut profile,
+            &keys[slot],
+            &split,
+            slot,
+            &split_proofs[slot].verifier,
+        )?;
+    }
+    let invoice = openings
+        .iter()
+        .map(|opening| Invoice {
+            opening: opening.clone(),
+            txid: split.projected.settlement.fact.txid,
+        })
+        .collect::<Vec<_>>();
+    write(
+        &root.join(&parent_name).join("split.invoice"),
+        &pack(&invoice)?,
+    )?;
+    let mut tips: [(Opening, NoteClaim, FixtureProof); 2] = std::array::from_fn(|slot| {
+        (
+            openings[slot].clone(),
+            split.projected.claims[slot],
+            FixtureProof {
+                proof: split_proofs[slot].proof.clone(),
+                verifier: split_proofs[slot].verifier.clone(),
+            },
+        )
+    });
+    for offset in 3..=ForkRoute::LAST {
+        let branch = usize::from(!ForkRoute::LEFT.contains(&offset));
+        let (input, claim, proof) = &tips[branch];
+        let ordinal = parent + offset;
+        let key = Keys::new(Some(ordinal))?;
+        let opening = Opening::new(input.amount, key.funding())?;
+        let event = append_branch_event(
+            &mut profile,
+            &mut chain,
+            Action::Pay,
+            *claim,
+            input,
+            std::slice::from_ref(&opening),
+        )?;
+        let next = prove_fixture_event(&genesis, &event, Some((&proof.verifier, &proof.proof)))?;
+        record_fork_output(root, &mut profile, &key, &event, 0, &next.verifier)?;
+        let sender = if branch == 0 {
+            &ForkRoute::LEFT[..]
+        } else {
+            &ForkRoute::RIGHT[..]
+        };
+        let prior = sender
+            .windows(2)
+            .find(|edge| edge[1] == offset)
+            .ok_or("missing branch sender")?[0];
+        let invoice = Invoice {
+            opening: opening.clone(),
+            txid: event.projected.settlement.fact.txid,
+        };
+        write(
+            &root.join(format!("w{:03}", parent + prior)).join("invoice"),
+            &pack(&invoice)?,
+        )?;
+        tips[branch] = (opening, event.projected.claims[0], next);
+    }
+    profile.version = 2;
+    let path = root.join("public/fixture.profile");
+    write(&path, &pack(&(profile, route))?)?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o400)).map_err(|e| e.to_string())?;
+    println!("fork_parent={parent}");
     Ok(())
 }
