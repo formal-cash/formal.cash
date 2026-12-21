@@ -7,17 +7,21 @@ use p3_air::{symbolic::AirLayout, BaseAir};
 use p3_batch_stark::symbolic::get_log_num_quotient_chunks;
 use p3_circuit::Circuit;
 use p3_circuit_prover::{BatchStarkProof, CircuitVerifier};
-use p3_commit::PolynomialSpace;
+use p3_commit::{Pcs, PolynomialSpace};
 use p3_field::{BasedVectorSpace, PrimeField32};
+use p3_fri::FriParameters;
+use p3_koala_bear::default_koalabear_poseidon2_16;
 use p3_lookup::{check_multiplicity_height_bound, logup::LogUpGadget};
 use p3_recursion::{
     artifact::{ArtifactLimits, PortableArtifactExport},
-    generation::OpeningTranscript,
+    generation::{observe_opened_values, OpeningTranscript},
+    pcs::mmcs::replay_fri_query_layout,
 };
 use p3_uni_stark::StarkGenericConfig;
 
 use crate::in_circuit_recursion::{
-    FriBatchInputs, FriChallenge, FriPreprocessingPin, FriStarkConfig, FriVal,
+    FriBatchInputs, FriChallenge, FriChallengeMmcs, FriChallenger, FriP2Compress, FriP2Hash,
+    FriPcs, FriPreprocessingPin, FriStarkConfig, FriVal, FriValMmcs,
 };
 
 use super::constraint_export::audit_id;
@@ -27,6 +31,111 @@ fn id(verifier: &CircuitVerifier<FriStarkConfig>) -> Result<String, String> {
         .encode_verifier_artifact(ArtifactLimits::default())
         .map(|bytes| audit_id(&bytes))
         .map_err(|e| format!("audit opening verifier: {e:?}"))
+}
+
+/// Recheck the exact PCS argument before recording its public geometry.
+/// Query indices, evaluation values, and Merkle siblings stay in memory.
+fn query_geometry(
+    config: &FriStarkConfig,
+    proof: &BatchStarkProof<FriStarkConfig>,
+    opening: &OpeningTranscript<FriStarkConfig>,
+) -> Result<String, String> {
+    let mut challenger = opening.challenger.clone();
+    let claims: Vec<_> = opening
+        .commitments_with_opening_points
+        .iter()
+        .cloned()
+        .map(Into::into)
+        .collect();
+    let raw = &proof.proof.opening_proof;
+    <FriPcs as Pcs<FriChallenge, FriChallenger>>::verify(
+        config.pcs(),
+        claims.clone(),
+        raw,
+        &mut challenger,
+    )
+    .map_err(|err| format!("audit FRI PCS authentication: {err:?}"))?;
+
+    let mut challenger = opening.challenger.clone();
+    let descriptor = config.descriptor();
+    let tree = |cap_height| {
+        let perm = default_koalabear_poseidon2_16();
+        FriValMmcs::new(
+            FriP2Hash::new(perm.clone()),
+            FriP2Compress::new(perm),
+            cap_height,
+        )
+    };
+    let input_mmcs = tree(descriptor.input_cap_height() as usize);
+    let params = FriParameters {
+        max_log_arity: descriptor.max_log_arity() as usize,
+        log_blowup: descriptor.log_blowup() as usize,
+        log_final_poly_len: descriptor.log_final_poly_len() as usize,
+        num_queries: descriptor.num_queries() as usize,
+        batch_proof_of_work_bits: 0,
+        commit_proof_of_work_bits: descriptor.commit_pow_bits() as usize,
+        query_proof_of_work_bits: descriptor.query_pow_bits() as usize,
+        mmcs: FriChallengeMmcs::new(tree(descriptor.commit_cap_height() as usize)),
+    };
+    observe_opened_values::<FriStarkConfig>(
+        &mut challenger,
+        &opening.commitments_with_opening_points,
+        params.batch_proof_of_work_bits,
+    );
+    let layout = replay_fri_query_layout(&params, &input_mmcs, raw, &mut challenger, &claims)
+        .map_err(|err| format!("audit FRI query replay: {err:?}"))?;
+    let n = layout.indices.len();
+    let mut height = layout.log_global_max_height;
+    let mut geometry = format!(
+        "shape {n} {height} {} {} {}\n",
+        params.log_blowup, params.log_final_poly_len, params.max_log_arity
+    );
+    let mut consumed = 0;
+    for (round, &arity) in layout.log_arities.iter().enumerate() {
+        height -= arity;
+        consumed += arity;
+        let width = 1 << arity;
+        let groups = &layout.group_indices_by_round[round];
+        let rows = &layout.rows_by_round[round];
+        if groups.len() != n
+            || rows.len() != n
+            || groups
+                .iter()
+                .zip(&layout.indices)
+                .any(|(&group, &query)| group != query >> consumed)
+            || rows
+                .iter()
+                .any(|row_group| row_group.len() != 1 || row_group[0].len() != width)
+        {
+            return Err(format!(
+                "authenticated FRI geometry differs at round {round}"
+            ));
+        }
+        writeln!(geometry, "round {round} {arity} {height} {width} {n}").unwrap();
+    }
+    Ok(geometry)
+}
+
+pub(super) fn capture_outer_queries(
+    directory: &Path,
+    proof_bytes: &[u8],
+    verifier: &CircuitVerifier<FriStarkConfig>,
+    proof: &BatchStarkProof<FriStarkConfig>,
+    claim: &[FriVal],
+) -> Result<(), String> {
+    let opening = p3_recursion::backend::transcript::replay_trusted_batch_layer_transcript::<_, 4>(
+        verifier, proof, claim,
+    )
+    .map_err(|err| err.to_string())?;
+    let verifier_id = id(verifier)?;
+    let digest = audit_id(proof_bytes);
+    let geometry = query_geometry(verifier.config(), proof, &opening)?;
+    fs::create_dir_all(directory).map_err(|err| err.to_string())?;
+    fs::write(
+        directory.join(format!("outer-{verifier_id}.queries")),
+        format!("outer-queries-v1 {verifier_id} {digest}\n{geometry}"),
+    )
+    .map_err(|err| err.to_string())
 }
 
 pub(super) fn capture(
@@ -42,6 +151,16 @@ pub(super) fn capture(
     };
     let parent_id = id(parent)?;
     let child_id = id(child)?;
+    if let Some(query_dir) = std::env::var_os("FC_PCD_FRI_QUERY_EXPORT") {
+        let directory = Path::new(&query_dir);
+        let geometry = query_geometry(child.config(), proof, opening)?;
+        fs::create_dir_all(directory).map_err(|err| err.to_string())?;
+        fs::write(
+            directory.join(format!("child-{parent_id}-{slot}.queries")),
+            format!("child-queries-v1 {parent_id} {slot} {child_id}\n{geometry}"),
+        )
+        .map_err(|err| err.to_string())?;
+    }
     let preprocessed = child
         .common_data()
         .preprocessed

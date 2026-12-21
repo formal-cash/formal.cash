@@ -344,6 +344,38 @@ def opening_catalog(directory, bindings, edges):
             yield f"{path.name} {sha3(path.read_bytes())}"
 
 
+def query_catalog(directory, outputs, edges):
+    reports = {path.stem: path for path in directory.glob("*.queries")}
+    expected = {f"outer-{artifact}": ["outer-queries-v1", artifact] for artifact in outputs.values()}
+    expected.update({
+        f"child-{parent}-{slot}": ["child-queries-v1", parent, str(slot), child]
+        for parent, children in edges.items() for slot, child in enumerate(children)
+    })
+    require(reports.keys() == expected.keys(), "missing or unexpected FRI query report")
+    for name, prefix in sorted(expected.items()):
+        path = reports[name]
+        header, *_ = path.read_text().splitlines()
+        fields = header.split()
+        if prefix[0] == "outer-queries-v1":
+            require(len(fields) == 3 and fields[:2] == prefix and IDENTITY.fullmatch(fields[2]),
+                    f"accepted outer proof identity differs: {name}")
+        else:
+            require(fields == prefix, f"authenticated child query route differs: {name}")
+        yield f"{path.name} {sha3(path.read_bytes())}"
+
+
+def trace_commitment_catalog(directory, outputs):
+    reports = {path.stem: path for path in directory.glob("trace-*.commitment")}
+    require(reports.keys() == {f"trace-{artifact}" for artifact in outputs.values()},
+            "missing or unexpected main trace commitment report")
+    for ordinal, artifact in sorted(outputs.items()):
+        path = reports[f"trace-{artifact}"]
+        fields = path.read_text().split()
+        require(len(fields) == 4 and fields[:3] == ["main-trace-v1", str(ordinal), artifact]
+                and IDENTITY.fullmatch(fields[3]), f"main trace identity differs at output {ordinal}")
+        yield f"{ordinal} {artifact} {fields[3]} {sha3(path.read_bytes())}"
+
+
 def lookup_count_catalog(directory, bindings):
     reports = {path.stem: path for path in directory.glob("*.lookup-counts")}
     require(reports.keys() == bindings.keys(), "missing or unexpected lookup count report")
@@ -446,6 +478,10 @@ def main():
                         help="destination for checked child preprocessing wiring")
     parser.add_argument("--lookup-counts", type=Path,
                         help="destination for checked counts from committed preprocessing")
+    parser.add_argument("--query-pins", type=Path,
+                        help="destination for authenticated query report identities")
+    parser.add_argument("--trace-pins", type=Path,
+                        help="destination for matched archived and recompiled trace commitments")
     args = parser.parse_args()
     if (args.air is None) != (args.air_index is None):
         parser.error("--air and --air-index must be supplied together")
@@ -468,6 +504,10 @@ def main():
             airs, index = air_catalog(args.audit / "export", bindings)
         if args.openings:
             opening_pins = list(opening_catalog(args.audit / "export", bindings, edges))
+        if args.trace_pins:
+            trace_pins = list(trace_commitment_catalog(args.audit / "queries", outputs))
+        if args.query_pins:
+            query_pins = list(query_catalog(args.audit / "queries", outputs, edges))
         if args.lookup_counts:
             lookup_counts = list(lookup_count_catalog(args.audit / "export", bindings))
         if args.preprocessing_links:
@@ -486,6 +526,12 @@ def main():
         print(f"[pcd-fri] {len(opening_pins)} child opening layout and route records pinned")
     if args.preprocessing_links:
         args.preprocessing_links.write_text("\n".join(prep_links) + "\n")
+    if args.trace_pins:
+        args.trace_pins.write_text("\n".join(trace_pins) + "\n")
+        print(f"[pcd-fri] {len(trace_pins)} matched archived and recompiled trace commitments pinned")
+    if args.query_pins:
+        args.query_pins.write_text("\n".join(query_pins) + "\n")
+        print(f"[pcd-fri] {len(query_pins)} authenticated query reports pinned")
     if args.lookup_counts:
         args.lookup_counts.write_text("\n".join(lookup_counts) + "\n")
         maximum = max(int(row.split()[2]) for row in lookup_counts)

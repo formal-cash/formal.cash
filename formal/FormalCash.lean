@@ -10,6 +10,7 @@ import FormalCash.PCD.AuthenticatedReplay
 import FormalCash.PCD.Backend.Fri
 import FormalCash.PCD.Backend.FriRecursive
 import FormalCash.PCD.Backend.FriMmcs
+import FormalCash.PCD.Backend.FriQueryGeometry
 import FormalCash.PCD.Backend.FriPreprocessing
 import FormalCash.PCD.Backend.FriSettlementWitness
 import FormalCash.PCD.Backend.FriFold

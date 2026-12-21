@@ -607,7 +607,40 @@ pub fn verify_fixture_proof(
     proof: &[u8],
     claim: &NoteClaim,
 ) -> Result<(), String> {
-    open_fixture_proof(verifier, proof, claim).map(|_| ())
+    let (authority, verified) = open_fixture_proof(verifier, proof, claim)?;
+    if let Some(directory) = std::env::var_os("FC_PCD_FRI_QUERY_EXPORT") {
+        let TrustedPreparedInput::BatchStark { proof: decoded, statement } = verified.as_input() else {
+            return Err("expected verified FRI batch for query audit".into());
+        };
+        super::opening_export::capture_outer_queries(
+            std::path::Path::new(&directory), proof, authority.verifier(), decoded, statement,
+        )?;
+    }
+    Ok(())
+}
+
+/// Compare the authenticated main trace commitments of an archived proof
+/// and a recompiled proof for the same trusted verifier and claim.
+pub fn audit_fixture_trace_commitment(
+    verifier: &[u8],
+    archived: &[u8],
+    recompiled: &[u8],
+    claim: &NoteClaim,
+) -> Result<String, String> {
+    let (_, archived) = open_fixture_proof(verifier, archived, claim)?;
+    let (_, recompiled) = open_fixture_proof(verifier, recompiled, claim)?;
+    let (TrustedPreparedInput::BatchStark { proof: archived, .. },
+        TrustedPreparedInput::BatchStark { proof: recompiled, .. }) =
+        (archived.as_input(), recompiled.as_input())
+    else {
+        return Err("expected verified FRI batches for trace audit".into());
+    };
+    let cap = &archived.proof.commitments.main;
+    if cap != &recompiled.proof.commitments.main {
+        return Err("accepted archived main trace differs from the regenerated trace".into());
+    }
+    let bytes = postcard::to_allocvec(cap).map_err(|err| err.to_string())?;
+    Ok(super::constraint_export::audit_id(&bytes))
 }
 
 /// Prove a wallet fixture Split once and return its two spendable projections.

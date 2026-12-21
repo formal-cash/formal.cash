@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fc_boundary::{pcd::PairClaim, ZcashOutpoint};
-use fc_pcd::pcd::backend::fri::{prove_fixture_merge, prove_fixture_split, FixtureProof};
+use fc_pcd::pcd::backend::fri::{
+    audit_fixture_trace_commitment, prove_fixture_merge, prove_fixture_split, FixtureProof,
+};
 use fc_pcd::pcd::fixtures::CHECKPOINT;
 
 use super::*;
@@ -166,6 +168,15 @@ fn recompile(
                 "recompiled artifact differs from archived wallet {}",
                 output.ordinal
             ));
+        }
+        if let Some(directory) = std::env::var_os("FC_PCD_FRI_QUERY_EXPORT") {
+            let commitment = audit_fixture_trace_commitment(
+                &pinned.verifier, &pinned.proof, &compiled.proof, &output.claim,
+            ).map_err(|err| format!("output {} trace audit: {err}", output.ordinal))?;
+            let artifact = fc_boundary::encode_hex(&sha3_256(&pinned.verifier));
+            let path = Path::new(&directory).join(format!("trace-{artifact}.commitment"));
+            let text = format!("main-trace-v1 {} {artifact} {commitment}\n", output.ordinal);
+            std::fs::write(path, text).map_err(|err| err.to_string())?;
         }
         println!(
             "relation_output={} artifact={}",

@@ -170,3 +170,7 @@ import FormalCash
 #print axioms FormalCash.PCD.FriLogUpRows.clearing_matches_lookup_numerator
 #print axioms FormalCash.PCD.FriLookupBounds.expanded_writers_agree
 #print axioms FormalCash.PCD.FriLookupBounds.exact_trace_bus_recovers_witness
+#print axioms FormalCash.PCD.FriQueryGeometry.checked_rounds_route
+#print axioms FormalCash.PCD.FriQueryGeometry.route_uses_exact_bits
+#print axioms FormalCash.PCD.FriQueryGeometry.query_splits_into_group_and_slot
+#print axioms FormalCash.PCD.FriQueryGeometry.verified_route_bounds_terminal_group

@@ -19,18 +19,18 @@ The clean run and replay are recorded under `target/pcd-runs/revision4-qualifica
 | Check | Verified scope |
 |---|---|
 | Shared Lean audit | Local checks on the two histories and authenticated settlement imply compatible replay under the common canonical-prefix, carrier-resolution, and asset-binding premises. Zcash unique spending rules out conflicting consumers. Agreeing canonical positions decode to the same record. Lean also checked contiguous coverage and 77 unique events for the unequal pre-Merge fixture. |
-| Rust artifact replay | Reverified 80 archived proofs and recompiled all 79 events. All 80 output verifier artifacts still match the approved archived bytes. The catalog of 159 compiled relations and 80 ordered two-child verifier nodes is byte-identical to the previous audit. |
+| Rust artifact replay | Reverified 80 archived proofs and recompiled all 79 events. All 80 output verifier artifacts still match the approved archived bytes. Each regenerated proof has the same main trace commitment as the corresponding accepted archived proof under that verifier and statement. The catalog of 159 compiled relations and 80 ordered two-child verifier nodes is byte-identical to the previous audit. |
 | FRI statement and link audit | The compiled Statement sink uses the selected output slice in each of 79 continuations. The Pair sink uses the left and right child statements in order. Lean checked 7,120 parent-word links against the exported ALU rows and rejected altered witness connections and topology identities. |
 | Deployed AIR audit | Matched the Statement equations and WitnessChecks calls for widths 89, 178 and 267, and the baseline ALU Add and BoolCheck equations. Matched all 148 Poseidon2 round equations and 42 tagged sponge and Merkle chaining equations, the five Recompose bus tuples, and the fraction, accumulator and terminal equations for all nine symbolic AIR programs. The checker rejected five changes to these equation and tuple projections. |
 | Quotient refinement | The optimized recursive quotient chunk weights match native interpolation under the denominator inverse equations. An identity between the formal batching coefficients and the trace-domain vanishing polynomial gives the base and extension AIR equations on each extracted row. |
-| Child FRI openings | Checked 160 ordered recursive child calls and all 4,160 matrix requests against the child artifact, symbolic AIR geometry, and native opening transcript. The Rust replay checked the role of each commitment and the local and next opening points. Lean checked the 1,280 compiled preprocessing pins against the approved binary Merkle caps. The previous opening audit rejected altered matrix widths, circuit pins, and serialized caps. Lean proves that the binary and arity-four folds, including their roll-ins, match native interpolation on the rows identified by the MMCS cap under the compared hash-binding and domain premises. |
+| Child FRI openings | Checked 160 ordered recursive child calls and all 4,160 matrix requests against the child artifact, symbolic AIR geometry, and native opening transcript. The Rust replay checked the role of each commitment and the local and next opening points. Lean checked the 1,280 compiled preprocessing pins against the approved binary Merkle caps. The previous opening audit rejected altered matrix widths, circuit pins, and serialized caps. The query audit rechecks the native PCS argument for the accepted archived outputs and for the separate child proofs used in recompilation. Lean checked 320 outer queries across 2,872 fold rows and 640 child queries across 5,448 fold rows against the compiled table heights, including where shorter domains join. Its route theorems give the queried group and slot and the total shift to the terminal group. |
 | Lookup refinement | The audit evaluated every WitnessChecks multiplicity on the committed preprocessing matrices for all 159 compiled relations. The maximum expanded count on either side was 142,614, below the KoalaBear field characteristic. The Plonky3 debugger reported per-tuple field balance on the regenerated traces. Lean checks that the centered counts represent their field words and that the integer totals bound each tuple. Lean derives the rational sum from the one-term and two-term fraction equations and the terminal checks. Clearing the denominators gives the same numerator used by the exact balance theorem. With its polynomial identity, key separation and unique active writer addresses, the bounded counts identify one witness value at each connected wire. |
 | Monetary and settlement witnesses | Lean proves that authenticated history and event paths identify the indexed fact, under binding for the compared calls. The selected slots imply carrier consumption for Pay and Split, for both Merge slot orders, and for Mint’s registered authority outpoint. The checked carrier and amount rows now derive input distinctness, action arity, and input count. With the confirmed transaction and matching typed hash calls, the singleton asset-map equality constructs the model authorization witness from the OP_RETURN in the authenticated fact. The settlement theorem combines it with the checked monetary rows and the remaining canonical ledger links. |
-| Independent checker and runtime tests | Replayed 6,879 declarations with all 155 registered theorems present. Reverified all 80 archived output verifiers byte for byte and matched the 79-event Rust and Lean replays. The 31 Rust library tests and the encrypted wallet round-trip passed. |
+| Independent checker and runtime tests | Replayed 6,905 declarations with all 159 registered theorems present. Reverified all 80 archived output verifiers byte for byte and matched the 79-event Rust and Lean replays. The 31 Rust library tests and the encrypted wallet round-trip passed. |
 
-The regenerated verifier, compiled-link, symbolic AIR, opening, and preprocessing records match the preceding audit byte for byte. The candidate manifest pins the replay, the committed lookup count catalog, the test logs, and the new Lean certificate. The shared Lean audit and Rust regression tests ran against an isolated snapshot of the staged source. The original workload archive remains the reference for wallet timing and RSS.
+The regenerated verifier, compiled-link, symbolic AIR, opening, and preprocessing records match the preceding audit byte for byte. The candidate manifest pins the replay, authenticated query geometry, main trace commitments, lookup counts, test logs, and Lean certificate. The shared Lean audit and Rust regression tests ran against an isolated snapshot of the staged source. The original workload archive remains the reference for wallet timing and RSS.
 
-The formal freeze for PR 7 remains pending. The missing verifier theorem must recover authenticated child openings and the compiled trace from arbitrary accepted outer proof bytes. The lookup bridge must connect that trace to the checked preprocessing and derive the cleared polynomial identity, key separation, and unique active writer addresses. The monetary bridge must derive the asset-map equality, checked carrier and amount rows, canonical ledger links, and authenticated settlement paths from the same trace. [Candidate manifest](../fixtures/pcd/v1/qualification-candidate.json) · [Artifact catalog](../fixtures/pcd/v1/qualification-fri-bindings.txt) · [Revision 4 acceptance plan](../docs-private/recursive-pcd-1000-transfers.md)
+The formal freeze for PR 7 remains pending. The missing verifier theorem must recover the nested child proofs and a satisfying compiled trace from arbitrary accepted outer proof bytes. The archive supplies its child proofs and recompiled witness through the qualification replay. The lookup bridge must connect that trace to the checked preprocessing and derive the cleared polynomial identity, key separation, and unique active writer addresses. The monetary bridge must derive the asset-map equality, checked carrier and amount rows, canonical ledger links, and authenticated settlement paths from the same trace. [Candidate manifest](../fixtures/pcd/v1/qualification-candidate.json) · [Artifact catalog](../fixtures/pcd/v1/qualification-fri-bindings.txt) · [Revision 4 acceptance plan](../docs-private/recursive-pcd-1000-transfers.md)
 
 ## Reproduce
 
@@ -49,16 +49,18 @@ To audit the pinned archive and regenerate the catalog:
 
 ```sh
 run="$PWD/target/pcd-runs/revision4-qualification/run-a"
-audit="$PWD/target/pcd-runs/revision4-qualification/fri-quotient-authorization-audit"
+audit="$PWD/target/pcd-runs/revision4-qualification/fri-main-trace-audit"
 mkdir -p "$audit"
 python3 scripts/dev.py audit-lean > "$audit/lean-audit.txt" 2>&1
 cp target/formal_cash_cert.export "$audit/lean-certificate.export"
-FC_FRI_DEBUG_LOOKUPS=1 FC_PCD_FRI_RELATION_EXPORT="$audit/export" RAYON_NUM_THREADS=4 \
+FC_FRI_DEBUG_LOOKUPS=1 FC_PCD_FRI_RELATION_EXPORT="$audit/export" \
+  FC_PCD_FRI_QUERY_EXPORT="$audit/queries" RAYON_NUM_THREADS=4 \
   "$worker" audit-qualification "$run" > "$audit/runtime-replay.txt" 2> "$audit/runtime-diagnostics.txt"
 python3 scripts/pcd_fri_bindings.py "$run" "$audit" "$audit/catalog.txt" \
   --links "$audit/links.txt" --air "$audit/air-catalog.txt" --air-index "$audit/air-index.txt" \
   --openings "$audit/opening-pins.txt" --preprocessing-links "$audit/lean-preprocessing-input.txt" \
-  --lookup-counts "$audit/lookup-counts.txt"
+  --lookup-counts "$audit/lookup-counts.txt" --query-pins "$audit/query-pins.txt" \
+  --trace-pins "$audit/trace-pins.txt"
 (cd formal && lake --quiet exe pcd_qualification_replay "$audit/runtime-replay.txt") \
   > "$audit/lean-workload-replay.txt"
 (cd formal && lake --quiet exe pcd_fri_bindings \
@@ -70,7 +72,7 @@ python3 scripts/pcd_fri_bindings.py "$run" "$audit" "$audit/catalog.txt" \
 (cd formal && lake --quiet exe pcd_fri_statement "$audit/export" "$audit/air-index.txt") \
   > "$audit/lean-symbolic-rows.txt"
 (cd formal && lake --quiet exe pcd_fri_openings \
-  ../fixtures/pcd/v1/qualification-fri-bindings.txt "$audit/export") \
+  ../fixtures/pcd/v1/qualification-fri-bindings.txt "$audit/export" "$audit/queries") \
   > "$audit/lean-openings.txt"
 (cd formal && lake --quiet exe pcd_fri_preprocessing \
   ../fixtures/pcd/v1/qualification-fri-bindings.txt "$audit/export" "$audit/lean-preprocessing-input.txt") \

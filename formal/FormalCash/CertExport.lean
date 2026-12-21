@@ -534,6 +534,10 @@ def pcdFriTargets : List Name :=
   , `FormalCash.PCD.FriLogUpRows.clearing_matches_lookup_numerator
   , `FormalCash.PCD.FriLookupBounds.expanded_writers_agree
   , `FormalCash.PCD.FriLookupBounds.exact_trace_bus_recovers_witness
+  , `FormalCash.PCD.FriQueryGeometry.checked_rounds_route
+  , `FormalCash.PCD.FriQueryGeometry.route_uses_exact_bits
+  , `FormalCash.PCD.FriQueryGeometry.query_splits_into_group_and_slot
+  , `FormalCash.PCD.FriQueryGeometry.verified_route_bounds_terminal_group
   ]
 
 /-- All audited `FormalCash` headline theorems exported for `nanoda_lib`. -/
