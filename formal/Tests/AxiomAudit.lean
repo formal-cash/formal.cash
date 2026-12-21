@@ -221,3 +221,11 @@ import FormalCash
 #print axioms FormalCash.PCD.FriPayImport.decoded_batch_has_wire_budget
 #print axioms FormalCash.PCD.FriLookupBudget.total_le_committed_budget
 #print axioms FormalCash.PCD.FriLookupBudget.committed_budgets_bound_trace
+#print axioms FormalCash.PCD.FriBatchStages.verified_batch_exposes_checks
+#print axioms FormalCash.PCD.FriBatchStages.admitted_pay_exposes_checks
+#print axioms FormalCash.PCD.FriBatchStages.checked_pay_implies_native_acceptance
+#print axioms FormalCash.PCD.FriPrunedPath.projected_path_matches_frontier
+#print axioms FormalCash.PCD.FriPrunedPath.verified_frontier_projects_single_path
+#print axioms FormalCash.PCD.FriAdmission.accepted_bytes_supply_trace_handoff
+#print axioms FormalCash.PCD.FriPayQualification.facts_to_settled_pay
+#print axioms FormalCash.PCD.FriPayQualification.admitted_pay_has_settled_trace

@@ -38,7 +38,7 @@
     "merge/fixture/public/fixture.profile": "dfd9fd4d4ffefe4144d06074b7a997befc182253c523f11c4d6a8662a8b93712"
   },
   "open_audit_gates": [
-    "Prove correspondence between the pinned Rust typed import and Lean Pay parser, including host allocation and verifier-dependent reconstruction. Instantiate the native PCS, batch STARK, and LogUp premises of FriAdmission.Protocol.",
+    "Prove that pinned Rust typed import and native batch-verifier phases refine the Lean semantic decoder and staged verifier. Supply the deployed ProofSystemAssumptions for MMCS, FRI PCS, quotient and LogUp.",
     "Justify the compiled recursive wrapper readout and native child bridge, including the ordered Pair case, from the committed outer trace and approved layouts.",
     "Justify the compiled monetary leaf readout from the same trace and canonical index. This supplies the exact amount, carrier, asset-map, output metadata, and settlement path premises of the conditional settlement theorem."
   ],
@@ -579,6 +579,31 @@
       "runtime-replay.txt": "6d1b6f780e4fe73d955cff3bb072279d86c6d49187c14035b90b1d029b82b6e5",
       "runtime-diagnostics.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "lean-workload-replay.txt": "47cc31fda332393619fc83fea8b6d5edc48deeffd8f611df0ff2740571c6bb9a",
+      "lookup-counts.txt": "75a56db8989b41860de9d85417cd4670ea48eedded6605f4427ec0759ab389c1",
+      "query-pins.txt": "a44ca27eb005675c3b5c146455d521b351bac9f149b4fb57b95c1ae9e40b7df2",
+      "trace-pins.txt": "f94899c4eb98fba47dd4893670f3b0ae375ca6a2499d7243f1bb649752dedc46",
+      "admission-pins.txt": "14233c953ea397dbf6ac5c36c8be6f65b960da11ec0d328898795a5d6deda53e",
+      "lean-openings.txt": "f052bb1b2ba2ee20488561259c4097fed7650931457220d1816e161818f80b0b",
+      "lean-preprocessing.txt": "6bb1f8cc09db7df9838f8a9003a64e0de185c66a7ba8cb7023ecdccf8b4b5531"
+    }
+  },
+  "pay_structural_audit": {
+    "status": "conditional Pay theorem checked, deployed correspondence open",
+    "archive": "target/pcd-runs/revision4-qualification/fri-pay-structural-audit",
+    "runtime_evidence_from": "target/pcd-runs/revision4-qualification/fri-pay-count-audit",
+    "checked_pay_word_links": 89,
+    "verified_outputs": 80,
+    "replayed_events": 79,
+    "lean_headline_theorems": 214,
+    "independent_kernel_declarations": 7486,
+    "sha256": {
+      "lean-pay-wiring.txt": "bb0ac5beb158fefd4f8f1f4b96e3dde96196e570a4d6a991f22cdc8569d00898",
+      "lean-audit.txt": "1e48a5fbf4e8c39fe59f5ee5eecde1f1c44c0f1b01ed48a06c63e835f8ed5b3c",
+      "lean-certificate.export": "94e8a777b6331dddf7f5b6dbe4159a56e9d12b0bd99b9d9754b56b835eb22d7b",
+      "runtime-replay.txt": "6d1b6f780e4fe73d955cff3bb072279d86c6d49187c14035b90b1d029b82b6e5",
+      "lean-workload-replay.txt": "47cc31fda332393619fc83fea8b6d5edc48deeffd8f611df0ff2740571c6bb9a",
+      "catalog.txt": "3227e5588896ed4bbaa519f683597f70a25ef4efb975dddb5c2a1accdfd65efe",
+      "links.txt": "107a6b66ed5c5dbd58fed1c0b80e50a6ef0a63b3a0328d7cfa15ac8c0a21b89e",
       "lookup-counts.txt": "75a56db8989b41860de9d85417cd4670ea48eedded6605f4427ec0759ab389c1",
       "query-pins.txt": "a44ca27eb005675c3b5c146455d521b351bac9f149b4fb57b95c1ae9e40b7df2",
       "trace-pins.txt": "f94899c4eb98fba47dd4893670f3b0ae375ca6a2499d7243f1bb649752dedc46",

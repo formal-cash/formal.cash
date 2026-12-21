@@ -71,14 +71,11 @@ private def fixed (n : Nat) (decode : List UInt8 → Option α) : Parser α wher
 private def charge (scalars entries : Nat) : Parser Unit where
   read input :=
     let usage : Usage := ⟨input.usage.scalarElements + scalars, input.usage.containerEntries + entries⟩
-    if usage.within then some ((), { input with usage := usage }) else none
+    some ((), { input with usage := usage })
   consumes := by
     intro input value rest read
-    dsimp only at read
-    split at read
-    · cases read
-      exact ⟨[], rfl⟩
-    · contradiction
+    cases read
+    exact ⟨[], rfl⟩
 
 private def requireRemaining (size : Nat) : Parser Unit where
   read input :=
@@ -196,8 +193,8 @@ structure BatchBody where
   deriving BEq, Repr
 
 /-- Field and container order from the pinned native batch, FRI and Merkle
-    readers, including minimum-byte, scalar, and container admission checks.
-    Host allocation and verifier-side conversion costs remain external. -/
+    readers, including minimum remaining bytes per vector. The reader
+    records resource charges independently of semantic acceptance. -/
 def batchBody : Parser BatchBody := do
   let main ← cap
   let permutation ← optional cap
@@ -218,8 +215,9 @@ def decodeBatchBodyWithUsage (bytes : List UInt8) : Option (BatchBody × Usage) 
   let (body, rest) ← batchBody.read ⟨bytes, payStatementUsage⟩
   if rest.remaining.isEmpty && rest.usage.within then some (body, rest.usage) else none
 
-def decodeBatchBody (bytes : List UInt8) : Option BatchBody :=
-  (decodeBatchBodyWithUsage bytes).map Prod.fst
+def decodeBatchBody (bytes : List UInt8) : Option BatchBody := do
+  let (body, rest) ← batchBody.read ⟨bytes, payStatementUsage⟩
+  if rest.remaining.isEmpty then some body else none
 
 theorem batch_read_checks_wire_budget {bytes : List UInt8} {batch : BatchBody} {usage : Usage}
     (decoded : decodeBatchBodyWithUsage bytes = some (batch, usage)) :
@@ -238,18 +236,14 @@ theorem batch_read_checks_wire_budget {bytes : List UInt8} {batch : BatchBody} {
       obtain ⟨bounds, rfl, rfl⟩ := decoded
       exact ⟨bounds.1, bounds.2, rfl⟩
 
-theorem decoded_batch_has_wire_budget {bytes : List UInt8} {batch : BatchBody}
-    (decoded : decodeBatchBody bytes = some batch) :
-    ∃ usage, usage.scalarElements ≤ 2 ^ 24 ∧ usage.containerEntries ≤ 2 ^ 20 ∧
-      batchBody.read ⟨bytes, payStatementUsage⟩ = some (batch, ⟨[], usage⟩) := by
-  unfold decodeBatchBody at decoded
-  cases parsed : decodeBatchBodyWithUsage bytes with
-  | none => simp [parsed] at decoded
-  | some result =>
-    obtain ⟨value, usage⟩ := result
-    simp [parsed] at decoded
-    subst value
-    exact ⟨usage, batch_read_checks_wire_budget parsed⟩
+/-- Resource admission refines the semantic body decoder. The checked
+    Pay statement theorem only uses the semantic result. -/
+theorem decoded_batch_has_wire_budget {bytes : List UInt8} {batch : BatchBody} {usage : Usage}
+    (decoded : decodeBatchBodyWithUsage bytes = some (batch, usage)) :
+    decodeBatchBody bytes = some batch ∧
+      usage.scalarElements ≤ 2 ^ 24 ∧ usage.containerEntries ≤ 2 ^ 20 := by
+  obtain ⟨scalars, entries, body⟩ := batch_read_checks_wire_budget decoded
+  exact ⟨by simp [decodeBatchBody, body], scalars, entries⟩
 
 def decodePay (bytes : List UInt8) : Option (List UInt32 × BatchBody) := do
   let body ← openFrame 2 proofLimit bytes
@@ -261,8 +255,7 @@ theorem parsed_pay_consumes_body {bytes : List UInt8} {words : List UInt32} {bat
     (decoded : decodePay bytes = some (words, batch)) :
     words.length = 89 ∧ ∃ payload,
       bytes = expectedProofPrefix bytes.length words ++ payload ∧
-        ∃ usage, usage.scalarElements ≤ 2 ^ 24 ∧ usage.containerEntries ≤ 2 ^ 20 ∧
-          batchBody.read ⟨payload, payStatementUsage⟩ = some (batch, ⟨[], usage⟩) := by
+        ∃ usage, batchBody.read ⟨payload, payStatementUsage⟩ = some (batch, ⟨[], usage⟩) := by
   unfold decodePay at decoded
   cases frame : openFrame 2 proofLimit bytes with
   | none => simp [frame] at decoded
@@ -278,9 +271,20 @@ theorem parsed_pay_consumes_body {bytes : List UInt8} {words : List UInt32} {bat
         have width := (read_proof_prefix_binds_statement prefixRead).1
         have sized : readProofPrefix read.words.length opened = some read := by
           simpa only [width] using prefixRead
-        exact ⟨width, read.remainder,
-          admitted_proof_contains_expected_statement frame sized rfl,
-          decoded_batch_has_wire_budget batchRead⟩
+        refine ⟨width, read.remainder,
+          admitted_proof_contains_expected_statement frame sized rfl, ?_⟩
+        unfold decodeBatchBody at batchRead
+        cases parsed : batchBody.read ⟨read.remainder, payStatementUsage⟩ with
+        | none => simp [parsed] at batchRead
+        | some result =>
+          obtain ⟨body, cursor⟩ := result
+          obtain ⟨remaining, usage⟩ := cursor
+          cases remaining with
+          | cons head tail => simp [parsed] at batchRead
+          | nil =>
+            simp [parsed] at batchRead
+            subst body
+            exact ⟨usage, rfl⟩
 
 /-- Verified admission shares the structural batch decoder with the
     standalone wire reader. Its callback interprets the typed body under

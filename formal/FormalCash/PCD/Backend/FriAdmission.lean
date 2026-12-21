@@ -183,21 +183,16 @@ structure Trace (F : Type) [Lean.Grind.CommRing F] where
   tables : List (Table F)
   terms : List (Term WitnessTuple)
 
-/-- The extraction interface is conditional on the native PCS and batch
-    STARK. It applies to the same trace for all checks, and separates
-    polynomial recovery and compiled geometry from quotient and lookup
-    identities. The proof propositions are external verification premises. -/
-structure ProtocolCore {Proof F : Type} [Lean.Grind.CommRing F]
-    (native : NativeInput Proof) where
-  shape : ArtifactPin → List TableShape
-  programs : ArtifactPin → List (List (Expr F) × List (Expr F))
-  commitsTrace : ArtifactPin → List UInt32 → Proof → Trace F → Prop
+/-- Cryptographic handoff for one native verifier and one trace
+    commitment relation. These premises require the deployed PCS,
+    quotient and LogUp soundness arguments. The verifier's deterministic
+    stage checks alone supply none of these premises. -/
+structure ProofSystemAssumptions {Proof F : Type} [Lean.Grind.CommRing F]
+    (native : NativeInput Proof)
+    (commitsTrace : ArtifactPin → List UInt32 → Proof → Trace F → Prop) where
   pcsSound : ∀ pin words proof, native.metadata pin words proof = true →
     native.pcs pin words proof = true →
     ∃ trace, commitsTrace pin words proof trace
-  verifierBinding : ∀ pin words proof trace, commitsTrace pin words proof trace →
-    trace.tables.map Table.shape = shape pin ∧
-      trace.tables.map (fun table => (table.base, table.extension)) = programs pin
   batchSound : ∀ pin words proof trace, commitsTrace pin words proof trace →
     native.batch pin words proof = true →
     ∀ table ∈ trace.tables, table.QuotientIdentity
@@ -209,6 +204,19 @@ structure ProtocolCore {Proof F : Type} [Lean.Grind.CommRing F]
       (∀ label, label ∈ expand false trace.terms ∨ label ∈ expand true trace.terms → label ∈ labels) ∧
       (labels.map key).Nodup ∧ (∀ x, FriLookupPolynomial.numerator x
         (FriLookupPolynomial.groupedRows embed key (expand false trace.terms) (expand true trace.terms) labels) = 0)
+
+/-- Static verifier binding and the proof-system handoff use the same
+    trace commitment relation. -/
+structure ProtocolCore {Proof F : Type} [Lean.Grind.CommRing F]
+    (native : NativeInput Proof) where
+  shape : ArtifactPin → List TableShape
+  programs : ArtifactPin → List (List (Expr F) × List (Expr F))
+  commitsTrace : ArtifactPin → List UInt32 → Proof → Trace F → Prop
+  verifierBinding : ∀ pin words proof trace, commitsTrace pin words proof trace →
+    trace.tables.map Table.shape = shape pin ∧
+      trace.tables.map (fun table => (table.base, table.extension)) = programs pin
+  soundness : ProofSystemAssumptions native commitsTrace
+
 /-- The trace's lookup bounds and unique writers are supplied by the
     approved preprocessing layout, independently of the proof system. -/
 structure Protocol {Proof F : Type} [Lean.Grind.CommRing F]
@@ -231,15 +239,46 @@ theorem accepted_bytes_satisfy_compiled_trace {Proof F : Type} [Lean.Grind.CommR
       trace.tables.map (fun table => (table.base, table.extension)) = protocol.programs pin ∧
       SatisfyingTrace trace := by
   obtain ⟨proof, decoder, metadata, pcs, batch⟩ := admission_checks accepted
-  obtain ⟨trace, committed⟩ := protocol.pcsSound pin words proof metadata pcs
+  obtain ⟨trace, committed⟩ := protocol.soundness.pcsSound pin words proof metadata pcs
   obtain ⟨shape, programs⟩ := protocol.verifierBinding pin words proof trace committed
   obtain ⟨laws, embed, key, labels, zero, faithful, covers, separate, identity⟩ :=
-    protocol.lookupSound pin words proof trace committed batch
+    protocol.soundness.lookupSound pin words proof trace committed batch
   obtain ⟨sentBound, receivedBound, writers⟩ := protocol.preprocessing pin words proof trace committed
   have exactBus := FriLookupBounds.trace_lookup_exact_of_cleared_identity laws embed zero faithful key trace.terms labels
     covers separate identity sentBound receivedBound
-  have rows := protocol.batchSound pin words proof trace committed batch
+  have rows := protocol.soundness.batchSound pin words proof trace committed batch
   exact ⟨proof, trace, decoder, committed, shape, programs,
     fun table present => table_identity_satisfies (rows table present), exactBus, writers⟩
+
+/-- Handoff from the proof-system layer to compiler and settlement
+    readout. Public words and table columns belong to the same committed
+    trace, and every active lookup reads the shared witness assignment. -/
+structure TraceHandoff {Proof F : Type} [Lean.Grind.CommRing F]
+    {native : NativeInput Proof} (protocol : Protocol (F := F) native)
+    (pin : ArtifactPin) (words : List UInt32) (proof : Proof) (trace : Trace F) where
+  committed : protocol.commitsTrace pin words proof trace
+  shape : trace.tables.map Table.shape = protocol.shape pin
+  programs : trace.tables.map (fun table => (table.base, table.extension)) = protocol.programs pin
+  satisfied : SatisfyingTrace trace
+  sentBound : total false trace.terms < AirBridge.KOALABEAR_P
+  receivedBound : total true trace.terms < AirBridge.KOALABEAR_P
+  assignment : FriChildOpeningWitness.Assignment
+  connected : ∀ wire coefficients,
+    ((wire, coefficients) ∈ expand false trace.terms ∨ (wire, coefficients) ∈ expand true trace.terms) →
+    assignment wire = some coefficients
+
+theorem accepted_bytes_supply_trace_handoff {Proof F : Type} [Lean.Grind.CommRing F]
+    {native : NativeInput Proof} (protocol : Protocol (F := F) native)
+    {pin : ArtifactPin} {words : List UInt32} {bytes : List UInt8}
+    (accepted : native.accepts pin words bytes = true) :
+    ∃ proof trace, native.decode pin bytes = some proof ∧
+      Nonempty (TraceHandoff protocol pin words proof trace) := by
+  obtain ⟨proof, trace, decoded, committed, shape, programs, satisfied⟩ :=
+    accepted_bytes_satisfy_compiled_trace protocol accepted
+  obtain ⟨sent, received, _⟩ := protocol.preprocessing pin words proof trace committed
+  obtain ⟨assignment, connected⟩ := FriLookupBounds.exact_trace_bus_recovers_witness
+    satisfied.writers satisfied.exactBus
+  exact ⟨proof, trace, decoded, ⟨⟨committed, shape, programs, satisfied, sent, received,
+    assignment, connected⟩⟩⟩
 
 end FormalCash.PCD.FriAdmission

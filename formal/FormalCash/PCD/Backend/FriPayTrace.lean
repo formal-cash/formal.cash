@@ -151,20 +151,23 @@ structure PayReadout {Proof F : Type} [Lean.Grind.CommRing F]
   add : ∀ row ∈ rows, Nonempty (AddReads trace.terms row)
   zero : ∀ wire ∈ zeroes, ScalarRead trace.terms wire 0
 
-theorem satisfying_pay_trace_projects {Proof F : Type} [Lean.Grind.CommRing F]
+theorem pay_reads_from_assignment {Proof F : Type} [Lean.Grind.CommRing F]
     {registry : List ArtifactPin} {pin : ArtifactPin} {ops : FriRecursive.Scalars F}
     {opening : OpeningProtocol Proof F} {trace : Trace F}
     {wrapper : WrapperReadout registry pin ops opening trace}
     {role : ArtifactPin → Qualification.Action → Prop} {exported : ClaimWords} {verify : WordVerifier}
-    (satisfied : SatisfyingTrace trace)
+    {assignment : Assignment}
+    (common : ∀ wire coefficients,
+      ((wire, coefficients) ∈ expand false trace.terms ∨ (wire, coefficients) ∈ expand true trace.terms) →
+      assignment wire = some coefficients)
     (readout : PayReadout wrapper role exported)
     (nativeChild : ∀ (child : ChildReadout Proof F) (assignment : Assignment),
       child.Authenticated opening assignment → child.call.checks.native ops →
       verify child.call.pin child.call.words) :
-    ∃ assignment, wrapper.left.Authenticated opening assignment ∧
+    wrapper.left.Authenticated opening assignment ∧
       wrapper.right.Authenticated opening assignment ∧
-      NoteTrace registry (note verify) (step verify role) pin exported.claim := by
-  obtain ⟨assignment, common⟩ := exact_trace_bus_recovers_witness satisfied.writers satisfied.exactBus
+      note verify wrapper.left.call.pin readout.input.claim ∧
+      step verify role wrapper.right.call.pin .pay [readout.input.claim] exported.claim := by
   have connected wire coefficients (read : (wire, coefficients) ∈ expand true trace.terms) :=
     common wire coefficients (.inr read)
   obtain ⟨links, slot⟩ := checked_action_words readout.layout
@@ -173,10 +176,9 @@ theorem satisfying_pay_trace_projects {Proof F : Type} [Lean.Grind.CommRing F]
       exact add_holds (assignment := assignment) connected reads)
     (fun wire present => scalar_read connected (readout.zero wire present))
     (scalar_canonical assignment)
-  have projection : Projection registry verify role wrapper.left.call wrapper.right.call exported :=
-    pay_wires_refine readout.parentWords readout.stepWords readout.purpose
-      (read_channel connected readout.left) (read_channel connected readout.right)
-      (read_channel connected (statement_reads_from_air readout.statement)) links (by simpa using slot)
+  obtain ⟨inputLink, outputLink⟩ := pay_wires_equal readout.parentWords readout.stepWords
+    (read_channel connected readout.left) (read_channel connected readout.right)
+    (read_channel connected (statement_reads_from_air readout.statement)) links (by simpa using slot)
   have recover matrix (present : matrix ∈ wrapper.left.matrices ++ wrapper.right.matrices) :
       readMatrix assignment matrix = some matrix.values :=
     matrix_reads_match_values (fun row rowMember tuple tupleMember =>
@@ -191,8 +193,51 @@ theorem satisfying_pay_trace_projects {Proof F : Type} [Lean.Grind.CommRing F]
       (fun matrix member => recover matrix (List.mem_append_right _ member))
       (opening.commitments wrapper.right.call.proof) opening.nextPoint
       (opening.zeta wrapper.right.call) opening.verify wrapper.rightOpening
-  exact ⟨assignment, left, right, verified_child_words_refine_actions wrapper.ordered
-    (nativeChild _ _ left (FriRecursive.batch_equations_refine wrapper.leftBatch))
-    (nativeChild _ _ right (FriRecursive.batch_equations_refine wrapper.rightBatch)) projection⟩
+  have acceptedParent := nativeChild _ _ left (FriRecursive.batch_equations_refine wrapper.leftBatch)
+  have acceptedLeaf := nativeChild _ _ right (FriRecursive.batch_equations_refine wrapper.rightBatch)
+  have inputClaim := same_words_same_claim inputLink
+  have outputClaim := same_words_same_claim outputLink
+  refine ⟨left, right, ⟨readout.prior, inputClaim, readout.parentWords ▸ acceptedParent⟩,
+    [readout.input], [readout.output], 0, readout.purpose, rfl, rfl, ?_, ?_⟩
+  · simpa using outputClaim
+  · simpa using readout.stepWords ▸ acceptedLeaf
+
+theorem satisfying_pay_trace_reads {Proof F : Type} [Lean.Grind.CommRing F]
+    {registry : List ArtifactPin} {pin : ArtifactPin} {ops : FriRecursive.Scalars F}
+    {opening : OpeningProtocol Proof F} {trace : Trace F}
+    {wrapper : WrapperReadout registry pin ops opening trace}
+    {role : ArtifactPin → Qualification.Action → Prop} {exported : ClaimWords} {verify : WordVerifier}
+    (satisfied : SatisfyingTrace trace)
+    (readout : PayReadout wrapper role exported)
+    (nativeChild : ∀ (child : ChildReadout Proof F) (assignment : Assignment),
+      child.Authenticated opening assignment → child.call.checks.native ops →
+      verify child.call.pin child.call.words) :
+    ∃ assignment, wrapper.left.Authenticated opening assignment ∧
+      wrapper.right.Authenticated opening assignment ∧
+      note verify wrapper.left.call.pin readout.input.claim ∧
+      step verify role wrapper.right.call.pin .pay [readout.input.claim] exported.claim := by
+  obtain ⟨assignment, common⟩ := exact_trace_bus_recovers_witness satisfied.writers satisfied.exactBus
+  exact ⟨assignment, pay_reads_from_assignment common readout nativeChild⟩
+
+theorem satisfying_pay_trace_projects {Proof F : Type} [Lean.Grind.CommRing F]
+    {registry : List ArtifactPin} {pin : ArtifactPin} {ops : FriRecursive.Scalars F}
+    {opening : OpeningProtocol Proof F} {trace : Trace F}
+    {wrapper : WrapperReadout registry pin ops opening trace}
+    {role : ArtifactPin → Qualification.Action → Prop} {exported : ClaimWords} {verify : WordVerifier}
+    (satisfied : SatisfyingTrace trace)
+    (readout : PayReadout wrapper role exported)
+    (nativeChild : ∀ (child : ChildReadout Proof F) (assignment : Assignment),
+      child.Authenticated opening assignment → child.call.checks.native ops →
+      verify child.call.pin child.call.words) :
+    ∃ assignment, wrapper.left.Authenticated opening assignment ∧
+      wrapper.right.Authenticated opening assignment ∧
+      NoteTrace registry (note verify) (step verify role) pin exported.claim := by
+  obtain ⟨assignment, left, right, prior, transition⟩ :=
+    satisfying_pay_trace_reads satisfied readout nativeChild
+  have leftEdge : Child registry pin wrapper.left.call.pin :=
+    ⟨wrapper.ordered.leftRegistered, by simp [wrapper.ordered.slots]⟩
+  have rightEdge : Child registry pin wrapper.right.call.pin :=
+    ⟨wrapper.ordered.rightRegistered, by simp [wrapper.ordered.slots]⟩
+  exact ⟨assignment, left, right, .pay leftEdge rightEdge prior transition⟩
 
 end FormalCash.PCD.FriPayTrace
