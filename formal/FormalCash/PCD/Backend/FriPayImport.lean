@@ -69,15 +69,15 @@ instance : Monad Parser where
         rw [p.preservesSuffix first suffix]
         exact (next head).preservesSuffix parsed suffix }
 
-private def reject : Parser α where
+def reject : Parser α where
   read _ := none
   consumes := by intro _ _ _ parsed; contradiction
   preservesSuffix := by intro _ _ _ parsed; contradiction
 
-private def require (ok : Bool) : Parser Unit :=
+def require (ok : Bool) : Parser Unit :=
   if ok then pure () else reject
 
-private def fixed (n : Nat) (decode : List UInt8 → Option α) : Parser α where
+def fixed (n : Nat) (decode : List UInt8 → Option α) : Parser α where
   read input := if (input.remaining.take n).length = n then
     (decode (input.remaining.take n)).map fun value =>
       (value, { input with remaining := input.remaining.drop n })
@@ -110,7 +110,7 @@ private def fixed (n : Nat) (decode : List UInt8 → Option α) : Parser α wher
         simp
     · contradiction
 
-private def charge (scalars entries : Nat) : Parser Unit where
+def charge (scalars entries : Nat) : Parser Unit where
   read input :=
     let usage : Usage := ⟨input.usage.scalarElements + scalars, input.usage.containerEntries + entries⟩
     some ((), { input with usage := usage })
@@ -124,7 +124,7 @@ private def charge (scalars entries : Nat) : Parser Unit where
     cases parsed
     rfl
 
-private def requireRemaining (size : Nat) : Parser Unit where
+def requireRemaining (size : Nat) : Parser Unit where
   read input :=
     if (input.remaining.take size).length = size then some ((), input) else none
   consumes := by
@@ -145,8 +145,8 @@ private def requireRemaining (size : Nat) : Parser Unit where
       simp [Cursor.append, List.take_append_of_le_length enough, bounded]
     · contradiction
 
-private def byte : Parser UInt8 := fixed 1 List.head?
-private def count : Parser Nat := fixed 4 (fun bytes => (word bytes).map UInt32.toNat)
+def byte : Parser UInt8 := fixed 1 List.head?
+def count : Parser Nat := fixed 4 (fun bytes => (word bytes).map UInt32.toNat)
 def readScalar : Parser UInt32 := do
   charge 1 0
   fixed 4 fun bytes => do
@@ -171,38 +171,38 @@ theorem read_scalar_from_word {input rest : Cursor} {bytes : List UInt8} {word :
   rw [head, width, decoded, tail, ← resources]
   simp [canonical]
 
-private def many (read : Parser α) : Nat → Parser (List α)
+def many (read : Parser α) : Nat → Parser (List α)
   | 0 => pure []
   | n + 1 => do
     let head ← read
     let tail ← many read n
     return head :: tail
 
-private def vector (limit minimumItemBytes : Nat) (read : Parser α) : Parser (List α) := do
+def vector (limit minimumItemBytes : Nat) (read : Parser α) : Parser (List α) := do
   let n ← count
   require (n ≤ limit)
   requireRemaining (n * minimumItemBytes)
   charge 0 (n + 1)
   many read n
 
-private def optional (read : Parser α) : Parser (Option α) := do
-  match ← byte with
-  | 0 => pure none
-  | 1 => some <$> read
-  | _ => reject
+def optional (read : Parser α) : Parser (Option α) := do
+  let tag ← byte
+  if tag = 0 then pure none
+  else if tag = 1 then do return some (← read)
+  else reject
 
 private def roundLimit := 64
 private def instancesLimit := 4096
 private def queryLimit := 4096
 private def widthLimit := 2 ^ 20
 
-private def powerOfTwo (n : Nat) : Bool := n != 0 && n == 2 ^ n.log2
+def powerOfTwo (n : Nat) : Bool := n != 0 && n == 2 ^ n.log2
 private def digest := many readScalar 8
-private def extension := many readScalar 4
-private def extensionVector := vector widthLimit 16 extension
-private def frontier := vector (2 ^ 20) 32 digest
+def extension := many readScalar 4
+def extensionVector := vector widthLimit 16 extension
+def frontier := vector (2 ^ 20) 32 digest
 
-private def cap : Parser (List (List UInt32)) := do
+def cap : Parser (List (List UInt32)) := do
   let roots ← vector (2 ^ 16) 32 digest
   require (powerOfTwo roots.length)
   return roots
@@ -218,7 +218,7 @@ structure OpenedInstance where
   permutationNext : List (List UInt32)
   deriving BEq, Repr
 
-private def instanceReads : Parser OpenedInstance := do
+def instanceReads : Parser OpenedInstance := do
   let localValues ← extensionVector
   let nextValues ← optional extensionVector
   let preprocessedLocal ← optional extensionVector
@@ -241,7 +241,7 @@ structure FriBody where
   queryWork : UInt32
   deriving BEq, Repr
 
-private def friBody : Parser FriBody := do
+def friBody : Parser FriBody := do
   let batchWork ← readScalar
   let commitments ← vector roundLimit 4 cap
   let phaseWork ← vector roundLimit 4 readScalar

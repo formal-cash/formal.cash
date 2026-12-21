@@ -58,7 +58,7 @@ Close those Pay premises and qualify the pinned revision 4 artifacts before usin
 
 One `BatchExecution` carries the shape, transcript and typed opening request for a fixed pin, public statement and batch. The request contains the commitment openings, quotient domains and preprocessing index. The Lean verifier runs the shape, transcript and request builder once in its full execution. The standalone PCS check projects from the same preparation, and Lean proves that successful verification is equivalent to a valid execution record. Registry provisioning is a distinct input. Binding the decoded verifier to that provisioned pin still requires the reconstruction theorem. [Batch execution and approved artifact interface](../formal/FormalCash/PCD/Backend/FriBatchStages.lean)
 
-The 64-bit Reader source model proves the fixed-width KoalaBear read correspondence to Lean, including the cursor and scalar charge. Component parsers now prove that a successful read preserves an appended suffix, its decoded value and its usage. These are the primitive and composition lemmas for the full Rust batch reader refinement. An archived Pay prefix check also matched all 89 admitted Statement words and the final cursor at byte 379. The crate-level proof still needs the Rust component call correspondence, vectors and host allocation accounting. [Reader primitive correspondence](../formal/FormalCash/PCD/Backend/FriRustBatchReader.lean) · [Batch parser](../formal/FormalCash/PCD/Backend/FriPayImport.lean)
+The 64-bit Reader source model proves the fixed-width KoalaBear read correspondence to Lean, including the cursor and scalar charge. Component parsers now prove that a successful read preserves an appended suffix, its decoded value and its usage. These primitive and composition lemmas feed the nested reader proof below. An archived Pay prefix check also matched all 89 admitted Statement words and the final cursor at byte 379. The source-model correspondence still needs to be connected to actual Rust execution and host allocation handling. [Reader primitive correspondence](../formal/FormalCash/PCD/Backend/FriRustBatchReader.lean) · [Batch parser](../formal/FormalCash/PCD/Backend/FriPayImport.lean)
 
 The execution-preserving Pay theorem indexes both child executions by the original calls. The monetary readout receives the right child’s actual proof, pin, words and recovered trace through that index. The conclusion retains evidence of which leaf facts were read from that execution. The concrete compiler and canonical settlement projections still supply that readout. [Execution-indexed Pay theorem](../formal/FormalCash/PCD/Backend/FriPayChildExecution.lean)
 
@@ -68,6 +68,18 @@ The execution-preserving Pay theorem indexes both child executions by the origin
 | Proof-system assumptions | State the scope of the PCS commitment and opening guarantee, the formal quotient and cleared LogUp conclusions, and the required challenge and key conditions. Apply them to one accepted execution and one committed trace. The current Lean implication remains conditional on those premises. |
 | Compiler and settlement | The approved layout supplies both ordered child readouts and the exact monetary child’s trace. The leaf evidence agrees with the externally supplied canonical settlement context. |
 | Release freeze | Extend the qualified Pay result to Mint, both Split projections and ordered Merge. Rerun both audits and pin the toolchains, code revisions, artifact and compiler metadata hashes, audit commands, theorem registry and assumption ledger. |
+
+## Nested batch reader refinement
+
+`read_batch_proof_refines` covers every successful read in the positional source model of the pinned KoalaBear-D4 binary FRI batch codec. The proof composes fixed-width reads, count checks, vector allocation charges, item loops, and option tags through commitments, opened instances, extension coefficients, FRI input and commit-phase openings, pruned Merkle paths, lookup terminals, degree bits, and work witnesses. It identifies the typed result and the exact unread suffix, with the same scalar and container-entry charges. The suffix may be nonempty. [Nested reader and refinement theorem](../formal/FormalCash/PCD/Backend/FriRustBatchReader.lean)
+
+The reference reader is a handwritten model of the pinned Rust code. Its theorem quantifies over successful executions of that model. It accounts for wire limits and abstracts host allocation success. Connecting actual Rust execution to the model remains a deployment correspondence obligation, together with trusted verifier reconstruction and the verification phases after body decoding. [Pinned batch reader](https://github.com/Plonky3/Plonky3-recursion/blob/3a69ba61f713c8400b14eb3d8f0e52caa13512c7/recursion/src/artifact/native/batch.rs#L218)
+
+For the first archived Pay, the pinned Rust importer re-encoded the 60,728-byte artifact byte for byte. The two Lean readers agreed on every decoded component. When the body was read inside a larger buffer, both left the four following bytes unread and agreed on 15,007 scalar elements and 6,683 container entries. The audit retained the comparison and source hashes. The fixture runner takes a portable Pay artifact as its input.
+
+```sh
+(cd formal && lake env lean --run Tests/PcdFriBatchReader.lean "$pay_artifact")
+```
 
 ## Pay decoder, trace readout and upstream proofs
 

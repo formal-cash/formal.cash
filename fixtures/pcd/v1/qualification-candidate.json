@@ -38,7 +38,7 @@
     "merge/fixture/public/fixture.profile": "dfd9fd4d4ffefe4144d06074b7a997befc182253c523f11c4d6a8662a8b93712"
   },
   "open_audit_gates": [
-    "Prove that pinned Rust typed import and native batch-verifier phases refine the Lean reader and shared batch execution. Bind the loaded verifier to the separately approved registry and supply the deployed ProofSystemAssumptions.",
+    "Connect successful pinned Rust typed import and batch verification to the positioned source model and shared batch execution. Bind the reconstructed verifier to the approved registry and supply the deployed ProofSystemAssumptions. The nested reader source-model refinement is checked.",
     "Justify the compiled recursive wrapper readout and native child bridge, including the ordered Pair case, from the committed outer trace and approved layouts.",
     "Justify the compiled monetary leaf readout from the same trace and canonical index. This supplies the exact amount, carrier, asset-map, output metadata, and settlement path premises of the conditional settlement theorem."
   ],
@@ -628,6 +628,37 @@
       "lean-audit.txt": "dba9f38b790cdb3f6dfe2e49abcd6be6a47c4f6d491b3e2f18de2b769e12b399",
       "lean-certificate.export": "58c01e8b916db61240b5e371cfed4911d8632398db96e58b0e1e97a7e0ac3fa3",
       "runtime-replay.txt": "6d1b6f780e4fe73d955cff3bb072279d86c6d49187c14035b90b1d029b82b6e5",
+      "lean-workload-replay.txt": "47cc31fda332393619fc83fea8b6d5edc48deeffd8f611df0ff2740571c6bb9a",
+      "catalog.txt": "3227e5588896ed4bbaa519f683597f70a25ef4efb975dddb5c2a1accdfd65efe",
+      "links.txt": "107a6b66ed5c5dbd58fed1c0b80e50a6ef0a63b3a0328d7cfa15ac8c0a21b89e",
+      "lookup-counts.txt": "75a56db8989b41860de9d85417cd4670ea48eedded6605f4427ec0759ab389c1",
+      "query-pins.txt": "a44ca27eb005675c3b5c146455d521b351bac9f149b4fb57b95c1ae9e40b7df2",
+      "trace-pins.txt": "f94899c4eb98fba47dd4893670f3b0ae375ca6a2499d7243f1bb649752dedc46",
+      "admission-pins.txt": "14233c953ea397dbf6ac5c36c8be6f65b960da11ec0d328898795a5d6deda53e",
+      "lean-openings.txt": "f052bb1b2ba2ee20488561259c4097fed7650931457220d1816e161818f80b0b",
+      "lean-preprocessing.txt": "6bb1f8cc09db7df9838f8a9003a64e0de185c66a7ba8cb7023ecdccf8b4b5531"
+    }
+  },
+  "nested_reader_audit": {
+    "status": "full positioned reader refinement checked, deployed execution correspondence open",
+    "archive": "target/pcd-runs/revision4-qualification/fri-nested-reader-audit",
+    "native_reader_revision": "3a69ba61f713c8400b14eb3d8f0e52caa13512c7",
+    "first_pay_artifact_bytes": 60728,
+    "first_pay_batch_start": 379,
+    "checked_unread_suffix_bytes": 4,
+    "scalar_elements": 15007,
+    "container_entries": 6683,
+    "verified_outputs": 80,
+    "replayed_events": 79,
+    "lean_headline_theorems": 224,
+    "independent_kernel_declarations": 7658,
+    "sha256": {
+      "reader-source-pins.txt": "8bdf75251e202ec40093194ee6d8e47fe022dfc96abce607188d64c9a98b786c",
+      "lean-nested-reader.txt": "5c2d7ab0f681614b45b83e810d908303b5a381461ef3d23cc321cb26a6347068",
+      "lean-audit.txt": "61b8e9d7251e1c4cd2fdb1487583ff25fa3cbb757113bc71b06da1026784ece8",
+      "lean-certificate.export": "2bcf0805f727fad3bc30dee126abb74dddff8eafbc5b3dc88cf1780ef45f8b5f",
+      "runtime-replay.txt": "6d1b6f780e4fe73d955cff3bb072279d86c6d49187c14035b90b1d029b82b6e5",
+      "runtime-diagnostics.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "lean-workload-replay.txt": "47cc31fda332393619fc83fea8b6d5edc48deeffd8f611df0ff2740571c6bb9a",
       "catalog.txt": "3227e5588896ed4bbaa519f683597f70a25ef4efb975dddb5c2a1accdfd65efe",
       "links.txt": "107a6b66ed5c5dbd58fed1c0b80e50a6ef0a63b3a0328d7cfa15ac8c0a21b89e",

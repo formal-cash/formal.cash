@@ -231,6 +231,8 @@ const PCD_FRI_THEOREMS: &[&str] = &[
     "FormalCash.PCD.FriPayImport.batch_read_preserves_suffix",
     "FormalCash.PCD.FriRustBatchReader.position_read_preserves_suffix",
     "FormalCash.PCD.FriRustBatchReader.position_koalabear_read_refines",
+    "FormalCash.PCD.FriRustBatchReader.read_batch_proof_refines",
+    "FormalCash.PCD.FriRustBatchReader.read_batch_proof_preserves_suffix",
     "FormalCash.PCD.FriPayChildExecution.checked_pay_child_supplies_settlement",
     "FormalCash.PCD.FriPayChildExecution.admitted_pay_with_child_execution",
 ];
