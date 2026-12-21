@@ -116,6 +116,21 @@ const PCD_FRI_THEOREMS: &[&str] = &[
     "FormalCash.PCD.FriSettlement.bound_openings_agree",
     "FormalCash.PCD.FriLocalStep.amount_rows_conserve",
     "FormalCash.PCD.FriLocalStep.projected_monetary_rows_legal",
+    "FormalCash.PCD.FriOpeningLayout.checked_layout",
+    "FormalCash.PCD.FriOpeningLayout.checked_request_binding",
+    "FormalCash.PCD.FriOpeningLayout.checked_openings_bind_child",
+    "FormalCash.PCD.FriPreprocessing.compiled_preprocessing_words",
+    "FormalCash.PCD.FriPreprocessing.compiled_preprocessing_extension",
+    "FormalCash.PCD.FriPreprocessing.montgomery_cap_word",
+    "FormalCash.PCD.FriMmcs.row_index_shift_agrees",
+    "FormalCash.PCD.FriMmcs.grouped_rows_unambiguous",
+    "FormalCash.PCD.FriMmcs.same_mmcs_cap_binds_query",
+    "FormalCash.PCD.FriLookup.bounded_modular_counts_exact",
+    "FormalCash.PCD.FriLookup.bounded_bus_recovers_witness",
+    "FormalCash.PCD.FriSettlementWitness.canonical_fact_encoding_injective",
+    "FormalCash.PCD.FriSettlementWitness.authenticated_fact_matches_index",
+    "FormalCash.PCD.FriSettlementWitness.settlement_witness_from_authenticated_fact",
+    "FormalCash.PCD.FriSettlementWitness.monetary_settlement_witness",
 ];
 
 fn permitted_axioms() -> Vec<String> {

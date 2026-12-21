@@ -1,0 +1,172 @@
+import FormalCash.PCD.Backend.FriSettlement
+import FormalCash.PCD.Backend.FriClaimWire
+import FormalCash.PCD.Backend.FriLocalStep
+import FormalCash.PCD.AuthenticatedReplay
+
+namespace FormalCash.PCD.FriSettlementWitness
+
+open Qualification FriSettlement FriClaimWire FriLocalStep AuthenticatedReplay
+
+structure CanonicalFact (fact : EventFactV1) : Prop where
+  block : fact.blockId.isValid
+  tx : fact.txid.isValid
+  anchor : fact.anchor.isValid
+  first : fact.first.txid.isValid
+  second : ∀ carrier ∈ fact.second.toList, carrier.txid.isValid
+
+private theorem carrierSize {carrier : Carrier} (valid : carrier.txid.isValid) :
+    carrier.encode.length = 37 := by
+  simp only [Carrier.encode, List.length_append, u32LeBytes_length, List.length_cons,
+    List.length_nil, Hash32.toBytes]
+  change carrier.txid.bytes.length = 32 at valid
+  rw [valid]
+
+private theorem sizedHash {a b : Hash32} (ha : a.isValid) (hb : b.isValid) :
+    a.toBytes.length = b.toBytes.length := ha.trans hb.symm
+
+theorem canonical_fact_encoding_injective {a b : EventFactV1}
+    (ha : CanonicalFact a) (hb : CanonicalFact b)
+    (same : a.encode = b.encode) : a = b := by
+  simp only [EventFactV1.encode, List.append_assoc] at same
+  have record := (List.append_right_inj ("FCE1".toUTF8.data.toList)).mp same
+  simp only [List.cons_append, List.nil_append] at record
+  obtain ⟨network, rest⟩ := List.cons.inj record
+  obtain ⟨block, rest⟩ := List.append_inj rest (sizedHash ha.block hb.block)
+  obtain ⟨height, rest⟩ := List.append_inj rest (by simp only [u32LeBytes_length])
+  obtain ⟨position, rest⟩ := List.append_inj rest (by simp only [u32LeBytes_length])
+  obtain ⟨transaction, rest⟩ := List.append_inj rest (sizedHash ha.tx hb.tx)
+  obtain ⟨anchor, rest⟩ := List.append_inj rest (sizedHash ha.anchor hb.anchor)
+  obtain ⟨count, rest⟩ := List.cons.inj rest
+  obtain ⟨first, second⟩ :=
+    List.append_inj rest ((carrierSize ha.first).trans (carrierSize hb.first).symm)
+  have sameSecond : a.second = b.second := by
+    cases la : a.second <;> cases lb : b.second
+    · rfl
+    · simp [la, lb] at count
+    · simp [la, lb] at count
+    · rename_i l r
+      simp only [la, lb, Option.map_some, Option.getD_some] at second
+      exact congrArg some (carrier_encoding_injective (ha.second l (by simp [la]))
+        (hb.second r (by simp [lb])) second)
+  have sameBlock := Hash32.ext block
+  have sameHeight := u32LeBytes_injective height
+  have samePosition := u32LeBytes_injective position
+  have sameTransaction := Hash32.ext transaction
+  have sameAnchor := Hash32.ext anchor
+  have sameFirst := carrier_encoding_injective ha.first hb.first first
+  cases a
+  cases b
+  simp_all
+
+/-- The block entry fields which bind an event tree. `prefixBytes` contains
+    the fixed block header and its preceding history prefix on the wire. -/
+structure BlockEntry where
+  prefixBytes : List UInt8
+  eventCount : UInt32
+  eventRoot : Digest
+
+def BlockEntry.encode (entry : BlockEntry) : List UInt8 :=
+  entry.prefixBytes ++ (u32LeBytes entry.eventCount ++ digestBytes entry.eventRoot)
+
+def CanonicalEntry (entry : BlockEntry) : Prop :=
+  entry.eventRoot.size = 8 ∧ ∀ word ∈ entry.eventRoot.toList, word.toNat < 2 ^ 32
+
+private theorem block_binds_event_tree {a b : BlockEntry}
+    (ha : CanonicalEntry a) (hb : CanonicalEntry b) (same : a.encode = b.encode) :
+    a.eventCount = b.eventCount ∧ a.eventRoot = b.eventRoot := by
+  unfold BlockEntry.encode at same
+  have rootWidth : (digestBytes a.eventRoot).length = (digestBytes b.eventRoot).length := by
+    rw [digest_bytes_length, digest_bytes_length, ha.1, hb.1]
+  have suffixLength :
+      (u32LeBytes a.eventCount ++ digestBytes a.eventRoot).length =
+      (u32LeBytes b.eventCount ++ digestBytes b.eventRoot).length := by
+    simp only [List.length_append, u32LeBytes_length, rootWidth]
+  obtain ⟨_, suffix⟩ := List.append_inj' same suffixLength
+  obtain ⟨count, root⟩ := List.append_inj suffix (by simp only [u32LeBytes_length])
+  exact ⟨u32LeBytes_injective count, digest_bytes_injective ha.2 hb.2 root⟩
+
+structure FactPaths where
+  entry : BlockEntry
+  fact : EventFactV1
+  historyPath : Path Digest
+  eventPath : Path Digest
+
+def FactPaths.historyLeaf (paths : FactPaths) : Digest :=
+  hashBytes 2 paths.entry.encode
+
+def FactPaths.eventLeaf (paths : FactPaths) : Digest :=
+  hashBytes 1 paths.fact.encode
+
+structure Authenticates (paths : FactPaths) (count blockIndex eventIndex : Nat) (historyRoot : Digest) : Prop where
+  entryCanonical : CanonicalEntry paths.entry
+  factCanonical : CanonicalFact paths.fact
+  history : BoundOpening .history count blockIndex historyRoot paths.historyLeaf paths.historyPath
+  event : BoundOpening .event paths.entry.eventCount.toNat eventIndex paths.entry.eventRoot
+    paths.eventLeaf paths.eventPath
+
+/-- Only the specific pairs of calls compared in the two openings need
+    binding. The canonical reference is supplied by the authenticated index. -/
+structure ComparedOpenings (a b : FactPaths) (count : Nat) : Prop where
+  historyPath : PathBinding (node .history) a.historyLeaf b.historyLeaf a.historyPath b.historyPath
+  historyRoot : rootCommitment .history count (pathRoot (node .history) a.historyLeaf a.historyPath) =
+      rootCommitment .history count (pathRoot (node .history) b.historyLeaf b.historyPath) →
+    pathRoot (node .history) a.historyLeaf a.historyPath = pathRoot (node .history) b.historyLeaf b.historyPath
+  historyLeaf : a.historyLeaf = b.historyLeaf → a.entry.encode = b.entry.encode
+  eventPath : PathBinding (node .event) a.eventLeaf b.eventLeaf a.eventPath b.eventPath
+  eventRoot : rootCommitment .event a.entry.eventCount.toNat (pathRoot (node .event) a.eventLeaf a.eventPath) =
+      rootCommitment .event a.entry.eventCount.toNat (pathRoot (node .event) b.eventLeaf b.eventPath) →
+    pathRoot (node .event) a.eventLeaf a.eventPath = pathRoot (node .event) b.eventLeaf b.eventPath
+  eventLeaf : a.eventLeaf = b.eventLeaf → a.fact.encode = b.fact.encode
+
+theorem authenticated_fact_matches_index {a b : FactPaths} {count blockIndex eventIndex : Nat}
+    {root : Digest} (bindings : ComparedOpenings a b count)
+    (observed : Authenticates a count blockIndex eventIndex root)
+    (canonical : Authenticates b count blockIndex eventIndex root) :
+    a.fact = b.fact := by
+  have history := bound_openings_agree bindings.historyPath bindings.historyRoot
+    observed.history canonical.history
+  obtain ⟨count_eq, root_eq⟩ := block_binds_event_tree observed.entryCanonical canonical.entryCanonical
+    (bindings.historyLeaf history)
+  have event := canonical.event
+  rw [← count_eq, ← root_eq] at event
+  have leaf := bound_openings_agree bindings.eventPath bindings.eventRoot observed.event event
+  exact canonical_fact_encoding_injective observed.factCanonical canonical.factCanonical
+    (bindings.eventLeaf leaf)
+
+theorem settlement_witness_from_authenticated_fact {view : SettlementView} {event : Event}
+    {a b : FactPaths} {count blockIndex eventIndex : Nat} {root : Digest}
+    (bindings : ComparedOpenings a b count)
+    (observed : Authenticates a count blockIndex eventIndex root)
+    (canonical : Authenticates b count blockIndex eventIndex root)
+    {anchor : Model.WitnessAnchor} {transition : Hash32}
+    (txAt : view.txAt event.ordinal = some anchor.zcashTx)
+    (indexed : view.factFor anchor.zcashTx = some b.fact)
+    (authority : anchor.anchors view.hash view.chain view.asset transition)
+    (projection : view.project a.fact transition = some event)
+    (carriers : ∀ ref ∈ event.inputs, Consumes a.fact (view.carrierFor ref)) :
+    Settled view event := by
+  have same := authenticated_fact_matches_index bindings observed canonical
+  exact ⟨anchor, a.fact, transition, txAt, by rw [same]; exact indexed,
+    authority, projection, carriers⟩
+
+/-- The local replay witness combines arithmetic legality with authenticated
+    settlement. Each premise corresponds to a separate circuit projection. -/
+theorem monetary_settlement_witness {view : SettlementView} {event : Event}
+    {history : List Event} {inputs outputs : List (List Nat)}
+    (amounts : AmountRows event.action inputs outputs)
+    (ledger : LedgerProjection history event inputs outputs)
+    {a b : FactPaths} {count blockIndex eventIndex : Nat} {root : Digest}
+    (bindings : ComparedOpenings a b count)
+    (observed : Authenticates a count blockIndex eventIndex root)
+    (canonical : Authenticates b count blockIndex eventIndex root)
+    {anchor : Model.WitnessAnchor} {transition : Hash32}
+    (txAt : view.txAt event.ordinal = some anchor.zcashTx)
+    (indexed : view.factFor anchor.zcashTx = some b.fact)
+    (authority : anchor.anchors view.hash view.chain view.asset transition)
+    (projection : view.project a.fact transition = some event)
+    (carriers : ∀ ref ∈ event.inputs, Consumes a.fact (view.carrierFor ref)) :
+    CanonicalReplay.Local history event ∧ Settled view event :=
+  ⟨projected_monetary_rows_legal amounts ledger,
+    settlement_witness_from_authenticated_fact bindings observed canonical txAt indexed authority projection carriers⟩
+
+end FormalCash.PCD.FriSettlementWitness

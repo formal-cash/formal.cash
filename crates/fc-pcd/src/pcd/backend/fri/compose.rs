@@ -10,8 +10,8 @@ use p3_recursion::verifier::trusted_batch_tables;
 use p3_recursion::{verify_batch_circuit, FriRecursionConfig};
 
 use crate::in_circuit_recursion::{
-    allocate_fri_batch, constrain_equal, pack_fri_batch, FriBatchInputs, FriChallenge,
-    FriStarkConfig, FriVal, RecursionFriPolicy, P2_REC_CFG,
+    allocate_fri_batch_with_pins, constrain_equal, pack_fri_batch, FriBatchInputs, FriChallenge,
+    FriPreprocessingPin, FriStarkConfig, FriVal, RecursionFriPolicy, P2_REC_CFG,
 };
 
 use super::monetary::{
@@ -32,6 +32,7 @@ struct Allocated<'a> {
     operation_ids: Vec<NonPrimitiveOpId>,
     values: Vec<Vec<FriVal>>,
     statement_table: usize,
+    preprocessing_pins: Option<Vec<FriPreprocessingPin>>,
 }
 
 impl<'a> Allocated<'a> {
@@ -48,8 +49,16 @@ impl<'a> Allocated<'a> {
             .table_instance()
             .ok_or("child has no Statement table")?;
         let common = input.verifier.common_data();
-        let targets =
-            allocate_fri_batch(builder, &input.proof.proof, &tables.public_values, common)?;
+        let mut preprocessing_pins = std::env::var_os("FC_PCD_FRI_RELATION_EXPORT")
+            .is_some()
+            .then(Vec::new);
+        let targets = allocate_fri_batch_with_pins(
+            builder,
+            &input.proof.proof,
+            &tables.public_values,
+            common,
+            preprocessing_pins.as_mut(),
+        )?;
         let config = input.verifier.config();
         let operation_ids = verify_batch_circuit::<_, _, _, _, _, _, _, 16, 8>(
             config,
@@ -69,6 +78,7 @@ impl<'a> Allocated<'a> {
             operation_ids,
             values: tables.public_values,
             statement_table,
+            preprocessing_pins,
         })
     }
 
@@ -368,11 +378,28 @@ fn compose<K>(
     // The runner owns copies of the packed inputs. The loop consumes the two
     // allocations and transfers only the operation data needed by the runner.
     drop((public, private));
-    for child in [left_child, right_child] {
+    for (slot, child) in [left_child, right_child].into_iter().enumerate() {
         let input = child.input;
         let transcript =
             replay_trusted_batch_layer_transcript::<_, 4>(input.verifier, input.proof, input.claim)
                 .map_err(|e| e.to_string())?;
+        super::opening_export::capture(
+            &prepared.prover.verifier(),
+            slot,
+            input.verifier,
+            input.proof,
+            &child.targets,
+            &transcript,
+        )?;
+        if let Some(pins) = &child.preprocessing_pins {
+            super::opening_export::capture_preprocessing(
+                &prepared.circuit,
+                &prepared.prover.verifier(),
+                slot,
+                input.verifier,
+                pins,
+            )?;
+        }
         FriStarkConfig::set_fri_private_data(
             input.verifier.config(),
             &mut runner,

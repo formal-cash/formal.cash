@@ -453,6 +453,21 @@ pub(crate) fn allocate_fri_batch(
     public_values: &[Vec<FriVal>],
     approved: &CommonData<FriStarkConfig>,
 ) -> Result<FriBatchInputs, String> {
+    allocate_fri_batch_with_pins(b, proof, public_values, approved, None)
+}
+
+pub(crate) struct FriPreprocessingPin {
+    pub(crate) wires: [Target; 6],
+    pub(crate) value: FriChallenge,
+}
+
+pub(crate) fn allocate_fri_batch_with_pins(
+    b: &mut CircuitBuilder<FriChallenge>,
+    proof: &BatchProof<FriStarkConfig>,
+    public_values: &[Vec<FriVal>],
+    approved: &CommonData<FriStarkConfig>,
+    mut audit_pins: Option<&mut Vec<FriPreprocessingPin>>,
+) -> Result<FriBatchInputs, String> {
     let air_public_targets = public_values
         .iter()
         .map(|values| b.alloc_public_inputs(values.len(), "step public values"))
@@ -480,6 +495,12 @@ pub(crate) fn allocate_fri_batch(
         let negative = b.sub(Target::ZERO, target);
         let zero = b.add(target, negative);
         b.connect(difference, zero);
+        if let Some(pins) = audit_pins.as_deref_mut() {
+            pins.push(FriPreprocessingPin {
+                wires: [target, constant, difference, negative, zero, Target::ZERO],
+                value: limb,
+            });
+        }
     }
     Ok(FriBatchInputs {
         air_public_targets,

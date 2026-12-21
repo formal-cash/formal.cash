@@ -12,6 +12,7 @@ mod air_export;
 mod compose;
 mod constraint_export;
 mod leaf;
+mod opening_export;
 mod path_budget;
 pub use path_budget::ExternalIdPacking;
 mod prepared;

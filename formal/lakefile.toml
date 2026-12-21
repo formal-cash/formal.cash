@@ -48,3 +48,13 @@ moreLeanArgs = ["-DwarningAsError=true"]
 name = "pcd_fri_statement"
 root = "Tests.PcdFriStatement"
 moreLeanArgs = ["-DwarningAsError=true"]
+
+[[lean_exe]]
+name = "pcd_fri_openings"
+root = "Tests.PcdFriOpenings"
+moreLeanArgs = ["-DwarningAsError=true"]
+
+[[lean_exe]]
+name = "pcd_fri_preprocessing"
+root = "Tests.PcdFriPreprocessing"
+moreLeanArgs = ["-DwarningAsError=true"]

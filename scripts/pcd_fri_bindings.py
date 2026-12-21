@@ -270,6 +270,140 @@ def air_catalog(directory, bindings):
     return report, checked
 
 
+def symbolic_layout(path):
+    lines = path.read_text().splitlines()
+    _, prep, main, _, periodic = lines[0].split()
+    require(periodic == "0", "qualification opening layout expects no periodic AIR columns")
+    degrees = []
+    roots = []
+    weight = 0
+    lookups = 0
+    next_main = next_prep = False
+    for line in lines[1:]:
+        record, *payload = line.split()
+        op, *fields = payload or [""]
+        if record == "node":
+            if op in {"badd", "bsub", "eadd", "esub"}:
+                degree = max(degrees[int(field)] for field in fields)
+            elif op in {"bmul", "emul"}:
+                degree = sum(degrees[int(field)] for field in fields)
+            elif op in {"bneg", "eneg", "lift"}:
+                degree = degrees[int(fields[0])]
+            elif op in {"main", "prep", "perm", "first", "last"}:
+                degree = 1
+            else:
+                require(op in {"bc", "ec", "public", "challenge", "terminal", "transition"},
+                        f"unexpected symbolic AIR node {op}: {path.name}")
+                degree = 0
+            next_main |= op == "main" and fields[0] == "1"
+            next_prep |= op == "prep" and fields[0] == "1"
+            degrees.append(degree)
+        elif record in {"base", "extension"} and op:
+            roots.extend(map(int, [op, *fields]))
+        elif record == "lookup":
+            lookups += 1
+            weight += int(fields[1])
+    highest = max(degrees[root] for root in roots)
+    quotient_log = (max(highest, 2) - 2).bit_length()
+    return tuple(map(str, (main, int(next_main), prep, int(next_prep), quotient_log, lookups, weight)))
+
+
+def opening_catalog(directory, bindings, edges):
+    children = {child for pair in edges.values() for child in pair}
+    layout_files = {p.stem: p for p in directory.glob("*.opening-layout")}
+    require(layout_files.keys() == children, "missing or unexpected child opening layout")
+    symbolic = {}
+    for child, path in sorted(layout_files.items()):
+        header, *records = [line.split() for line in path.read_text().splitlines()]
+        prep, program, _, _ = bindings[child]
+        require(header == ["child-layout-v1", child, prep], f"opening layout identity differs: {child}")
+        _, *air_rows = (directory / f"{child}.air-binding").read_text().splitlines()
+        program_lines = (directory / f"{program}.program").read_text().splitlines()
+        prep_order = sorted((int(row[2]), row[1]) for line in program_lines
+                            if (row := line.split()) and row[0] == "preprocessed")
+        tables = [record for record in records if record[0] == "table"]
+        require(len(tables) == len(air_rows)
+                and records[len(tables):] == [["preprocessing", i] for _, i in prep_order],
+                f"child preprocessing order differs: {child}")
+        for record, row in zip(tables, air_rows):
+            _, table, degree, air = row.split()
+            if air not in symbolic:
+                symbolic[air] = symbolic_layout(directory / f"{air}.air")
+            require(record == ["table", table, degree, *symbolic[air]],
+                    f"child opening layout differs from symbolic AIR {child}/{table}")
+        yield f"{path.name} {sha3(path.read_bytes())}"
+    observed = {p.stem: p for p in directory.glob("*.openings")}
+    require(observed.keys() == {f"{parent}-{slot}" for parent in edges for slot in range(2)},
+            "missing or unexpected recursive opening report")
+    for parent, children in sorted(edges.items()):
+        for slot, child in enumerate(children):
+            path = observed[f"{parent}-{slot}"]
+            header, *_ = path.read_text().splitlines()
+            require(header.split() == ["child-openings-v1", parent, str(slot), child, bindings[child][0]],
+                    f"opening report differs from its verifier edge {parent}/{slot}")
+            yield f"{path.name} {sha3(path.read_bytes())}"
+
+
+def preprocessing_links(directory, bindings, edges):
+    paths = {path.stem: path for path in directory.glob("*.preprocessing-links")}
+    require(paths.keys() == {f"{parent}-{slot}" for parent in edges for slot in range(2)},
+            "missing or unexpected preprocessing linkage")
+    modulus = 2130706433
+    inverse = pow(2 ** 32, -1, modulus)
+    for parent, children in sorted(edges.items()):
+        program = bindings[parent][1]
+        lines = (directory / f"{program}.program").read_text().splitlines()
+        public = next(line.split() for line in lines if line.startswith("public "))
+        public = set(witness_rows(public, "public"))
+        constants = set()
+        adds = set()
+        for line in lines:
+            if line.startswith("const "):
+                constants.add(tuple(map(int, line.split()[1:])))
+            if line.startswith("alu Add "):
+                a, b, out = map(int, line.split()[2:5])
+                adds.add((a, b, out))
+                adds.add((b, a, out))
+        for slot, child in enumerate(children):
+            prep = bindings[child][0]
+            cap = (directory / f"{prep}.preprocessing").read_bytes()
+            require(len(cap) == 33 and cap[0] == 1, f"unexpected preprocessing cap for {child}")
+            encoded = [int.from_bytes(cap[i:i + 4], "little") for i in range(1, 33, 4)]
+            require(all(word < modulus for word in encoded), f"invalid preprocessing cap for {child}")
+            approved = [(word * inverse) % modulus for word in encoded]
+            path = paths[f"{parent}-{slot}"]
+            header, *pin_lines = [line.split() for line in path.read_text().splitlines()]
+            require(header == ["child-preprocessing-v1", parent, str(slot), child, prep]
+                    and len(pin_lines) == len(approved), f"unexpected preprocessing links: {path.name}")
+            yield f"commit {parent} {slot} {child} {prep}"
+            checked_adds = set()
+            checked_constants = set()
+            checked_pins = []
+            for pin, word in zip(pin_lines, approved):
+                require(pin[0] == "pin", "invalid preprocessing wire record")
+                target, literal, diff, neg, joined, zero, *coeffs = map(int, pin[1:])
+                require(target in public and coeffs == [word, 0, 0, 0],
+                        f"preprocessing input or approved word differs: {path.name}")
+                literals = {(literal, word, 0, 0, 0), (zero, 0, 0, 0, 0)}
+                rows = {(target, neg, zero), (target, neg, joined)}
+                if word != 0:
+                    rows.add((literal, diff, target))
+                else:
+                    require(diff == target, f"zero preprocessing equality was not lowered: {path.name}")
+                require(joined == diff and literals <= constants and rows <= adds,
+                        f"compiled preprocessing linkage differs: {path.name}")
+                checked_constants.update(literals)
+                checked_adds.update(rows)
+                checked_pins.append((target, literal, diff, neg, joined, zero, word))
+            for row in sorted(checked_constants):
+                yield "const " + " ".join(map(str, row))
+            for row in sorted(checked_adds):
+                yield "add " + " ".join(map(str, row))
+            for pin in checked_pins:
+                yield "pin " + " ".join(map(str, pin))
+            yield "end"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path, help="original hash-pinned archive")
@@ -278,9 +412,16 @@ def main():
     parser.add_argument("--links", type=Path, help="destination for compiled composition rows")
     parser.add_argument("--air", type=Path, help="destination for symbolic verifier AIR bindings")
     parser.add_argument("--air-index", type=Path, help="destination for the Lean AIR check index")
+    parser.add_argument("--openings", type=Path, help="destination for checked child opening export pins")
+    parser.add_argument("--preprocessing-links", type=Path,
+                        help="destination for checked child preprocessing wiring")
     args = parser.parse_args()
     if (args.air is None) != (args.air_index is None):
         parser.error("--air and --air-index must be supplied together")
+    if args.openings and not args.air:
+        parser.error("--openings requires --air and --air-index")
+    if args.preprocessing_links and not args.openings:
+        parser.error("--preprocessing-links requires --openings")
     candidate = json.loads(CANDIDATE.read_text())
     lines = (args.audit / "runtime-replay.txt").read_text().splitlines()
     try:
@@ -292,6 +433,10 @@ def main():
         links = list(link_catalog(args.audit / "export", bindings, edges, projections)) if args.links else []
         if args.air:
             airs, index = air_catalog(args.audit / "export", bindings)
+        if args.openings:
+            opening_pins = list(opening_catalog(args.audit / "export", bindings, edges))
+        if args.preprocessing_links:
+            prep_links = list(preprocessing_links(args.audit / "export", bindings, edges))
     except (ValueError, KeyError, OSError) as error:
         parser.exit(1, f"FRI artifact audit failed: {error}\n")
     args.output.write_text("\n".join(report) + "\n")
@@ -301,6 +446,11 @@ def main():
         args.air.write_text("\n".join(airs) + "\n")
         args.air_index.write_text("\n".join(index) + "\n")
         print(f"[pcd-fri] {len(airs)} symbolic AIR table instances pinned")
+    if args.openings:
+        args.openings.write_text("\n".join(opening_pins) + "\n")
+        print(f"[pcd-fri] {len(opening_pins)} child opening layout and route records pinned")
+    if args.preprocessing_links:
+        args.preprocessing_links.write_text("\n".join(prep_links) + "\n")
     print(f"[pcd-fri] {len(bindings)} compiled relations, {len(edges)} two-child verifiers, "
           f"{len(outputs)} archived outputs")
 

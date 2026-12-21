@@ -157,6 +157,8 @@ def main() -> None:
             "pcd_fri_bindings",
             "pcd_fri_links",
             "pcd_fri_statement",
+            "pcd_fri_openings",
+            "pcd_fri_preprocessing",
             "cert_export",
             "prime_air_replay",
             cwd=ROOT / "formal",

@@ -46,6 +46,33 @@ theorem exact_bus_recovers_witness {emitted reads : List WitnessTuple}
   intro wire coefficients member
   exact recover_emitted agreement (member.elim id balance.mem_iff.mpr)
 
+/-- A field-valued tuple count agrees with its integer multiplicity whenever
+    the number of messages on each side is below the field characteristic.
+    The premise is per-tuple field balance, not merely a sampled terminal. -/
+theorem bounded_modular_counts_exact {α : Type} [BEq α] [LawfulBEq α]
+    {emitted received : List α} {budget : Nat}
+    (characteristic : budget < KOALABEAR_P)
+    (emittedBound : emitted.length ≤ budget) (receivedBound : received.length ≤ budget)
+    (balanced : ∀ key, emitted.count key % KOALABEAR_P = received.count key % KOALABEAR_P) :
+    emitted.Perm received := by
+  apply List.perm_iff_count.mpr
+  intro key
+  have emitLT : emitted.count key < KOALABEAR_P :=
+    Nat.lt_of_le_of_lt (Nat.le_trans List.count_le_length emittedBound) characteristic
+  have recvLT : received.count key < KOALABEAR_P :=
+    Nat.lt_of_le_of_lt (Nat.le_trans List.count_le_length receivedBound) characteristic
+  exact FormalCash.AirBridge.kb_mod_eq_of_lt emitLT recvLT (balanced key)
+
+theorem bounded_bus_recovers_witness {emitted reads : List WitnessTuple} {budget : Nat}
+    (characteristic : budget < KOALABEAR_P)
+    (emittedBound : emitted.length ≤ budget) (readsBound : reads.length ≤ budget)
+    (unique : ProducersAgree emitted)
+    (balanced : ∀ key, emitted.count key % KOALABEAR_P = reads.count key % KOALABEAR_P) :
+    ∃ value : Nat → Option (List Nat), ∀ wire coefficients,
+      ((wire, coefficients) ∈ emitted ∨ (wire, coefficients) ∈ reads) →
+      value wire = some coefficients :=
+  exact_bus_recovers_witness unique (bounded_modular_counts_exact characteristic emittedBound readsBound balanced)
+
 /-- LogUp's accumulator column adds the per-row fraction contributions.
     This model begins after the fraction equations have been interpreted. -/
 inductive Accumulates : Nat → List Nat → Nat → Prop where

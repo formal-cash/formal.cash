@@ -73,6 +73,16 @@ private theorem prefix_decode {left right : List UInt64}
         (fun w member => lc w (List.mem_cons_of_mem _ member))
         (fun w member => rc w (List.mem_cons_of_mem _ member)) followed)
 
+theorem digest_bytes_injective {left right : Digest}
+    (lc : ∀ word ∈ left.toList, word.toNat < 2 ^ 32)
+    (rc : ∀ word ∈ right.toList, word.toNat < 2 ^ 32)
+    (eq : digestBytes left = digestBytes right) : left = right :=
+  Array.toList_inj.mp (prefix_decode lc rc eq)
+
+theorem digest_bytes_length (digest : Digest) :
+    (digestBytes digest).length = 4 * digest.size := by
+  rw [digestBytes, flatWordsLength, Array.length_toList]
+
 private theorem rank_decode {left right : UInt16}
     (same : [UInt8.ofNat left.toNat, UInt8.ofNat (left.toNat / 256)] =
       [UInt8.ofNat right.toNat, UInt8.ofNat (right.toNat / 256)]) : left = right := by

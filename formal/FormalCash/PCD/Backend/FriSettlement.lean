@@ -111,7 +111,7 @@ theorem coincident_paths_agree {α : Type} {hash : α → α → α} {depth : Na
     a = b ∧ left = right :=
   Prod.mk.inj (Option.some.inj (h₁.symm.trans h₂))
 
-private theorem carrier_encoding_injective {a b : Carrier}
+theorem carrier_encoding_injective {a b : Carrier}
     (av : a.txid.isValid) (bv : b.txid.isValid) (encoded : a.encode = b.encode) : a = b := by
   simp only [Carrier.encode, List.append_assoc] at encoded
   obtain ⟨txid, rest⟩ := List.append_inj encoded (av.trans bv.symm)
