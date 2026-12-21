@@ -62,6 +62,8 @@ const PCD_SHARED_THEOREMS: &[&str] = &[
     "FormalCash.PCD.CanonicalReplay.qualification_branch_coverage",
     "FormalCash.PCD.AuthenticatedReplay.settled_position_agrees",
     "FormalCash.PCD.AuthenticatedReplay.settled_shared_input_agrees",
+    "FormalCash.PCD.AuthenticatedReplay.fce1_agreement",
+    "FormalCash.PCD.AuthenticatedReplay.compatible_of_agreement",
     "FormalCash.PCD.AuthenticatedReplay.authenticated_histories_compatible",
     "FormalCash.PCD.AuthenticatedReplay.authenticated_histories_replay",
 ];

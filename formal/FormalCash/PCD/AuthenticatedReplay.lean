@@ -64,6 +64,39 @@ theorem settled_shared_input_agrees {view : SettlementView}
     hl.1 hr.1 leftSpend rightSpend
   exact record_agreement binding fl fr hl hr pl pr sameTx
 
+/-- Both branches use one fixed settlement predicate for the same asset and chain view.
+    The ledger supplies local producer checks and coverage independently. -/
+structure SettlementAgreement (valid : Event → Prop) : Prop where
+  position : ∀ {a b}, valid a → valid b → a.ordinal = b.ordinal → a = b
+  consumer : ∀ {a b} {ref : OutputRef}, valid a → valid b →
+    ref ∈ a.inputs → ref ∈ b.inputs → a = b
+
+theorem fce1_agreement {view : SettlementView}
+    (faithful : IndexFaithful view.chain view.indexed view.factFor)
+    (binding : view.hash.CollisionResistant) : SettlementAgreement (Settled view) where
+  position := settled_position_agrees binding
+  consumer := fun ha hb => settled_shared_input_agrees faithful binding ha hb
+
+theorem compatible_of_agreement {valid : Event → Prop} {left right : List Event}
+    (sound : SettlementAgreement valid)
+    (leftLocal : HistoryLocal left) (rightLocal : HistoryLocal right)
+    (leftSettled : ∀ event ∈ left, valid event) (rightSettled : ∀ event ∈ right, valid event)
+    {endOrdinal : Nat} (coverage : ∀ ordinal, ordinal < endOrdinal ↔
+      ∃ event ∈ left ++ right, event.ordinal = ordinal) : Compatible left right := by
+  have settled : ∀ a ∈ left ++ right, valid a := by
+    intro a member
+    exact (List.mem_append.mp member).elim
+      (leftSettled a) (rightSettled a)
+  have agreement : ∀ a ∈ left ++ right, ∀ b ∈ left ++ right, a.ordinal = b.ordinal → a = b :=
+    fun a ha b hb => sound.position (settled a ha) (settled b hb)
+  refine ⟨agreement, union_dense_of_coverage agreement coverage,
+    fun _ member => union_local_of_history leftLocal rightLocal agreement member,
+    ?_⟩
+  intro a ha b hb distinct ref leftUses rightUses
+  exact distinct (sound.consumer
+    (settled a (List.mem_append.mpr (mem_union.mp ha)))
+    (settled b (List.mem_append.mpr (mem_union.mp hb))) leftUses rightUses)
+
 /-- The two histories can be joined if they cover the no-gap replay interval
     of the qualification ledger. Canonical settlement supplies agreement and
     unique spending. Local producer closure supplies the input values. -/
@@ -72,20 +105,10 @@ theorem authenticated_histories_compatible {view : SettlementView} {left right :
     (binding : view.hash.CollisionResistant)
     (acceptedLeft : AcceptedHistory view left) (acceptedRight : AcceptedHistory view right)
     {endOrdinal : Nat} (coverage : ∀ ordinal, ordinal < endOrdinal ↔
-      ∃ event ∈ left ++ right, event.ordinal = ordinal) : Compatible left right := by
-  have settled : ∀ a ∈ left ++ right, Settled view a := by
-    intro a member
-    exact (List.mem_append.mp member).elim
-      (acceptedLeft.settlement a) (acceptedRight.settlement a)
-  have agreement : ∀ a ∈ left ++ right, ∀ b ∈ left ++ right, a.ordinal = b.ordinal → a = b :=
-    fun a ha b hb => settled_position_agrees binding (settled a ha) (settled b hb)
-  refine ⟨agreement, union_dense_of_coverage agreement coverage,
-    fun _ member => union_local_of_history acceptedLeft.localSteps acceptedRight.localSteps agreement member,
-    ?_⟩
-  intro a ha b hb distinct ref leftUses rightUses
-  exact distinct (settled_shared_input_agrees faithful binding
-    (settled a (List.mem_append.mpr (mem_union.mp ha)))
-    (settled b (List.mem_append.mpr (mem_union.mp hb))) leftUses rightUses)
+      ∃ event ∈ left ++ right, event.ordinal = ordinal) : Compatible left right :=
+  compatible_of_agreement (fce1_agreement faithful binding)
+    acceptedLeft.localSteps acceptedRight.localSteps
+    acceptedLeft.settlement acceptedRight.settlement coverage
 
 theorem authenticated_histories_replay {view : SettlementView} {left right : List Event}
     (faithful : IndexFaithful view.chain view.indexed view.factFor)

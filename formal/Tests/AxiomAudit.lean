@@ -67,6 +67,8 @@ import FormalCash
 #print axioms FormalCash.PCD.CanonicalReplay.qualification_branch_coverage
 #print axioms FormalCash.PCD.AuthenticatedReplay.settled_position_agrees
 #print axioms FormalCash.PCD.AuthenticatedReplay.settled_shared_input_agrees
+#print axioms FormalCash.PCD.AuthenticatedReplay.fce1_agreement
+#print axioms FormalCash.PCD.AuthenticatedReplay.compatible_of_agreement
 #print axioms FormalCash.PCD.AuthenticatedReplay.authenticated_histories_compatible
 #print axioms FormalCash.PCD.AuthenticatedReplay.authenticated_histories_replay
 

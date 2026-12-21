@@ -346,9 +346,9 @@ def main() -> None:
             "--test",
             "whir_integration",
         )
-        run("cargo", "run", "--profile", profile, "-q", "-p", "fc-wallet", "--", "demo")
+        run("cargo", "run", "--profile", profile, "-q", "-p", "fc-wallet", "--bin", "fc-wallet", "--", "demo")
     elif args.tier == "demo":
-        run("cargo", "run", "--profile", profile, "-q", "-p", "fc-wallet", "--", "demo")
+        run("cargo", "run", "--profile", profile, "-q", "-p", "fc-wallet", "--bin", "fc-wallet", "--", "demo")
         build_and_verify_wasm_v8()
     elif args.tier == "audit-lean":
         import re
