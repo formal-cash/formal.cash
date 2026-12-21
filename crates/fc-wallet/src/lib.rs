@@ -40,6 +40,8 @@ use fc_zcash::{
 use serde::{Deserialize, Serialize};
 
 pub mod backup;
+#[cfg(feature = "pcd-fri")]
+pub mod recursive_wallet;
 #[allow(unsafe_code)]
 pub mod ffi;
 
@@ -1817,7 +1819,7 @@ pub fn run_full_lifecycle_demo_with_mode(
     let p2p_mode = ConsignmentProofMode::ProofChain(proof_chain);
     let proof_chain_hops_verified = match &p2p_mode {
         ConsignmentProofMode::ProofChain(chain) => verify_proof_chain_consignment_p2p(chain)?,
-        ConsignmentProofMode::Hybrid(_) | ConsignmentProofMode::FoldedPcd(_) => unreachable!(),
+        ConsignmentProofMode::Hybrid(_) | ConsignmentProofMode::FoldedPcd(_) | ConsignmentProofMode::RecursiveV1(_) => unreachable!(),
     };
     assert_eq!(proof_chain_hops_verified, 5);
 

@@ -28,3 +28,8 @@ x25519-dalek = { version = "2.0.1", features = ["static_secrets"] }
 [[bin]]
 name = "fc-wallet"
 path = "src/bin/fc-wallet.rs"
+
+[[bin]]
+name = "fc-pcd-wallet"
+path = "src/bin/fc-pcd-wallet.rs"
+required-features = ["pcd-fri"]

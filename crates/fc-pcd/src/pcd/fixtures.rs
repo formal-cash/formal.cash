@@ -206,11 +206,27 @@ pub fn linear(layers: u32, amount: u64) -> Result<(Genesis, Fixture), Applicatio
     if !(1..=64).contains(&layers) || amount == 0 {
         return Err(ApplicationError::Layout);
     }
-    let mint = delivery(1, amount);
+    linear_with_deliveries(
+        (1..=layers + 1).map(|i| delivery(i, amount)).collect(),
+        seal(0),
+        amount,
+    )
+}
+
+pub fn linear_with_deliveries(
+    deliveries: Vec<Delivery>,
+    authority: Seal,
+    amount: u64,
+) -> Result<(Genesis, Fixture), ApplicationError> {
+    if !(2..=65).contains(&deliveries.len()) || amount == 0 {
+        return Err(ApplicationError::Layout);
+    }
+    let mut deliveries = deliveries.into_iter();
+    let mint = deliveries.next().ok_or(ApplicationError::Layout)?;
     let genesis = Genesis {
         context: CONTEXT,
         cap: amount,
-        authority: seal(0),
+        authority,
         initial_note: mint.note.commitment(monetary_hash),
     };
     let mut ledger = ReferenceLedger::new(genesis.clone());
@@ -229,7 +245,7 @@ pub fn linear(layers: u32, amount: u64) -> Result<(Genesis, Fixture), Applicatio
         &[mint],
         false,
     )?;
-    for hop in 1..=layers {
+    for recipient in deliveries {
         let parent = fixture
             .events
             .last()
@@ -243,7 +259,7 @@ pub fn linear(layers: u32, amount: u64) -> Result<(Genesis, Fixture), Applicatio
             "pay",
             Action::Pay,
             &[parent],
-            &[delivery(hop + 1, amount)],
+            &[recipient],
             false,
         )?;
         assert_eq!(ledger.active_balance(), u128::from(amount));

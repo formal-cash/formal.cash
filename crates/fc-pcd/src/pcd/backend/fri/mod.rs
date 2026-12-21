@@ -1,6 +1,8 @@
 //! Experimental FRI counter and PCD v1 monetary fixtures.
 mod monetary;
-pub use monetary::{run_monetary_fork, run_monetary_prefix};
+pub use monetary::{
+    prove_fixture_event, run_monetary_fork, run_monetary_prefix, verify_fixture_proof, FixtureProof,
+};
 
 mod compose;
 mod leaf;

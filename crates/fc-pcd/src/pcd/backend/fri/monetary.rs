@@ -411,6 +411,84 @@ fn import(
     wire::open_continuation(NOTE_TAG, &note.verifier_bytes, &package, &expected)
 }
 
+/// Serialized continuation and the locally constructed verifier for the fixture.
+pub struct FixtureProof {
+    pub proof: Vec<u8>,
+    pub verifier: Vec<u8>,
+}
+
+impl From<Certified<MonetaryNote>> for FixtureProof {
+    fn from(note: Certified<MonetaryNote>) -> Self {
+        Self {
+            proof: note.proof_bytes,
+            verifier: note.verifier_bytes,
+        }
+    }
+}
+
+fn open_fixture_proof(
+    verifier: &[u8],
+    proof: &[u8],
+    claim: &NoteClaim,
+) -> Result<
+    (
+        p3_recursion::artifact::TypedArtifactVerifier<crate::in_circuit_recursion::FriStarkConfig>,
+        p3_recursion::artifact::VerifiedArtifactProof<crate::in_circuit_recursion::FriStarkConfig>,
+    ),
+    String,
+> {
+    use p3_field::PrimeField32;
+    use p3_recursion::artifact::{CanonicalStatement, PortableArtifactImport};
+
+    let authority = wire::decode_verifier(verifier)?;
+    let words = claim_words(claim)?;
+    let bytes: Vec<_> = words
+        .iter()
+        .flat_map(|word| word.as_canonical_u32().to_le_bytes())
+        .collect();
+    let verified = authority
+        .import_proof(proof, CanonicalStatement::new(&bytes, words.len()))
+        .map_err(|err| format!("verify fixture continuation: {err:?}"))?;
+    Ok((authority, verified))
+}
+
+/// Verify against a verifier supplied by the local fixture profile.
+pub fn verify_fixture_proof(
+    verifier: &[u8],
+    proof: &[u8],
+    claim: &NoteClaim,
+) -> Result<(), String> {
+    open_fixture_proof(verifier, proof, claim).map(|_| ())
+}
+
+/// Produce one continuation using the prior serialized proof as the only parent.
+pub fn prove_fixture_event(
+    genesis: &Genesis,
+    event: &Event,
+    parent: Option<(&[u8], &[u8])>,
+) -> Result<FixtureProof, String> {
+    match (event.action, event.parents.as_slice(), parent) {
+        (Action::Mint, [], None) => prove::<MonetaryNote>(genesis, event, 0).map(Into::into),
+        (Action::Pay, [claim], Some((verifier, proof))) => {
+            let (authority, verified) = open_fixture_proof(verifier, proof, claim)?;
+            let TrustedPreparedInput::BatchStark { proof, statement } = verified.as_input() else {
+                return Err("expected verified FRI monetary batch".into());
+            };
+            let step = prove::<MonetaryStep>(genesis, event, 0)?;
+            compose::monetary_advance(
+                compose::Input {
+                    proof,
+                    verifier: authority.verifier(),
+                    claim: statement,
+                },
+                &step,
+            )
+            .map(Into::into)
+        }
+        _ => Err("unsupported linear fixture action".into()),
+    }
+}
+
 /// Prove a mint continuation and a chain of full monetary and settlement proofs.
 pub fn run_monetary_prefix(layers: u32, amount: u64) -> Result<(), String> {
     let (genesis, fixture) = fixtures::linear(layers, amount).map_err(|e| format!("{e:?}"))?;

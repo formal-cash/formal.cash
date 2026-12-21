@@ -1406,6 +1406,38 @@ pub enum ConsignmentProofMode {
     ProofChain(ProofChainConsignment),
     /// Pure constant-size folded consignment (`FoldAir` digest-chained PQ-PCD).
     FoldedPcd(FoldedConsignment),
+    /// Versioned PCD v1 continuation. Verification requires a local profile.
+    RecursiveV1(RecursiveV1),
+
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecursiveV1(Vec<u8>);
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum RecursiveV1Error {
+    UnsupportedVersion,
+    WrongProfile,
+    Codec(fc_boundary::pcd::CodecError),
+}
+
+impl RecursiveV1 {
+    pub fn decode(bytes: &[u8], profile: &fc_boundary::pcd::ProofProfile) -> Result<Self, RecursiveV1Error> {
+        if !bytes.starts_with(b"FCW1") {
+            return Err(RecursiveV1Error::UnsupportedVersion);
+        }
+        fc_boundary::pcd::ContinuationEnvelope::decode(bytes, profile).map_err(|error| {
+            match error {
+                fc_boundary::pcd::CodecError::Context => RecursiveV1Error::WrongProfile,
+                other => RecursiveV1Error::Codec(other),
+            }
+        })?;
+        Ok(Self(bytes.to_vec()))
+    }
+
+    pub fn envelope(&self, profile: &fc_boundary::pcd::ProofProfile) -> Result<fc_boundary::pcd::ContinuationEnvelope<'_>, fc_boundary::pcd::CodecError> {
+        fc_boundary::pcd::ContinuationEnvelope::decode(&self.0, profile)
+    }
 }
 
 /// Verify a `HybridConsignment` (`Option<RecursiveCheckpoint> + tail_hops`):
@@ -2821,7 +2853,7 @@ mod tests {
                 .expect("valid 4-hop ProofChainConsignment must verify");
                 assert_eq!(n, 4);
             }
-            ConsignmentProofMode::Hybrid(_) | ConsignmentProofMode::FoldedPcd(_) => {
+            ConsignmentProofMode::Hybrid(_) | ConsignmentProofMode::FoldedPcd(_) | ConsignmentProofMode::RecursiveV1(_) => {
                 panic!("expected ProofChain mode")
             }
         }
@@ -2985,5 +3017,29 @@ mod tests {
             verify_hybrid_consignment(&wrong_cp, |_| Ok(()), |_| Ok(())),
             Err(CsvError::AssetIdMismatch)
         );
+    }
+}
+
+#[cfg(test)]
+mod recursive_v1_tests {
+    use super::*;
+    use fc_boundary::pcd::{BackendId, ProofProfile};
+
+    #[test]
+    fn recursive_v1_rejects_wrong_version_and_profile() {
+        let bytes = fc_boundary::decode_hex(
+            include_str!("../../../fixtures/pcd/v1/continuation.hex").trim(),
+        ).unwrap();
+        let profile = ProofProfile {
+            backend: BackendId::Fri, profile_id: [2; 32], max_layer: Some(64),
+            max_proof: 32, max_delivery: 32,
+        };
+        let decoded = RecursiveV1::decode(&bytes, &profile).unwrap();
+        assert_eq!(decoded.envelope(&profile).unwrap().proof, &[1, 2]);
+        let wrong = ProofProfile { profile_id: [99; 32], ..profile };
+        assert_eq!(RecursiveV1::decode(&bytes, &wrong), Err(RecursiveV1Error::WrongProfile));
+        let mut unknown = bytes;
+        unknown[3] = b'2';
+        assert_eq!(RecursiveV1::decode(&unknown, &profile), Err(RecursiveV1Error::UnsupportedVersion));
     }
 }
