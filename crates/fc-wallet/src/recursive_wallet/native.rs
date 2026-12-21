@@ -50,6 +50,12 @@ pub trait Chain {
     fn domain(&self) -> SettlementDomain;
     fn height(&self) -> u32;
     fn inspect(&self, signed: &[u8]) -> Result<Effect>;
+    /// Optional authenticated block hash on the same selected fork as all
+    /// other reads. Equality must commit to the entire preceding history
+    /// and the validated transactions in this block. None forces full replay.
+    fn selected_block(&self, _height: u32) -> Result<Option<Hash32>> {
+        Ok(None)
+    }
     fn transaction(&self, txid: Hash32) -> Result<Option<(Position, Effect)>>;
     fn spender(&self, token: Token) -> Result<Option<Hash32>>;
     fn submit(&self, signed: &[u8]) -> Result<()>;

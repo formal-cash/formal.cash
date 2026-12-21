@@ -101,6 +101,44 @@ structure Checked (v : View) (s : Schedule) (effectId : Witness → Hash32)
   digest : commitment v.mode w.effect = some w.transition
   projected : v.project w.effect w.transition = some w.event
 
+/-- A precomputed successor is indexed by the complete parent identity.
+    The qualification premise is checked for every table entry in Rust.
+    A missing entry uses the original compiler. -/
+def withPayIndex (c : Compiler) (index : Hash32 → Option Hash32) : Compiler :=
+  { c with pay := fun parent => (index parent).or (c.pay parent) }
+
+theorem indexed_replay (c : Compiler) (index : Hash32 → Option Hash32)
+    (exactHit : ∀ p q, index p = some q → c.pay p = some q) (t : Tree) :
+    (withPayIndex c index).replay t = c.replay t := by
+  have same : (fun parent => (index parent).or (c.pay parent)) = c.pay := by
+    funext p
+    cases h : index p with
+    | none => rfl
+    | some q => exact (exactHit p q h).symm
+  unfold withPayIndex
+  rw [same]
+
+/-- Matching an authenticated anchor must imply agreement on selected
+    effects through its height, under the same projection and schedule.
+    A fork above that anchor need not extend the entire previous view. -/
+structure PrefixAgreement (old next : View) (height : Nat) : Prop where
+  mode : old.mode = next.mode
+  project : old.project = next.project
+  selected : ∀ i tx, old.atOrdinal i = some tx → tx.height ≤ height →
+    next.atOrdinal i = some tx
+
+theorem cached_receipt {old next : View} {height : Nat} {s : Schedule}
+    {id : Witness → Hash32} {k : Hash32} {w : Witness}
+    (anchor : PrefixAgreement old next height)
+    (below : w.effect.height ≤ height) (prior : Checked old s id k w) :
+    Checked next s id k w := by
+  refine ⟨prior.keyMatches, prior.ordinal, prior.clock,
+    anchor.selected _ _ prior.selected below, prior.observed, ?_, ?_⟩
+  · rw [← anchor.mode]
+    exact prior.digest
+  · rw [← anchor.project]
+    exact prior.projected
+
 /-- Input resolution is the application readout obligation. It includes the
     private seal opening and the fixed authority for issuance. -/
 inductive Carrier (v : View) (tx : Effect) (token : Hash32) : Action → List OutputRef → Prop where

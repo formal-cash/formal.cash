@@ -91,6 +91,8 @@ import FormalCash
 #print axioms FormalCash.PCD.FriNative.merge_distinct
 #print axioms FormalCash.PCD.FriNative.derived_artifacts
 #print axioms FormalCash.PCD.FriNative.lineage_artifact
+#print axioms FormalCash.PCD.FriNative.indexed_replay
+#print axioms FormalCash.PCD.FriNative.cached_receipt
 #print axioms FormalCash.PCD.ClaimV2.claim_length
 #print axioms FormalCash.PCD.ClaimV2.claim_injective
 #print axioms FormalCash.PCD.ClaimV2.words_length

@@ -13,7 +13,9 @@ impl View {
         self.chain.push((
             Position {
                 height,
-                block: [height as u8; 32],
+                block: sha3_256(
+                    &pack(&(self.chain.last().map(|(p, _)| p.block), height, tx.txid)).unwrap(),
+                ),
                 index: 1,
             },
             tx,
@@ -35,7 +37,7 @@ impl Chain for View {
             txid: sha3_256(bytes),
             transition,
             ironwood,
-            expiry: 500,
+            expiry: 1000,
         })
     }
     fn transaction(&self, id: Hash32) -> Result<Option<(Position, Effect)>> {
@@ -291,3 +293,5 @@ fn legacy_journal_requires_explicit_profile() {
     let old = DagWallet::open_pr7(&a.local, &a.backup, [9; 32]).unwrap();
     assert_eq!(old.load().unwrap().identity, [1; 32]);
 }
+
+mod benchmark;

@@ -5,7 +5,7 @@ use super::*;
 use crate::in_circuit_recursion::FriStarkConfig;
 use compose::Topology;
 use p3_recursion::artifact::{TypedArtifactVerifier, VerifiedArtifactProof};
-use std::{cell::RefCell, collections::VecDeque};
+use std::{cell::RefCell, collections::VecDeque, sync::OnceLock};
 
 macro_rules! sample {
     ($name:literal) => {
@@ -69,12 +69,13 @@ impl Sample {
     }
 }
 
-type CacheEntry = ((u8, Vec<Hash32>), Vec<Vec<u8>>);
+type CacheKey = (u8, Vec<Hash32>);
 
 #[derive(Default)]
 struct Compiler {
     samples: BTreeMap<(usize, Vec<usize>), Sample>,
-    cache: VecDeque<CacheEntry>,
+    cache: BTreeMap<CacheKey, Vec<Vec<u8>>>,
+    fifo: VecDeque<CacheKey>,
 }
 
 impl Compiler {
@@ -141,7 +142,7 @@ impl Compiler {
             action as u8,
             parents.iter().map(|v| pin(v)).collect::<Vec<_>>(),
         );
-        if let Some((_, v)) = self.cache.iter().find(|(k, _)| *k == key) {
+        if let Some(v) = self.cache.get(&key) {
             return Ok(v.clone());
         }
         self.install()?;
@@ -158,9 +159,11 @@ impl Compiler {
             _ => return Err("invalid recursive topology".into()),
         };
         if self.cache.len() >= Envelope::MAX_NODES {
-            self.cache.pop_front();
+            self.cache
+                .remove(&self.fifo.pop_front().expect("nonempty compiler cache"));
         }
-        self.cache.push_back((key, results.clone()));
+        self.fifo.push_back(key.clone());
+        self.cache.insert(key, results.clone());
         Ok(results)
     }
 }
@@ -169,9 +172,62 @@ thread_local! {
     static COMPILER: RefCell<Compiler> = RefCell::new(Compiler::default());
 }
 
+// These are exact, locally compiled Pay successors of the Regtest mint.
+// The archived PR 8 identities independently pin every reconstructed byte
+// string. Branch parents miss the index even at the same depth.
+const PAY_WIDTH: usize = 459;
+const PAY_PREFIX: &[u8] = sample!("pay-prefix");
+const PATCH: [usize; 37] = [
+    90, 94, 98, 99, 135, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 330, 331,
+    332, 333, 334, 335, 336, 337, 338, 339, 340, 341, 342, 343, 344, 345, 346, 347, 348,
+];
+
+fn prefix_artifact(index: usize) -> Vec<u8> {
+    let mut bytes = PAY_PREFIX[..PAY_WIDTH].to_vec();
+    if index != 0 {
+        let start = PAY_WIDTH + (index - 1) * PATCH.len();
+        for (offset, value) in PATCH
+            .into_iter()
+            .zip(&PAY_PREFIX[start..start + PATCH.len()])
+        {
+            bytes[offset] = *value;
+        }
+    }
+    bytes
+}
+
+fn prefix_index() -> &'static BTreeMap<Hash32, usize> {
+    static INDEX: OnceLock<BTreeMap<Hash32, usize>> = OnceLock::new();
+    INDEX.get_or_init(|| {
+        let mut previous = pin(mint());
+        let mut index = BTreeMap::new();
+        for (i, row) in include_str!("../../../../../../../../fixtures/pcd/v2/pay-depths.csv")
+            .lines()
+            .skip(1)
+            .enumerate()
+        {
+            assert!(index.insert(previous, i).is_none());
+            previous = pin(&prefix_artifact(i));
+            assert_eq!(
+                Some(previous),
+                row.split(',')
+                    .nth(1)
+                    .and_then(fc_boundary::decode_hash32_hex)
+            );
+        }
+        assert_eq!(index.len(), Envelope::MAX_DEPTH - 1);
+        index
+    })
+}
+
 // The arguments are exclusively derived by the registry, never decoded
 // from packet-supplied verifier bytes.
 pub(super) fn outputs(action: Action, parents: &[Vec<u8>]) -> Result<Vec<Vec<u8>>, String> {
+    if let (Action::Pay, [parent]) = (action, parents) {
+        if let Some(&i) = prefix_index().get(&pin(parent)) {
+            return Ok(vec![prefix_artifact(i)]);
+        }
+    }
     COMPILER.with(|compiler| compiler.borrow_mut().outputs(action, parents))
 }
 
@@ -267,6 +323,7 @@ fn full_depth_identities() {
         "payment_depth,verifier_sha3_256,verifier_bytes,statement_words,trace_degree_bits\n",
     );
     let start = Instant::now();
+    let mut artifacts = Vec::<u8>::new();
     for depth in 1..Envelope::MAX_DEPTH {
         parent = compiler
             .outputs(Action::Pay, &[parent])
@@ -291,6 +348,18 @@ fn full_depth_identities() {
                 .join(" ")
         )
         .unwrap();
+        assert_eq!(parent, prefix_artifact(depth - 1));
+        if depth == 1 {
+            artifacts.extend_from_slice(&parent);
+        } else {
+            artifacts.extend(PATCH.map(|i| parent[i]));
+        }
+        if matches!(depth, 1 | 10 | 100 | 511) {
+            eprintln!(
+                "compile depth={depth} elapsed_us={}",
+                start.elapsed().as_micros()
+            );
+        }
         shapes.insert(bits);
         assert!(ids.insert(id));
     }
@@ -300,6 +369,10 @@ fn full_depth_identities() {
         shapes.len(),
         start.elapsed()
     );
+    assert_eq!(artifacts, PAY_PREFIX);
+    if let Some(path) = std::env::var_os("FC_NATIVE_PAY_ARTIFACTS") {
+        std::fs::write(path, &artifacts).unwrap();
+    }
     if let Some(path) = std::env::var_os("FC_NATIVE_DEPTH_CSV") {
         std::fs::write(path, rows).unwrap();
     }
@@ -316,7 +389,34 @@ fn ordered_children_and_slot_are_part_of_the_cache_key() {
     let mut reversed = slots.clone();
     reversed.reverse();
     assert_ne!(forward, compiler.outputs(Action::Merge, &reversed).unwrap());
-    compiler.cache.clear();
+    compiler = Compiler::default();
     assert_eq!(forward, compiler.outputs(Action::Merge, &slots).unwrap());
     assert!(compiler.outputs(Action::Merge, &slots[..1]).is_err());
+}
+
+#[test]
+fn indexed_pay_prefix() {
+    let start = Instant::now();
+    let mut parent = mint().to_vec();
+    let mut ids = BTreeSet::new();
+    for depth in 1..Envelope::MAX_DEPTH {
+        parent = outputs(Action::Pay, &[parent]).unwrap().pop().unwrap();
+        assert_eq!(parent, prefix_artifact(depth - 1));
+        let verifier = wire::decode_verifier(&parent, prepared::POLICY).unwrap();
+        assert_eq!(verifier.schema().base_len(), Claim::WORDS);
+        assert_eq!(
+            verifier.verifier().relation().trace_degree_bits(),
+            &[9, 8, 15, 13, 14, 2]
+        );
+        assert!(ids.insert(pin(&parent)));
+        if matches!(depth, 1 | 10 | 100 | 511) {
+            eprintln!(
+                "indexed depth={depth} elapsed_us={}",
+                start.elapsed().as_micros()
+            );
+        }
+    }
+    assert!(!prefix_index().contains_key(&pin(&parent)));
+    assert!(!prefix_index().contains_key(&pin(artifact(PROJECTION))));
+    COMPILER.with(|c| assert!(c.borrow().samples.is_empty()));
 }

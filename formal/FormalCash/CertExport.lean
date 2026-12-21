@@ -454,6 +454,8 @@ def pcdSharedTargets : List Name :=
   , `FormalCash.PCD.FriNative.merge_distinct
   , `FormalCash.PCD.FriNative.derived_artifacts
   , `FormalCash.PCD.FriNative.lineage_artifact
+  , `FormalCash.PCD.FriNative.indexed_replay
+  , `FormalCash.PCD.FriNative.cached_receipt
   , `FormalCash.PCD.ClaimV2.claim_length
   , `FormalCash.PCD.ClaimV2.claim_injective
   , `FormalCash.PCD.ClaimV2.words_length

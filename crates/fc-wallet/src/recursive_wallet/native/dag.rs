@@ -205,7 +205,31 @@ enum Routes {
     Legacy,
 }
 
-pub struct DagWallet<'a>(Wallet<'a>, Routes);
+/// One successfully checked history. No serialization or caller-supplied
+/// facts. The anchor is the unique tip, strictly above every ancestor.
+#[derive(Default)]
+pub struct VerificationSession {
+    anchor: Option<(SettlementDomain, Position)>,
+    facts: Facts,
+    reused: usize,
+}
+
+impl VerificationSession {
+    pub fn reused_receipts(&self) -> usize {
+        self.reused
+    }
+
+    fn selected(&self, c: &dyn Chain) -> Result<bool> {
+        let Some((domain, tip)) = self.anchor else {
+            return Ok(false);
+        };
+        Ok(domain == c.domain()
+            && tip.height <= c.height()
+            && c.selected_block(tip.height)? == Some(tip.block))
+    }
+}
+
+pub struct DagWallet<'a>(Wallet<'a>, Routes, std::cell::RefCell<VerificationSession>);
 
 impl<'a> DagWallet<'a> {
     fn connect(local: &'a Path, backup: &'a Path, key: Hash32, routes: Routes) -> Result<Self> {
@@ -220,7 +244,7 @@ impl<'a> DagWallet<'a> {
             },
         ))?);
         w.profile.max_layer = Some((Envelope::MAX_DEPTH - 1) as u16);
-        Ok(Self(w, routes))
+        Ok(Self(w, routes, Default::default()))
     }
 
     /// Empty inventory provisions the mint. Two tokens provision a merger.
@@ -277,12 +301,21 @@ impl<'a> DagWallet<'a> {
         self.0.invoice_for(r)
     }
 
-    fn read_coin(&self, c: &dyn Chain, index: usize, r: &Reservation, wire: &[u8]) -> Result<Coin> {
+    fn read_coin(
+        &self,
+        c: &dyn Chain,
+        index: usize,
+        r: &Reservation,
+        wire: &[u8],
+        session: &mut VerificationSession,
+    ) -> Result<Coin> {
         let plain = self.0.decrypt(r, wire)?;
         let env = Envelope::decode(&plain, self.domain().context, &self.0.profile)
             .map_err(|_| "invalid branch envelope")?;
         let (packet, note, ack) = self.0.payload(r, &env)?;
         let mut facts = Facts::new();
+        let selected = session.selected(c)?;
+        let mut reused = 0;
         for row in &env.receipts {
             let evidence: Evidence = unpack(row.evidence)?;
             if pack(&evidence)? != row.evidence {
@@ -296,6 +329,16 @@ impl<'a> DagWallet<'a> {
                     output_index,
                 })
                 .collect();
+            if selected {
+                if let Some(f) = session.facts.get(&row.effect_id) {
+                    if f.evidence != evidence || f.parents != parents {
+                        return Err("changed receipt for cached effect".into());
+                    }
+                    facts.insert(row.effect_id, f.clone());
+                    reused += 1;
+                    continue;
+                }
+            }
             let (actions, transition) = evidence.select(c)?;
             facts.insert(
                 row.effect_id,
@@ -314,6 +357,12 @@ impl<'a> DagWallet<'a> {
         if env.layer != Some(depth as u16) {
             return Err("wrong receipt depth".into());
         }
+        session.anchor = Some((
+            self.domain(),
+            facts[&env.claim.output.event_id].evidence.position,
+        ));
+        session.facts = facts.clone();
+        session.reused = reused;
         Ok(Coin {
             index,
             claim: env.claim,
@@ -325,10 +374,22 @@ impl<'a> DagWallet<'a> {
     }
 
     pub fn receive(&self, c: &dyn Chain, index: usize, wire: &[u8]) -> Result<Hash32> {
+        self.receive_with_session(c, index, wire, &mut self.2.borrow_mut())
+    }
+
+    /// Share a bounded history across successive receiving wallets. Every
+    /// delivery still checks its own proof, DAG, invoice and spend status.
+    pub fn receive_with_session(
+        &self,
+        c: &dyn Chain,
+        index: usize,
+        wire: &[u8],
+        session: &mut VerificationSession,
+    ) -> Result<Hash32> {
         self.0.check_chain(c)?;
         let mut j = self.load()?;
         let r = j.receive.get(index).ok_or("unknown reservation")?;
-        let coin = self.read_coin(c, index, r, wire)?;
+        let coin = self.read_coin(c, index, r, wire, session)?;
         let tip = coin.facts[&coin.claim.output.event_id].evidence.txid;
         if let Some(saved) = &j.credit[index] {
             if saved.wire == wire {
@@ -359,7 +420,13 @@ impl<'a> DagWallet<'a> {
         let mut coins = vec![];
         for (i, saved) in j.credit.iter().enumerate() {
             if let Some(s) = saved {
-                coins.push(self.read_coin(c, i, &j.receive[i], &s.wire)?);
+                coins.push(self.read_coin(
+                    c,
+                    i,
+                    &j.receive[i],
+                    &s.wire,
+                    &mut self.2.borrow_mut(),
+                )?);
             }
         }
         coins.sort_by_key(|coin| coin.claim.output);
@@ -563,6 +630,21 @@ impl<'a> DagWallet<'a> {
         let mut j = self.load()?;
         let p = j.pending.as_ref().ok_or("no reserved transfer")?;
         for saved in j.credit.iter().flatten() {
+            // The journal was written only after checking one exact DAG.
+            // Its selected tip commits to every earlier recorded position.
+            let (_, tip) = saved
+                .positions
+                .iter()
+                .find(|(id, _)| *id == saved.tip)
+                .ok_or("missing saved tip")?;
+            if tip.height <= c.height() {
+                if let Some(block) = c.selected_block(tip.height)? {
+                    if block != tip.block {
+                        return self.invalidate(&mut j, Status::Orphaned);
+                    }
+                    continue;
+                }
+            }
             for &(txid, pos) in &saved.positions {
                 if c.transaction(txid)?.map(|v| v.0) != Some(pos) {
                     return self.invalidate(&mut j, Status::Orphaned);

@@ -98,6 +98,13 @@ impl Chain for Session {
             .map(|(_, e)| e.clone())
             .ok_or("wrong signed transaction".into())
     }
+    fn selected_block(&self, height: u32) -> Result<Option<Hash32>> {
+        Ok(self
+            .selected
+            .iter()
+            .find(|(p, _)| p.height == height)
+            .map(|(p, _)| p.block))
+    }
     fn transaction(&self, id: Hash32) -> Result<Option<(Position, Effect)>> {
         Ok(self.selected.iter().find(|(_, tx)| tx.txid == id).cloned())
     }
