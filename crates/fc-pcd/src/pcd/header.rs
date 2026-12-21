@@ -51,3 +51,22 @@ mod sealed {
     impl Sealed for super::NoteHeader {}
     impl Sealed for super::PairHeader {}
 }
+
+/// V2 stays outside the V1 Header trait so an existing backend cannot accept it.
+pub enum NativeHeader<'a> {
+    Note(
+        &'a fc_boundary::pcd::v2::NoteClaim,
+        &'a super::native::OutputNote,
+    ),
+    Pair(&'a fc_boundary::pcd::v2::PairClaim),
+}
+
+impl NativeHeader<'_> {
+    pub fn encode(&self, ctx: Context) -> Result<Vec<u8>, CodecError> {
+        match self {
+            Self::Note(c, n) if c.context == ctx && n.matches(c) => Ok(c.encode()?.to_vec()),
+            Self::Pair(pair) if pair.parents()[0].context == ctx => Ok(pair.encode()?.to_vec()),
+            _ => Err(CodecError::Context),
+        }
+    }
+}

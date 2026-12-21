@@ -73,6 +73,10 @@ import FormalCash
 #print axioms FormalCash.PCD.NativeSettlement.same_effect
 #print axioms FormalCash.PCD.NativeSettlement.unique_mint
 #print axioms FormalCash.PCD.NativeSettlement.native_agreement
+#print axioms FormalCash.PCD.ClaimV2.claim_length
+#print axioms FormalCash.PCD.ClaimV2.claim_injective
+#print axioms FormalCash.PCD.ClaimV2.words_length
+#print axioms FormalCash.PCD.ClaimV2.words_injective
 #print axioms FormalCash.PCD.AuthenticatedReplay.authenticated_histories_compatible
 #print axioms FormalCash.PCD.AuthenticatedReplay.authenticated_histories_replay
 

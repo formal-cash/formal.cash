@@ -190,6 +190,9 @@ def main() -> None:
             cwd=ROOT / "formal",
         )
 
+        run(lake, "--quiet", "exe", "pcd_vectors", "--v2",
+            str(ROOT / "fixtures" / "pcd" / "v2" / "claim.bin"), cwd=ROOT / "formal")
+
         import hashlib
         import json
 

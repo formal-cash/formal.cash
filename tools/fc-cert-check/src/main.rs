@@ -68,6 +68,10 @@ const PCD_SHARED_THEOREMS: &[&str] = &[
     "FormalCash.PCD.NativeSettlement.same_effect",
     "FormalCash.PCD.NativeSettlement.unique_mint",
     "FormalCash.PCD.NativeSettlement.native_agreement",
+    "FormalCash.PCD.ClaimV2.claim_length",
+    "FormalCash.PCD.ClaimV2.claim_injective",
+    "FormalCash.PCD.ClaimV2.words_length",
+    "FormalCash.PCD.ClaimV2.words_injective",
     "FormalCash.PCD.AuthenticatedReplay.authenticated_histories_compatible",
     "FormalCash.PCD.AuthenticatedReplay.authenticated_histories_replay",
 ];

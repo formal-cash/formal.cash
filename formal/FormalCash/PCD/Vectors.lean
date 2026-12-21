@@ -1,3 +1,4 @@
+import FormalCash.PCD.ClaimV2
 import FormalCash.PCD.Header
 import FormalCash.PCD.Settlement
 
@@ -165,9 +166,24 @@ def run (path : System.FilePath) : IO Unit := do
     throw (IO.userError "canonical envelope differs")
   IO.println s!"{path}: matched {projected.length} block prefixes, facts, claims and envelope bytes"
 
+def runV2 (path : System.FilePath) : IO Unit := do
+  let hash (n : UInt8) : Hash32 := ⟨List.replicate 32 n⟩
+  let note : NoteClaim := ⟨⟨3, hash 1, hash 2⟩, hash 3, 1, hash 4,
+    #[1,2,3,4,5,6,7,8], 0x11223344, 0x55667788, 0⟩
+  let policy := digestBytes (hashBytes 32 [0])
+  unless policy = ClaimV2.unconditional do
+    throw (IO.userError "FCQ2 unconditional policy digest mismatch")
+  let bytes := ClaimV2.encode ⟨note, ⟨policy⟩⟩
+  let expected ← IO.FS.readBinFile path
+  unless bytes = expected.data.toList do
+    throw (IO.userError "canonical FCQ2 bytes differ")
+  IO.println "FCQ2 matched all 210 bytes including the unconditional policy"
+
 end FormalCash.PCD.Vectors
 
 def main (args : List String) : IO Unit := do
+  if let ["--v2", path] := args then
+    return ← FormalCash.PCD.Vectors.runV2 path
   if args.isEmpty then throw (IO.userError "expected fixture path(s) without their suffix")
   for path in args do
     FormalCash.PCD.Vectors.run path

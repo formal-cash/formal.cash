@@ -1,5 +1,6 @@
 //! Version 1 PCD records shared by applications and backends.
 
+pub mod v2;
 use alloc::vec::Vec;
 
 use crate::{pack_koala_root, unpack_koala_root, CoinKind, Hash32, KoalaRoot, ZcashOutpoint};

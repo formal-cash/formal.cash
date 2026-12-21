@@ -469,6 +469,25 @@ pub fn required_vesting_locked(grant_inputs: &[&Note], block_height: u64) -> u64
     share_req.max(grant_floor) as u64
 }
 
+/// Common monetary check for bounded vectors of u64 amounts.
+pub fn check_conservation(
+    inputs_sum: u128,
+    outputs_sum: u128,
+    burn_amount: u64,
+) -> Result<(), CsvError> {
+    let outputs_plus_burn = outputs_sum
+        .checked_add(u128::from(burn_amount))
+        .ok_or(CsvError::AmountOverflow)?;
+    if inputs_sum != outputs_plus_burn {
+        return Err(CsvError::ConservationViolation {
+            inputs_sum,
+            outputs_plus_burn,
+        });
+    }
+
+    Ok(())
+}
+
 /// Validate a CSV `Transition` against every rule of `validTransition` in `Policy.lean`.
 /// Returns the deterministic `body_digest` on success.
 pub fn validate_transition(
@@ -528,13 +547,7 @@ pub fn validate_transition(
     }
 
     // 2. Exact conservation: sum(inputs) == sum(outputs) + burn_amount
-    let outputs_plus_burn = outputs_sum + (tx.burn_amount as u128);
-    if inputs_sum != outputs_plus_burn {
-        return Err(CsvError::ConservationViolation {
-            inputs_sum,
-            outputs_plus_burn,
-        });
-    }
+    check_conservation(inputs_sum, outputs_sum, tx.burn_amount)?;
 
     // 3. Deterministic body_digest for SpendAuth & Policy witnesses
     let digest = tx.body_digest(genesis_id, asset_id, env.hash_fn);

@@ -71,3 +71,50 @@ impl ApprovedRegistry {
         })
     }
 }
+
+/// FCS2 is a separate statement purpose. It cannot be passed to V1 verification.
+pub struct NativeRegistry {
+    pub genesis: super::native::Genesis,
+    pub profile: ProofProfile,
+    pub steps: Vec<super::step::StepId>,
+}
+impl NativeRegistry {
+    pub fn statement(
+        &self,
+        step: super::step::StepId,
+        header: super::header::NativeHeader<'_>,
+        layer: Option<u16>,
+    ) -> Result<Vec<u8>, CodecError> {
+        use super::{header::NativeHeader, step::StepId};
+        let ctx = self.genesis.domain().context;
+        if self.profile.backend != BackendId::Fri
+            || !self.steps.contains(&step)
+            || !match (self.profile.max_layer, layer) {
+                (None, None) => true,
+                (Some(max), Some(n)) => n <= max,
+                _ => false,
+            }
+        {
+            return Err(CodecError::Context);
+        }
+        let tag: u16 = match (&header, step) {
+            (NativeHeader::Pair(_), StepId::FusePair) => 2,
+            (NativeHeader::Note(c, _), s)
+                if s != StepId::FusePair
+                    && c.output.output_index == u8::from(s == StepId::SplitRight) =>
+            {
+                1
+            }
+            _ => return Err(CodecError::Context),
+        };
+        let mut b = b"FCS2".to_vec();
+        b.extend([1, self.profile.backend as u8]);
+        b.extend(self.profile.profile_id);
+        b.push(layer.is_some() as u8);
+        b.extend(layer.unwrap_or_default().to_le_bytes());
+        b.extend((step as u16).to_le_bytes());
+        b.extend(tag.to_le_bytes());
+        b.extend(header.encode(ctx)?);
+        Ok(b)
+    }
+}
