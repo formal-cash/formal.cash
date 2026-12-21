@@ -79,6 +79,7 @@ impl From<ClaimStatement> for ColdProfile {
 
 pub(super) enum MonetaryNote {}
 pub(super) enum MonetaryStep {}
+pub(super) enum MonetarySplitStep {}
 pub(super) enum MonetaryPair {}
 
 const OUTPUT_ID: std::ops::Range<usize> = 71..104;
@@ -234,7 +235,7 @@ pub(super) fn claim_words(claim: &NoteClaim) -> Result<Vec<FriVal>, String> {
 fn build_relation(
     genesis: &Genesis,
     event: &Event,
-    selected: usize,
+    selected: &[usize],
     statement: ClaimStatement,
     ids: ExternalIdPacking,
 ) -> Result<BudgetCircuit, String> {
@@ -244,7 +245,8 @@ fn build_relation(
         || event.outputs.len() != num_outputs
         || event.projected.claims.len() != num_outputs
         || event.spent.len() != num_inputs.max(1)
-        || selected >= num_outputs
+        || selected.is_empty()
+        || selected.iter().any(|&slot| slot >= num_outputs)
     {
         return Err("monetary witness arity".into());
     }
@@ -441,16 +443,19 @@ fn build_relation(
     for (targets, parent) in parent_claims.iter().zip(&event.parents) {
         circuit.export_claim(targets, parent, statement)?;
     }
-    let mut successor = claim_context;
-    successor.extend(circuit.digest_bytes(event_id)?);
-    successor.extend(circuit.constants(&[selected as u8]));
-    successor.extend_from_slice(&output_commitments[selected]);
-    successor.extend(output_prefix);
-    successor.extend_from_slice(&fact[37..45]);
+    let event_id = circuit.digest_bytes(event_id)?;
     let rank =
         u16::try_from(event.projected.settlement.event.index).map_err(|_| "event rank overflow")?;
-    successor.extend(circuit.constants(&rank.to_le_bytes()));
-    circuit.export_claim(&successor, &event.projected.claims[selected], statement)?;
+    for &slot in selected {
+        let mut successor = claim_context.clone();
+        successor.extend_from_slice(&event_id);
+        successor.extend(circuit.constants(&[slot as u8]));
+        successor.extend_from_slice(&output_commitments[slot]);
+        successor.extend_from_slice(&output_prefix);
+        successor.extend_from_slice(&fact[37..45]);
+        successor.extend(circuit.constants(&rank.to_le_bytes()));
+        circuit.export_claim(&successor, &event.projected.claims[slot], statement)?;
+    }
     Ok(circuit)
 }
 
@@ -471,6 +476,26 @@ fn prove_with_profile<K>(
     genesis: &Genesis,
     event: &Event,
     selected: usize,
+    profile: ColdProfile,
+) -> Result<Certified<K>, String> {
+    prove_outputs(genesis, event, &[selected], profile)
+}
+
+fn prove_split(
+    genesis: &Genesis,
+    event: &Event,
+    profile: ColdProfile,
+) -> Result<Certified<MonetarySplitStep>, String> {
+    if event.action != Action::Split {
+        return Err("expected a Split event".into());
+    }
+    prove_outputs(genesis, event, &[0, 1], profile)
+}
+
+fn prove_outputs<K>(
+    genesis: &Genesis,
+    event: &Event,
+    selected: &[usize],
     profile: ColdProfile,
 ) -> Result<Certified<K>, String> {
     let start = Instant::now();
@@ -802,17 +827,27 @@ fn build_monetary_fork(
             .iter()
             .map(|(authority, verified)| imported_input(authority, verified))
             .collect::<Result<Vec<_>, String>>()?;
+        let split_step = if event.action == Action::Split {
+            let step = prove_split(&genesis, event, profile)?;
+            step.report("monetary-fork-split-step", index);
+            Some(step)
+        } else {
+            None
+        };
         let mut outgoing = Vec::new();
         for (selected, claim) in event.projected.claims.iter().enumerate() {
-            let note = match inputs.as_slice() {
-                [] if event.action == Action::Mint => {
+            let note = match (inputs.as_slice(), split_step.as_ref()) {
+                ([], None) if event.action == Action::Mint => {
                     prove_with_profile(&genesis, event, selected, profile)?
                 }
-                [parent] => {
+                ([parent], Some(step)) => {
+                    compose::monetary_split_projection(*parent, step, mode, selected)?
+                }
+                ([parent], None) => {
                     let step = prove_with_profile(&genesis, event, selected, profile)?;
                     compose::monetary_advance_with_statement(*parent, &step, mode)?
                 }
-                [left, right] if event.action == Action::Merge => {
+                ([left, right], None) if event.action == Action::Merge => {
                     let pair = compose::monetary_pair(*left, *right, mode, &event.parents)?;
                     pair.report("monetary-fork-pair", index);
                     let step = prove_with_profile(&genesis, event, selected, profile)?;
@@ -1025,10 +1060,10 @@ mod tests {
         let pay = prove_with_statement(&genesis, fixture.event("pay"), 0, mode).unwrap();
         let parent = compose::monetary_advance_with_statement(mint.input(), &pay, mode).unwrap();
         let split = fixture.event("split");
-        let project = |slot| {
-            let step = prove_with_statement(&genesis, split, slot, mode).unwrap();
-            compose::monetary_advance_with_statement(parent.input(), &step, mode).unwrap()
-        };
+        let step = prove_split(&genesis, split, mode.into()).unwrap();
+        assert_eq!(step.claim.len(), 3 * mode.width());
+        let project =
+            |slot| compose::monetary_split_projection(parent.input(), &step, mode, slot).unwrap();
         let left = project(0);
         let right = project(1);
         let claims = &split.projected.claims;
@@ -1067,7 +1102,7 @@ mod tests {
         let mut circuit = build_relation(
             &genesis,
             &fixture.events[1],
-            0,
+            &[0],
             ClaimStatement::Full,
             ExternalIdPacking::U8,
         )

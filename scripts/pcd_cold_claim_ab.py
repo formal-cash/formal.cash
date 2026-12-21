@@ -14,6 +14,7 @@ from time import monotonic_ns
 ORDERS = ("forward", "reverse")
 CLAIMS = {"full": ("full",), "digest": ("digest",)}
 ID_PACKINGS = {"u8": ("digest", "u8"), "u16": ("digest", "u16")}
+SETTLEMENT_PATHS = {"baseline": ("digest", "u8"), "shared": ("digest", "u8")}
 STAGES = ("pair", "merge-step", "merge-link", "respend-step", "respend-link")
 
 
@@ -80,17 +81,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("worker", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--compare", choices=("claims", "external-ids"), default="claims")
+    comparisons = {"claims": CLAIMS, "external-ids": ID_PACKINGS, "settlement-paths": SETTLEMENT_PATHS}
+    parser.add_argument("--compare", choices=comparisons, default="claims")
+    parser.add_argument("--baseline-worker", type=Path)
     opts = parser.parse_args()
-    variants = CLAIMS if opts.compare == "claims" else ID_PACKINGS
+    if (opts.compare == "settlement-paths") != (opts.baseline_worker is not None):
+        parser.error("--baseline-worker is required for --compare settlement-paths")
+    variants = comparisons[opts.compare]
     worker, out = opts.worker.resolve(strict=True), opts.output.resolve()
+    workers = dict.fromkeys(variants, worker)
+    if opts.baseline_worker:
+        workers["baseline"] = opts.baseline_worker.resolve(strict=True)
     out.mkdir(parents=True)
     tips = {(mode, order): out / f"tips-{mode}-{order}" for mode in variants for order in ORDERS}
     sandbox = "(version 1)(allow default)" + "".join(
         f"(deny file-read* (subpath {json.dumps(str(path))}))" for path in tips.values()
     )
     for (mode, order), path in tips.items():
-        measure(worker, out / f"prepare-{mode}-{order}", 4, ("cold-prepare", order, path, *variants[mode]))
+        measure(workers[mode], out / f"prepare-{mode}-{order}", 4, ("cold-prepare", order, path, *variants[mode]))
     for order in ORDERS:
         for tip in ("tip-0.note", "tip-1.note"):
             claims = [(tips[mode, order] / tip).read_bytes()[4:182] for mode in variants]
@@ -110,12 +118,12 @@ def main():
                     for mode in modes:
                         name = f"{mode}-{order}-{threads}t-r{repeat}"
                         merged = out / name
-                        merge = measure(worker, out / f"{name}-merge", threads,
+                        merge = measure(workers[mode], out / f"{name}-merge", threads,
                                         ("cold-merge", order, tips[mode, order], merged, *variants[mode]))
                         claim = (merged / "merged.note").read_bytes()[4:182]
                         if len(claim) != 178 or claim != merged_claims.setdefault(order, claim):
                             raise RuntimeError(f"merged claim differs between encodings: {name}")
-                        respend = measure(worker, out / f"{name}-respend", threads,
+                        respend = measure(workers[mode], out / f"{name}-respend", threads,
                                           ("cold-monetary-respend", order, merged, *variants[mode]), sandbox)
                         trial = dict(name=name, mode=mode, order=order, threads=threads,
                                      repeat=repeat, merge=merge, respend=respend)

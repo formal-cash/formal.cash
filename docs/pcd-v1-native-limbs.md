@@ -31,6 +31,8 @@ The u16 Merge step added 1,408 ALU operations and used the next padded table siz
 
 With u8, the monetary Merge dropped from degree 16 in the [previous cold digest run](pcd-v1-cold-claim-ab.md) to 15 here. At four threads, that earlier run measured 1.090 s and 270.8 MiB for the sequential path and its highest process RSS. The current u8 run measured 0.861 s and 163.6 MiB. The previous run is a historical baseline. The paired comparison above isolates external-ID packing with native limbs enabled in both arms.
 
+The follow-on comparison uses the native-limb u8 prover as the baseline for shared Split and Merge settlement paths. [Shared settlement benchmark](pcd-v1-shared-settlement.md)
+
 ## Reproduce on macOS
 
 Use a new output directory. The recorded run lives under `target/pcd-runs/revision4-native-id-packing`.

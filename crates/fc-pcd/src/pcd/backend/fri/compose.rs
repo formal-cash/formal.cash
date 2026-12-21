@@ -14,7 +14,9 @@ use crate::in_circuit_recursion::{
     FriStarkConfig, FriVal, P2_REC_CFG,
 };
 
-use super::monetary::{ClaimStatement, MonetaryNote, MonetaryPair, MonetaryStep};
+use super::monetary::{
+    ClaimStatement, MonetaryNote, MonetaryPair, MonetarySplitStep, MonetaryStep,
+};
 use super::{prepared, Certified, Note, Pair, Step, WIDTH};
 
 #[derive(Clone, Copy)]
@@ -86,6 +88,7 @@ impl<'a> Allocated<'a> {
 
 enum Composition<'a> {
     Link(usize),
+    Split { width: usize, slot: usize },
     CounterPair,
     MonetaryPair,
     DigestPair(&'a PairClaim),
@@ -133,6 +136,24 @@ pub(super) fn monetary_pair(
             compose(left, right, mode.width(), Composition::DigestPair(&pair))
         }
     }
+}
+
+pub(super) fn monetary_split_projection(
+    parent: Input<'_>,
+    step: &Certified<MonetarySplitStep>,
+    mode: ClaimStatement,
+    slot: usize,
+) -> Result<Certified<MonetaryNote>, String> {
+    if slot >= 2 {
+        return Err("invalid Split projection".into());
+    }
+    let width = mode.width();
+    compose(
+        parent,
+        step.input(),
+        width,
+        Composition::Split { width, slot },
+    )
 }
 
 pub(super) fn monetary_merge(
@@ -217,20 +238,25 @@ fn compose<K>(
     let right_child = Allocated::new(&mut builder, right)?;
     let left_targets = left_child.statement();
     let right_targets = right_child.statement();
-    let successor_width = match composition {
-        Composition::Link(width) => width,
-        Composition::CounterPair | Composition::MonetaryPair | Composition::DigestPair(_) => 0,
+    let successor = match composition {
+        Composition::Link(width) => Some((width, left_width..left_width + width)),
+        Composition::Split { width, slot } => {
+            let start = left_width + slot * width;
+            Some((2 * width, start..start + width))
+        }
+        Composition::CounterPair | Composition::MonetaryPair | Composition::DigestPair(_) => None,
     };
+    let successor_width = successor.as_ref().map_or(0, |(width, _)| *width);
     if left_targets.len() != left_width || right_targets.len() != left_width + successor_width {
         return Err("child statement widths do not match composition".into());
     }
-    let (exports, claim) = if let Composition::Link(_) = composition {
+    let (exports, claim) = if let Some((_, range)) = successor {
         for (&parent, &before) in left_targets.iter().zip(right_targets) {
             link_equal(&mut builder, parent, before);
         }
         (
-            right_targets[left_width..].to_vec(),
-            right.claim[left_width..].to_vec(),
+            right_targets[range.clone()].to_vec(),
+            right.claim[range].to_vec(),
         )
     } else {
         match composition {
@@ -257,7 +283,7 @@ fn compose<K>(
                     }
                 }
             }
-            Composition::Link(_) => unreachable!(),
+            Composition::Link(_) | Composition::Split { .. } => unreachable!(),
         }
         (
             left_targets.iter().chain(right_targets).copied().collect(),
