@@ -117,6 +117,14 @@ pub(super) fn advance(
     )
 }
 
+pub(super) fn native_advance(
+    parent: Input<'_>,
+    step: Input<'_>,
+) -> Result<Certified<super::native::Continuation>, String> {
+    let width = fc_boundary::pcd::v2::NoteClaim::WORDS;
+    compose(parent, step, width, Composition::Link(width), prepared::POLICY)
+}
+
 pub(super) fn monetary_advance(
     parent: Input<'_>,
     step: &Certified<MonetaryStep>,

@@ -26,6 +26,12 @@ pub struct NoteClaim {
 impl NoteClaim {
     pub const LEN: usize = 210;
     pub const WORDS: usize = Self::LEN / 2;
+    pub const EVENT: core::ops::Range<usize> = 71..103;
+    pub const SLOT: usize = 103;
+    pub const COMMITMENT: core::ops::Range<usize> = 104..136;
+    pub const LINEAGE: core::ops::Range<usize> = 136..168;
+    pub const HEIGHT: core::ops::Range<usize> = 168..172;
+    pub const RANK: core::ops::Range<usize> = 176..178;
     pub const POLICY_OFFSET: usize = Self::LEN - 32;
     pub fn encode(&self) -> Result<[u8; Self::LEN], Error> {
         if self.output.output_index > 1 || self.policy_commitment != UNCONDITIONAL {

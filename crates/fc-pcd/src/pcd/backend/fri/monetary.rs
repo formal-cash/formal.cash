@@ -106,20 +106,7 @@ impl BudgetCircuit {
         let digest = self.hash_bytes(HASH_MONETARY, &seal)?;
         let owner = self.digest_bytes(digest)?;
 
-        let amount = self.bytes(&delivery.note.amount.to_le_bytes())?;
-        let sum = amount
-            .iter()
-            .copied()
-            .fold(ExprId::ZERO, |acc, byte| self.builder.add(acc, byte));
-        let native_sum = delivery
-            .note
-            .amount
-            .to_le_bytes()
-            .iter()
-            .copied()
-            .map(u32::from)
-            .sum::<u32>();
-        self.nonzero(sum, FriChallenge::from_u32(native_sum));
+        let amount = self.nonzero_amount(delivery.note.amount)?;
         let nonce = self.bytes(&delivery.note.nonce)?;
         let mut note = self.constants(&[DOMAIN_NOTE]);
         note.extend_from_slice(asset);
@@ -135,6 +122,22 @@ impl BudgetCircuit {
             commitment,
             outpoint,
         })
+    }
+
+    pub(super) fn nonzero_amount(&mut self, value: u64) -> Result<Vec<ExprId>, String> {
+        let amount = self.bytes(&value.to_le_bytes())?;
+        let sum = amount
+            .iter()
+            .copied()
+            .fold(ExprId::ZERO, |acc, byte| self.builder.add(acc, byte));
+        let native_sum = value
+            .to_le_bytes()
+            .iter()
+            .copied()
+            .map(u32::from)
+            .sum::<u32>();
+        self.nonzero(sum, FriChallenge::from_u32(native_sum));
+        Ok(amount)
     }
 
     fn nonzero(&mut self, target: ExprId, value: FriChallenge) {
@@ -852,7 +855,7 @@ pub fn run_pay_ab(layers: u32, digest: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn imported_input<'a>(
+pub(super) fn imported_input<'a>(
     authority: &'a p3_recursion::artifact::TypedArtifactVerifier<
         crate::in_circuit_recursion::FriStarkConfig,
     >,

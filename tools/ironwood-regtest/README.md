@@ -1,7 +1,7 @@
 # Ironwood settlement experiment
 
 This separate Cargo workspace exercises a single native resource outside Plonky3.
-It uses **public fixture keys** and a fixed 32-byte transition filled with 0x2a.
+It uses **public fixture keys**. The comparison uses a fixed 32-byte transition filled with 0x2a. The optional FRI run computes a fresh transfer digest at each step.
 Never fund these keys outside disposable Regtest. The production wallet still uses FCE1.
 
 ## Reproduce
@@ -61,7 +61,31 @@ The [Lean model](../../formal/FormalCash/PCD/NativeSettlement.lean) assumes a
 common validated view, pool-qualified uniqueness, a fixed authority, deterministic
 parent resolution and a functional projection from transaction and digest to event.
 It proves agreement under those assumptions. The caller must authenticate the
-view and verify parent history again after reorgs. The Rust fixture checks one
-resource, with a synthetic Pay parent in offline tests. It has no real FCQ2
-opening, two-hop proof, wallet dispatch or remote inclusion verifier. Those
-remain separate integration work.
+view and verify parent history again after reorgs. The default comparison tests one application resource and a synthetic Pay parent.
+
+## Funded FCQ2 run
+
+Build the worker as above. From the repository root, with the default Cargo target directories, run
+
+```sh
+cargo build --profile iteration --locked -p fc-pcd --features pcd-fri --example ironwood_fri
+RAYON_NUM_THREADS=4 python3 tools/ironwood-regtest/regtest.py --marginal 1000 \
+  --zebrad /absolute/path/to/zebrad --fri target/iteration/examples/ironwood_fri
+```
+
+This runs an OP_RETURN mint to Alice, Alice paying Bob and Bob paying Carol.
+The FRI example obtains the four fixture seal IDs and verifier hashes from the
+repository. The independent Zebra worker checks the seal IDs against its
+local notes. At each step the example sends the application genesis, consumed
+seal and FCT2 digest. The worker funds a new transaction from one of the
+three independent coinbases and signs over the actual digest. The driver
+re-reads the transaction from Zebra, verifies the receipt, checks each
+ancestor's canonical block hash, then returns the position and Action index
+to the prover. Block hashes use the RPC display order. Transaction IDs use
+the transaction library's internal byte order.
+
+The recipient checks the resulting serialized proof, the external receipt path
+and its reserved opening. The harness plays all roles with public fixture data
+and a single local node. It does not implement a remote inclusion proof,
+production key custody or wallet recovery. See the [PR 4 measurements and
+trust boundary](../../docs/unified-settlement-v2.md#native-fri-profile).

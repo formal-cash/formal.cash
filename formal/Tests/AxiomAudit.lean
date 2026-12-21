@@ -73,6 +73,10 @@ import FormalCash
 #print axioms FormalCash.PCD.NativeSettlement.same_effect
 #print axioms FormalCash.PCD.NativeSettlement.unique_mint
 #print axioms FormalCash.PCD.NativeSettlement.native_agreement
+#print axioms FormalCash.PCD.NativeSettlement.shared_token
+#print axioms FormalCash.PCD.NativeSettlement.fixed_opening
+#print axioms FormalCash.PCD.NativeSettlement.linked_parent
+#print axioms FormalCash.PCD.NativeSettlement.settled_extends
 #print axioms FormalCash.PCD.ClaimV2.claim_length
 #print axioms FormalCash.PCD.ClaimV2.claim_injective
 #print axioms FormalCash.PCD.ClaimV2.words_length

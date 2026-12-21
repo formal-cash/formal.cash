@@ -2,7 +2,7 @@
 
 PR 3 defines a Rust reference evaluator and wire formats. The V1 wallet,
 FCE1 validation, deployed proof registry and Plonky3 verifier pins stay unchanged.
-FCQ2 acceptance requires a separate circuit and approval. Never interpret a
+PR 4 adds a separate experimental native circuit. Wallet acceptance remains disabled. Never interpret a
 successfully decoded FCW2 packet as proof of payment.
 
 ## Who knows what
@@ -46,7 +46,7 @@ claims ordered strictly by effect ID and slot. FCS2 binds the approved profile,
 layer, step and header to the selected note or internal pair. Full public
 inputs use 105 u16 words per note, with parents before outputs. Mint, Pay
 and Split or Merge occupy 105, 210 and 315 words respectively. Digest mode
-uses eight field words per complete FCQ2. These are host layouts for PR 4.
+uses eight field words per complete FCQ2. The native proof profile supports full claims for Mint and Pay only.
 
 FCW2 carries one claim, borrowed proof and encrypted delivery bytes, and a
 table sorted strictly by effect ID. A parent reference uses a u16 table index
@@ -81,15 +81,66 @@ even when blindings differ. A split rejects equal seals. Different blindings
 can conceal token reuse, which can strand a sibling. The reference ledger
 rejects the second spend. Its in-memory live set models replay for tests.
 
+## Native FRI profile
+
+The [native builder](../crates/fc-pcd/src/pcd/backend/fri/native.rs) builds
+separate Mint and Pay shapes. The [registry](../fixtures/pcd/v2/regtest-verifiers.txt)
+contains SHA3-256 hashes of the precise serialized verifier artifacts in the
+order Mint, Pay step, first continuation and second continuation. They are
+specific to the public fixture genesis and the experimental `dev_fast` policy
+(four queries and zero grinding). Never accept registry pins from a sender.
+Only depths 0, 1 and 2 are supported. Changing the chain positions, transaction
+IDs or Action indices does not select another verifier.
+
+| Source | Bound values |
+|---|---|
+| Trusted profile | Genesis and network, asset, Ironwood OP_RETURN mode, authority, cap, initial note, checkpoint, action shape, zero burn, slot zero and unconditional policy |
+| Private monetary witness | Nonzero u64 amounts, nonces, blinded output owner, consumed nullifier and input blinding. Mint pins the exact approved issuance. Pay equates all eight amount bytes. No native key or recipient opening enters the circuit. |
+| Constrained transaction witness | Four-byte body and inclusion heights, block hash, position, txid, Action index, observed token and direct commitment. Height inequalities use byte borrows. Opaque 32-byte identifiers use sixteen range-checked u16 words. |
+| Public statement | Mint exports 105 FCQ2 words. Pay exports 210. Recursion verifies both children and links all 105 parent words before exporting the new 105-word claim. |
+| Independent recipient view | Validate every transaction and unique carrier, select the canonical block and exact Ironwood Action, and supply the ordered inclusions to the verifier. Recheck on a reorg. |
+
+The circuit reuses the same FCT2 digest and token in the receipt effect.
+The verifier starts at the pinned authority and recomputes each effect and
+lineage from the independently authenticated path. It checks strictly increasing
+heights, distinct tokens and the final claim. The FCI2 proof packet contains the
+tag, public words as u32s and proof bytes. The pinned verifier artifact and
+chain evidence are separate. This experiment uses a linear path and leaves
+FCW2 wallet transport, Split and Merge proofs, and production parameters open.
+
+### Funded qualification
+
+Two fresh Zebra 8.0.1 Regtest chains mined the three native transactions at
+heights 113–115. Each paid 4,000 zat in run A and 20,000 zat in run B.
+The same four verifier hashes worked in both runs. The fee selections are
+experimental. Public relay behavior and minimum fees remain unmeasured.
+
+| Step | Packet bytes A / B | Proving ms A / B | Verification ms A / B |
+|---|---:|---:|---:|
+| Mint | 60,128 / 59,552 | 87 / 263 | 3 / 4 |
+| Pay Alice → Bob | 64,640 / 64,960 | 488 / 1,290 | 3 / 3 |
+| Pay Bob → Carol | 65,344 / 64,640 | 495 / 979 | 3 / 3 |
+
+Single observations under different machine loads. Proving includes preparation
+and recursive composition. Verification includes the proof and receipt path
+after node projection. Both exclude mining, native transaction construction,
+RPC, transport and the separate 459-byte verifier artifact. The harness uses
+public keys and plays every role locally.
+
+The [Lean extension](../formal/FormalCash/PCD/NativeSettlement.lean) derives
+fixed-opening identity under binding for the compared seal calls, agreement
+for a shared token under canonical uniqueness, equality of linked canonical
+FCQ2 claims and preservation under view extension. Recovering those premises
+from arbitrary accepted FRI proof bytes remains a separate refinement task.
+
 ## Reproduction
 
 ```sh
 cargo test --locked -p fc-boundary lean_claim_fixture
-cargo test --locked -p fc-pcd --features pcd-fri --lib pcd::native
+cargo test --profile iteration --locked -p fc-pcd --features pcd-fri --lib native::tests
 python3 scripts/dev.py audit-lean
 ```
 
-The [V1 qualification](pcd-v1-qualification.md) covers the existing recursive
-wallet. The [funded Regtest](../tools/ironwood-regtest/README.md) exercises the
-separate native carrier. The FCQ2 reference replay uses synthetic inclusion
-records. Joining the proof and carrier paths remains future work.
+See the [funded Regtest driver](../tools/ironwood-regtest/README.md#funded-fcq2-run)
+for the live local-node experiment. The [V1 qualification](pcd-v1-qualification.md)
+covers the existing recursive wallet.

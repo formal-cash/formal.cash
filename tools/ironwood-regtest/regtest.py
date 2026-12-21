@@ -48,7 +48,7 @@ def call(node, method, *params):
     return result["result"]
 
 
-def exercise(node, worker, folder, marginal):
+def exercise(node, worker, folder, marginal, fri):
     def rpc(*args):
         return call(node, *args)
 
@@ -73,15 +73,7 @@ def exercise(node, worker, folder, marginal):
         (folder / f"{height}.hex").write_text(rpc("getrawtransaction", coinbase, 0))
     rpc("generate", 101)
     print("Funded at 9–11, building at", rpc("getblockcount"), flush=True)
-    records = [line.split() for line in run("build", str(marginal)).splitlines()]
-    if ([r[0] for r in records] != ["opret", "memo", "duplicate"]
-            or records[0][2] != records[2][2] or records[0][2] == records[1][2]
-            or len({r[5] for r in records}) != 3):
-        raise RuntimeError("wrong seal reuse or fee inputs")
-    for label, txid, seal, size, fee, payer in records:
-        expected = SEALS["opret" if label == "duplicate" else label]
-        if seal != expected or int(fee) != marginal * (2 if label == "memo" else 4):
-            raise RuntimeError("unexpected authority or fee")
+    def mine(label, txid, size):
         raw = (folder / f"{label}.hex").read_text().strip()
         if len(bytes.fromhex(raw)) != int(size):
             raise RuntimeError("wrong transaction size")
@@ -93,7 +85,7 @@ def exercise(node, worker, folder, marginal):
                     or "ironwood double-spend: duplicate nullifier" not in error["message"].lower()):
                 raise
             print("Zebra rejected duplicate Ironwood seal with fresh fee input")
-            return
+            return None
         if label == "duplicate" or sent != txid:
             raise RuntimeError("unexpected mempool acceptance")
         for _ in range(40):
@@ -108,8 +100,54 @@ def exercise(node, worker, folder, marginal):
         mined = rpc("getrawtransaction", block["tx"][index], 0)
         if rpc("getblockhash", block["height"]) != block_hash:
             raise RuntimeError("block detached")
-        print(run("verify", label, str(block["height"]), block_hash, str(index),
-                  txid, expected, payer, fee, raw=mined), flush=True)
+        return (str(block["height"]), block_hash, str(index)), mined
+
+    if fri:
+        seals = run("seals").splitlines()
+        history = []
+        previous = []
+        with subprocess.Popen([fri], cwd=folder, text=True, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE) as prover:
+            try:
+                for i in range(3):
+                    tag, genesis, expected, digest = prover.stdout.readline().split()
+                    if tag != "commit" or expected != seals[i]:
+                        raise RuntimeError("unexpected FRI seal")
+                    label, txid, seal, size, fee, payer = run(
+                        "step", str(marginal), str(i), digest).split()
+                    if label != "opret" or seal != expected or int(fee) != marginal * 4:
+                        raise RuntimeError("unexpected native transaction")
+                    location, mined = mine(label, txid, size)
+                    receipt = run("verify", label, *location, txid, expected, payer, fee,
+                                  digest, genesis, *previous, raw=mined)
+                    previous = receipt.split()[:4]
+                    history.append(location)
+                    for height, block, _ in history:
+                        if rpc("getblockhash", int(height)) != block:
+                            raise RuntimeError("detached native ancestor")
+                    print(f"mined depth={i} txid={txid} digest={digest}", flush=True)
+                    print(receipt, file=prover.stdin, flush=True)
+                if prover.wait(timeout=180):
+                    raise RuntimeError("proof or receipt verification failed")
+            finally:
+                if prover.poll() is None:
+                    prover.kill()
+        return
+
+    records = [line.split() for line in run("build", str(marginal)).splitlines()]
+    if ([r[0] for r in records] != ["opret", "memo", "duplicate"]
+            or records[0][2] != records[2][2] or records[0][2] == records[1][2]
+            or len({r[5] for r in records}) != 3):
+        raise RuntimeError("wrong seal reuse or fee inputs")
+    for label, txid, seal, size, fee, payer in records:
+        expected = SEALS["opret" if label == "duplicate" else label]
+        if seal != expected or int(fee) != marginal * (2 if label == "memo" else 4):
+            raise RuntimeError("unexpected authority or fee")
+        result = mine(label, txid, size)
+        if result is None:
+            return
+        location, mined = result
+        print(run("verify", label, *location, txid, expected, payer, fee, raw=mined), flush=True)
 
 
 def main():
@@ -117,6 +155,7 @@ def main():
     parser.add_argument("--zebrad", type=Path, required=True)
     parser.add_argument("--worker", type=Path, default=HERE / "target/release/fc-ironwood-regtest")
     parser.add_argument("--marginal", type=int, choices=(1000, 5000), default=5000)
+    parser.add_argument("--fri", type=Path, help="ironwood_fri executable for a funded mint and two payments")
     args = parser.parse_args()
     worker = args.worker.resolve(strict=True)
     zebra = args.zebrad.resolve(strict=True)
@@ -128,7 +167,8 @@ def main():
                     "start"], check=True)
     try:
         with tempfile.TemporaryDirectory() as directory:
-            exercise(name, worker, Path(directory), args.marginal)
+            exercise(name, worker, Path(directory), args.marginal,
+                     args.fri.resolve(strict=True) if args.fri else None)
     finally:
         subprocess.run(["docker", "rm", "-f", name], check=True)
 

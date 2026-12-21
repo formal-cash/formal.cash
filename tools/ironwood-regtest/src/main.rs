@@ -78,11 +78,34 @@ fn funding(payer: &FullViewingKey) -> Vec<(Note, MerklePath)> {
         .collect()
 }
 
+// The fourth seal belongs to Carol and remains unspent.
+fn seal(i: usize) -> (SpendingKey, Note) {
+    let sk = SpendingKey::from_bytes([17 + i as u8; 32]).unwrap();
+    let addr = FullViewingKey::from(&sk).address_at(0u32, Scope::External);
+    let rho = Rho::from_bytes(&[1; 32]).unwrap();
+    let seed = RandomSeed::from_bytes([2; 32], &rho).unwrap();
+    (
+        sk,
+        Note::from_parts(addr, NoteValue::from_raw(0), rho, seed, NoteVersion::V3).unwrap(),
+    )
+}
+
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("address") => return address(),
-        Some("verify") if args.len() == 9 => return verify_mined(&args[1..]),
+        Some("seals") => {
+            for i in 0..4 {
+                let (sk, n) = seal(i);
+                println!(
+                    "{}",
+                    hex::encode(n.nullifier(&FullViewingKey::from(&sk)).to_bytes())
+                );
+            }
+            return;
+        }
+        Some("step") if args.len() == 4 => (),
+        Some("verify") if matches!(args.len(), 9 | 11 | 15) => return verify_mined(&args[1..]),
         Some("build") if args.len() == 2 => (),
         _ => panic!("run with address, build or verify via the regtest driver"),
     }
@@ -93,25 +116,40 @@ fn main() {
     let payfvk = FullViewingKey::from(&payer);
     let pk = ProvingKey::build(BundleVersion::ironwood_v3().circuit_version());
     let v = BundleVersion::ironwood_v3();
-    let nv = NoteVersion::V3;
+    let step = (args[0] == "step").then(|| args[2].parse::<usize>().unwrap());
+    let commitment: [u8; 32] = if step.is_some() {
+        hex::decode(&args[3]).unwrap().try_into().unwrap()
+    } else {
+        [42; 32]
+    };
     let reader = fc_ironwood_regtest::test_reader();
     let recipient = reader.address_at(0u32, Scope::External);
     for (i, (fee_note, path)) in funding(&payfvk).into_iter().enumerate() {
         // The third transaction reuses ONLY the first seal, with independent funding.
-        let label = ["opret", "memo", "duplicate"][i];
-        let memo_only = i == 1;
+        if step.is_some_and(|selected| selected != i) {
+            continue;
+        }
+        let label = if step.is_some() {
+            "opret"
+        } else {
+            ["opret", "memo", "duplicate"][i]
+        };
+        let memo_only = step.is_none() && i == 1;
         let fee = marginal * if memo_only { 2 } else { 4 };
         let change = fee_note.value().inner() - fee;
-        let sk = SpendingKey::from_bytes([if memo_only { 18 } else { 17 }; 32]).unwrap();
+        let (sk, note) = seal(step.unwrap_or(usize::from(memo_only)));
         let fvk = FullViewingKey::from(&sk);
-        let addr = fvk.address_at(0u32, Scope::External);
-        let rho = Rho::from_bytes(&[1; 32]).unwrap();
-        let seed = RandomSeed::from_bytes([2; 32], &rho).unwrap();
         let anchor = path.root(fee_note.commitment().into());
         let mut b = Builder::new(BundleType::DEFAULT, v, v.default_flags(), anchor).unwrap();
-        let make = |amt| Note::from_parts(addr, NoteValue::from_raw(amt), rho, seed, nv).unwrap();
-        assert!(b.add_spend(fvk.clone(), make(1), path.clone()).is_err());
-        let note = make(0);
+        let positive = Note::from_parts(
+            note.recipient(),
+            NoteValue::from_raw(1),
+            note.rho(),
+            *note.rseed(),
+            NoteVersion::V3,
+        )
+        .unwrap();
+        assert!(b.add_spend(fvk.clone(), positive, path.clone()).is_err());
         let nf = note.nullifier(&fvk);
         b.add_spend(fvk.clone(), note, path.clone()).unwrap();
         b.add_spend(payfvk.clone(), fee_note, path.clone()).unwrap();
@@ -130,26 +168,28 @@ fn main() {
                 .unwrap();
         }
         let (u, _) = b.build::<ZatBalance>(&mut rng).unwrap().unwrap();
-        let transparent = |byte| {
+        let transparent = |payload: [u8; 32]| {
             let mut t = TransparentBuilder::empty();
-            t.add_null_data_output(&[byte; 32]).unwrap();
+            t.add_null_data_output(&payload).unwrap();
             t.build().unwrap()
         };
 
-        let hash = |byte| {
+        let hash = |payload: Option<[u8; 32]>| {
             let tx = TransactionData::<Unauthorized>::from_parts_v6(
                 BranchId::Nu7,
                 0,
                 140u32.into(),
-                (byte != 0).then(|| transparent(byte)),
+                payload.map(transparent),
                 None,
                 None,
                 Some(u.clone()),
             );
             *signature_hash(&tx, &SignableInput::Shielded, &tx.digest(TxIdDigester)).as_ref()
         };
-        let msg = hash(if memo_only { 0 } else { 42 });
-        let other = hash(43);
+        let msg = hash((!memo_only).then_some(commitment));
+        let mut changed = commitment;
+        changed[0] ^= 1;
+        let other = hash(Some(changed));
         assert_ne!(msg, other);
         let signed = u
             .create_proof(&pk, &mut rng)
@@ -187,7 +227,7 @@ fn main() {
         assert!(a.rk().verify(&other, a.authorization()).is_err());
         let t = zcash_transparent::bundle::Bundle {
             vin: vec![],
-            vout: transparent(42).vout,
+            vout: transparent(commitment).vout,
             authorization: zcash_transparent::bundle::Authorized,
         };
         let tx = TransactionData::<Authorized>::from_parts_v6(
@@ -273,7 +313,7 @@ fn verify_mined(args: &[String]) {
     let domain = SettlementDomain {
         context: Context {
             network: Network::Fixture,
-            genesis: [1; 32],
+            genesis: args.get(9).map(|s| word(s)).unwrap_or([1; 32]),
             asset: [2; 32],
         },
         mode,
@@ -289,18 +329,38 @@ fn verify_mined(args: &[String]) {
     };
     let claim = IronwoodEffect {
         domain,
-        transition: [42; 32],
+        transition: args.get(8).map(|s| word(s)).unwrap_or([42; 32]),
         tokens: &[token],
     };
-    let source = Source::Mint { authority: token };
+    let previous = args.get(10).map(|h| Position {
+        height: h.parse().unwrap(),
+        block: word(&args[11]),
+        index: args[12].parse().unwrap(),
+        txid: word(&args[13]),
+    });
+    let source = match previous {
+        Some(parent) => Source::Pay { parent, token },
+        None => Source::Mint { authority: token },
+    };
     let receipt = Receipt {
         position,
         action: action.try_into().unwrap(),
-        parent: None,
+        parent: previous,
     };
     let start = std::time::Instant::now();
     verify(&chain, claim, source, receipt).unwrap();
     let nanos = start.elapsed().as_nanos();
+    if args.len() > 8 {
+        println!(
+            "{} {} {} {} {}",
+            position.height,
+            args[2],
+            position.index,
+            hex::encode(position.txid),
+            action
+        );
+        return;
+    }
     assert_eq!(
         verify(
             &chain,
@@ -317,7 +377,11 @@ fn verify_mined(args: &[String]) {
         verify(
             &chain,
             IronwoodEffect {
-                transition: [43; 32],
+                transition: {
+                    let mut d = claim.transition;
+                    d[0] ^= 1;
+                    d
+                },
                 ..claim
             },
             source,

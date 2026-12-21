@@ -1,5 +1,6 @@
 //! Experimental FRI counter and PCD v1 monetary fixtures.
 mod monetary;
+pub mod native;
 pub use monetary::{
     audit_fixture_trace_commitment, prepare_cold_merge as prepare_cold_merge_with_statement,
     prove_fixture_event,

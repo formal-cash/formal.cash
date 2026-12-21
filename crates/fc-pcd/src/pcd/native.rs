@@ -1,5 +1,4 @@
-//! Reference-only Ironwood monetary relation. The caller supplies validated
-//! transaction effects. No proof backend or wallet accepts this relation yet.
+//! Ironwood reference relation. Callers supply independently validated chain effects.
 use super::{application::Action, settlement::hash_bytes};
 use fc_boundary::{
     pack_koala_root,
@@ -13,13 +12,13 @@ use fc_boundary::{
 use std::collections::{BTreeMap, BTreeSet};
 
 const GENESIS: u32 = 33;
-const SEAL: u32 = 34;
-const NOTE: u32 = 35;
-const TRANSITION: u32 = 36;
-const EFFECT: u32 = 37;
-const LINEAGE: u32 = 38;
-const CLAIM: u32 = 39;
-const IRONWOOD_AUTH: u8 = 2;
+pub(crate) const SEAL: u32 = 34;
+pub(crate) const NOTE: u32 = 35;
+pub(crate) const TRANSITION: u32 = 36;
+pub(crate) const EFFECT: u32 = 37;
+pub(crate) const LINEAGE: u32 = 38;
+pub(crate) const CLAIM: u32 = 39;
+pub(crate) const IRONWOOD_AUTH: u8 = 2;
 
 pub(crate) fn digest(tag: u32, b: &[u8]) -> Hash32 {
     pack_koala_root(&hash_bytes(tag, b)).expect("canonical Poseidon2")
@@ -51,7 +50,7 @@ pub struct Profile {
     pub cap: u64,
 }
 impl Profile {
-    fn scope(&self) -> Result<Vec<u8>, Error> {
+    pub(crate) fn scope(&self) -> Result<Vec<u8>, Error> {
         let mode = match self.mode {
             SettlementMode::IronwoodOpret => 1,
             SettlementMode::IronwoodMemo => 2,
@@ -102,6 +101,10 @@ pub struct Genesis {
     initial: OutputNote,
 }
 impl Genesis {
+    #[cfg(feature = "pcd-fri")]
+    pub(crate) fn parameters(&self) -> (Profile, OutputNote) {
+        (self.profile, self.initial)
+    }
     pub fn domain(&self) -> SettlementDomain {
         self.domain
     }
@@ -115,6 +118,10 @@ pub struct SpendOpening {
 impl SpendOpening {
     pub fn new(token: Token, blind: Hash32) -> Self {
         Self { token, blind }
+    }
+    #[cfg(feature = "pcd-fri")]
+    pub(crate) fn witness(&self) -> (Token, Hash32) {
+        (self.token, self.blind)
     }
     pub fn owner_seal(&self, profile: &Profile) -> Result<Hash32, Error> {
         let mut b = profile.scope()?;
@@ -186,7 +193,7 @@ impl OutputNote {
     }
 }
 
-fn context_bytes(ctx: Context) -> Vec<u8> {
+pub(crate) fn context_bytes(ctx: Context) -> Vec<u8> {
     let mut b = vec![ctx.network as u8];
     b.extend(ctx.genesis);
     b.extend(ctx.asset);
@@ -306,30 +313,40 @@ impl Inclusion<'_> {
         {
             return Err(Error::Settlement);
         }
+        if self
+            .actions
+            .iter()
+            .zip(tokens)
+            .any(|((_, token), expected)| token != expected)
+        {
+            return Err(Error::Settlement);
+        }
+        if body.inputs.iter().any(|i| i.claim.height >= self.height) {
+            return Err(Error::Parent);
+        }
+        Ok(self.effect_id(body.inputs.iter().map(|i| i.claim.output)))
+    }
+
+    /// The receipt verifier supplies parent IDs derived from the canonical path.
+    pub(crate) fn effect_id(&self, parents: impl ExactSizeIterator<Item = OutputId>) -> Hash32 {
         let mut b = b"FCE2".to_vec();
-        b.extend(context_bytes(g.domain.context));
+        b.extend(context_bytes(self.domain.context));
         b.extend(self.block);
         b.extend(self.height.to_le_bytes());
         b.extend(self.position.to_le_bytes());
         b.extend(self.txid);
-        b.push(tokens.len() as u8);
-        for ((index, token), expected) in self.actions.iter().zip(tokens) {
-            if token != expected {
-                return Err(Error::Settlement);
-            }
+        b.push(self.actions.len() as u8);
+        for (index, token) in self.actions {
             b.extend(index.to_le_bytes());
             b.extend(token.0);
         }
-        b.push(body.inputs.len() as u8);
-        for i in body.inputs {
-            if i.claim.height >= self.height {
-                return Err(Error::Parent);
-            }
-            b.extend(i.claim.output.event_id);
-            b.push(i.claim.output.output_index);
+        b.push(parents.len() as u8);
+        for id in parents {
+            b.extend(id.event_id);
+            b.push(id.output_index);
         }
         b.extend(self.transition);
-        Ok(digest(EFFECT, &b))
+        digest(EFFECT, &b)
     }
 }
 
