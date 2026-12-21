@@ -15,8 +15,8 @@ RIGHT = (2, 4, 6, 8, 10, 11, 12, 13)
 
 
 class ForkRelay(Relay):
-    def __init__(self, worker, output, source, parent):
-        super().__init__(worker, output, recovery=False)
+    def __init__(self, worker, output, source, parent, recovery=True):
+        super().__init__(worker, output, recovery=recovery)
         self.source = source
         self.parent = parent
         self.head = CHECKPOINT + parent + 1
@@ -80,33 +80,41 @@ class ForkRelay(Relay):
         self.check_fork_isolation()
         if self.op("restore", sender)["amount"] != 100:
             raise RuntimeError("restored parent amount differs from the expected 100")
-        self.op("prepare", sender, reject=True)
-        self.op("prepare-split", sender, crash=True)
-        (sender / "split.invoice").unlink()
-        self.op("prepare-split", sender)
-        self.op("finalize-split", sender, left_file, right_file, reject=True)
+        if self.recovery:
+            self.op("prepare", sender, reject=True)
+        self.op("prepare-split", sender, crash=self.recovery)
+        if self.recovery:
+            (sender / "split.invoice").unlink()
+            self.op("prepare-split", sender)
+            self.op("finalize-split", sender, left_file, right_file, reject=True)
         self.head += 1
-        self.op("include-split", sender, crash=True)
-        self.op("restore", sender, reject=True)
-        right_file.mkdir()
-        self.op("finalize-split", sender, left_file, right_file, reject=True)
-        right_file.rmdir()
+        self.op("include-split", sender, crash=self.recovery)
+        if self.recovery:
+            self.op("restore", sender, reject=True)
+            right_file.mkdir()
+            self.op("finalize-split", sender, left_file, right_file, reject=True)
+            right_file.rmdir()
         self.op("finalize-split", sender, left_file, right_file)
         shutil.copyfile(left_file, left_in)
-        shutil.copyfile(left_file, right_in)
-        self.op("receive", right, right_in, reject=True)
-        self.op("receive", left, left_in, crash=True)
-        if self.op("receive", left, left_in)["duplicate"] != self.parent + 1:
-            raise RuntimeError("replayed left Split delivery was not idempotent")
+        if self.recovery:
+            shutil.copyfile(left_file, right_in)
+            self.op("receive", right, right_in, reject=True)
+        self.op("receive", left, left_in, crash=self.recovery)
+        if self.recovery:
+            if self.op("receive", left, left_in)["duplicate"] != self.parent + 1:
+                raise RuntimeError("replayed left Split delivery was not idempotent")
+            self.op("ack-split", sender, 1, left_file, reject=True)
         left_in.unlink()
-        self.op("ack-split", sender, 1, left_file, reject=True)
         self.op("ack-split", sender, 0, left_file)
         self.payment(LEFT[0], LEFT[1])
         # The right recipient starts only after the first left spend has settled.
-        retry = sender / "right.retry"
-        self.op("resume-split", sender, 1, retry)
-        if retry.read_bytes() != right_file.read_bytes():
-            raise RuntimeError("indexed Split resend changed its ciphertext")
+        if self.recovery:
+            retry = sender / "right.retry"
+            self.op("resume-split", sender, 1, retry)
+            if retry.read_bytes() != right_file.read_bytes():
+                raise RuntimeError("indexed Split resend changed its ciphertext")
+        else:
+            retry = right_file
         shutil.copyfile(retry, right_in)
         self.op("receive", right, right_in)
         right_in.unlink()

@@ -38,8 +38,29 @@ const HEADLINE_THEOREMS: &[&str] = &[
     "FormalCash.AirBridge.boundary_is_sorted_unique_equiv",
     "FormalCash.AirBridge.boundary_verify_merkle_proof_equiv",
     "FormalCash.AirBridge.translate_sound",
+];
+
+const PCD_SHARED_THEOREMS: &[&str] = &[
     "FormalCash.PCD.IndexFaithful.unique_spend",
     "FormalCash.PCD.IndexFaithful.unique_asset_digest_of_shared_carrier",
+    "FormalCash.PCD.Qualification.pair_elim",
+    "FormalCash.PCD.Qualification.pair_no_ledger_effect",
+    "FormalCash.PCD.Qualification.apply_preserves_supply",
+    "FormalCash.PCD.Qualification.apply_preserves_untouched_output",
+    "FormalCash.PCD.Qualification.apply_rejects_event_replay",
+    "FormalCash.PCD.Qualification.qualification_schedule_replays",
+    "FormalCash.PCD.Qualification.qualification_before_merge",
+    "FormalCash.PCD.Qualification.unique_asset_event_of_shared_carrier",
+    "FormalCash.PCD.Qualification.apply_live_exactly",
+    "FormalCash.PCD.Qualification.apply_removes_earlier_input",
+    "FormalCash.PCD.Qualification.apply_output_live",
+    "FormalCash.PCD.Qualification.accepted_has_provenance",
+];
+
+const PCD_FRI_THEOREMS: &[&str] = &[
+    "FormalCash.PCD.Fri.unpack_pack_words",
+    "FormalCash.PCD.Fri.accepts_binds_statement",
+    "FormalCash.PCD.Fri.fri_accepted_has_provenance",
 ];
 
 fn permitted_axioms() -> Vec<String> {
@@ -51,6 +72,7 @@ fn permitted_axioms() -> Vec<String> {
 }
 
 fn check_certificate(export_path: PathBuf) -> Result<(usize, usize, usize, Vec<String>), String> {
+    let required: Vec<_> = [HEADLINE_THEOREMS, PCD_SHARED_THEOREMS, PCD_FRI_THEOREMS].concat();
     let cfg = Config {
         export_file_path: Some(export_path.clone()),
         use_stdin: false,
@@ -60,7 +82,7 @@ fn check_certificate(export_path: PathBuf) -> Result<(usize, usize, usize, Vec<S
         stack_size_bytes: 32 * 1024 * 1024,
         nat_extension: true,
         string_extension: true,
-        pp_declars: Some(HEADLINE_THEOREMS.iter().map(|s| (*s).to_string()).collect()),
+        pp_declars: Some(required.iter().map(|s| (*s).to_string()).collect()),
         unknown_pp_declar_hard_error: true,
         pp_options: PpOptions::default(),
         pp_output_path: None,
@@ -101,7 +123,7 @@ fn check_certificate(export_path: PathBuf) -> Result<(usize, usize, usize, Vec<S
     Ok((
         export_file.declars.len(),
         theorem_count,
-        HEADLINE_THEOREMS.len(),
+        required.len(),
         admitted_axioms,
     ))
 }

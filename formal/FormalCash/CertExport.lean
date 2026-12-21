@@ -408,6 +408,29 @@ private def buildRecMap (env : Environment) : NameMap (List RecursorVal) :=
       | none => acc
     | _ => acc
 
+def pcdSharedTargets : List Name :=
+  [ `FormalCash.PCD.IndexFaithful.unique_spend
+  , `FormalCash.PCD.IndexFaithful.unique_asset_digest_of_shared_carrier
+  , `FormalCash.PCD.Qualification.pair_elim
+  , `FormalCash.PCD.Qualification.pair_no_ledger_effect
+  , `FormalCash.PCD.Qualification.apply_preserves_supply
+  , `FormalCash.PCD.Qualification.apply_preserves_untouched_output
+  , `FormalCash.PCD.Qualification.apply_rejects_event_replay
+  , `FormalCash.PCD.Qualification.qualification_schedule_replays
+  , `FormalCash.PCD.Qualification.qualification_before_merge
+  , `FormalCash.PCD.Qualification.unique_asset_event_of_shared_carrier
+  , `FormalCash.PCD.Qualification.apply_live_exactly
+  , `FormalCash.PCD.Qualification.apply_removes_earlier_input
+  , `FormalCash.PCD.Qualification.apply_output_live
+  , `FormalCash.PCD.Qualification.accepted_has_provenance
+  ]
+
+def pcdFriTargets : List Name :=
+  [ `FormalCash.PCD.Fri.unpack_pack_words
+  , `FormalCash.PCD.Fri.accepts_binds_statement
+  , `FormalCash.PCD.Fri.fri_accepted_has_provenance
+  ]
+
 /-- All audited `FormalCash` headline theorems exported for `nanoda_lib`. -/
 def headlineTargets : List Name :=
   [ `FormalCash.HashCall.encode_injective
@@ -443,9 +466,7 @@ def headlineTargets : List Name :=
   , `FormalCash.AirBridge.boundary_is_sorted_unique_equiv
   , `FormalCash.AirBridge.boundary_verify_merkle_proof_equiv
   , `FormalCash.AirBridge.translate_sound
-  , `FormalCash.PCD.IndexFaithful.unique_spend
-  , `FormalCash.PCD.IndexFaithful.unique_asset_digest_of_shared_carrier
-  ]
+  ] ++ pcdSharedTargets ++ pcdFriTargets
 
 def exportCert (outPath : System.FilePath) : IO Unit := do
   initSearchPath (← findSysroot)

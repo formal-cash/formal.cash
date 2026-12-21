@@ -11,8 +11,8 @@ from pcd_split_relay import CHECKPOINT, ForkRelay
 
 
 class MergeRelay(ForkRelay):
-    def __init__(self, worker, output, source, parent):
-        super().__init__(worker, output, source, parent)
+    def __init__(self, worker, output, source, parent, recovery=True):
+        super().__init__(worker, output, source, parent, recovery)
         self.head = CHECKPOINT + parent + 13
         self.merge = self.fixture / "merge"
         self.tips = [self.merge / f"w{parent + offset:03}" for offset in (9, 13)]
@@ -51,33 +51,37 @@ class MergeRelay(ForkRelay):
         restored = self.merge_op("restore-merge")
         if restored["restored_tips"] != 2 or sorted((restored["slot0_amount"], restored["slot1_amount"])) != [40, 60]:
             raise RuntimeError("Merge did not restore the two unequal branch balances")
-        self.merge_op("prepare-merge", crash=True)
-        (self.merge / "merge.invoice").unlink()
-        self.merge_op("prepare-merge")
-        self.merge_op("include-merge", reject=True)
+        self.merge_op("prepare-merge", crash=self.recovery)
         merged = self.merge / "outgoing"
-        self.merge_op("finalize-merge", merged, reject=True)
+        if self.recovery:
+            (self.merge / "merge.invoice").unlink()
+            self.merge_op("prepare-merge")
+            self.merge_op("include-merge", reject=True)
+            self.merge_op("finalize-merge", merged, reject=True)
         self.head += 1
-        included = self.merge_op("include-merge", crash=True)
+        included = self.merge_op("include-merge", crash=self.recovery)
         if [included["wire_slot0"], included["wire_slot1"]] != [1, 0]:
             raise RuntimeError("Merge did not bind the reversed consuming slots")
         for tip in self.tips:
             self.op("restore", tip, reject=True)
-        # Fail publishing after the one Merge continuation has been journaled.
-        merged.mkdir()
-        failed_publication = self.merge_op("finalize-merge", merged, reject=True)
-        if failed_publication.get("merge_proved") != self.parent + 14:
-            raise RuntimeError("publication failed before the merged packet was durable")
-        merged.rmdir()
-        self.merge_op("resume-merge", merged, crash=True)
-        repeat = self.merge / "resent"
-        self.merge_op("resume-merge", repeat)
-        if repeat.read_bytes() != merged.read_bytes():
-            raise RuntimeError("resumed Merge changed its encrypted delivery")
+        if self.recovery:
+            # Fail publishing after the one Merge continuation has been journaled.
+            merged.mkdir()
+            merge_worker = self.merge_op("finalize-merge", merged, reject=True)
+            if merge_worker.get("merge_proved") != self.parent + 14:
+                raise RuntimeError("publication failed before the merged packet was durable")
+            merged.rmdir()
+            self.merge_op("resume-merge", merged, crash=True)
+            repeat = self.merge / "resent"
+            self.merge_op("resume-merge", repeat)
+            if repeat.read_bytes() != merged.read_bytes():
+                raise RuntimeError("resumed Merge changed its encrypted delivery")
+        else:
+            merge_worker = self.merge_op("finalize-merge", merged)
         f_inbox = self.f / "incoming"
         shutil.copyfile(merged, f_inbox)
-        self.op("receive", self.f, f_inbox, crash=True)
-        if self.op("receive", self.f, f_inbox)["duplicate"] != self.parent + 14:
+        self.op("receive", self.f, f_inbox, crash=self.recovery)
+        if self.recovery and self.op("receive", self.f, f_inbox)["duplicate"] != self.parent + 14:
             raise RuntimeError("Merge delivery replay was not idempotent")
         f_inbox.unlink()
         self.merge_op("ack-merge", merged)
@@ -91,8 +95,8 @@ class MergeRelay(ForkRelay):
         self.op("include", self.f)
         re_spend = self.op("finalize", self.f, f_out)
         shutil.copyfile(f_out, g_inbox)
-        self.op("receive", self.g, g_inbox, crash=True)
-        if self.op("receive", self.g, g_inbox)["duplicate"] != self.parent + 15:
+        self.op("receive", self.g, g_inbox, crash=self.recovery)
+        if self.recovery and self.op("receive", self.g, g_inbox)["duplicate"] != self.parent + 15:
             raise RuntimeError("G's delivery replay was not idempotent")
         g_inbox.unlink()
         self.op("ack", self.f, f_out)
@@ -104,7 +108,7 @@ class MergeRelay(ForkRelay):
             "prefix_parent": self.parent, "input_wallets": [tip.name for tip in self.tips],
             "merge_events": 1, "re_spends": 1, "final_height": self.head,
             "merged_restore": cold_f, "final_restore": final_g, "setup": setup,
-            "merge_proving_worker": failed_publication, "re_spend_worker": re_spend,
+            "merge_proving_worker": merge_worker, "re_spend_worker": re_spend,
             "merged_packet_bytes": merged.stat().st_size, "g_packet_bytes": f_out.stat().st_size,
             "peak_worker_rss_bytes": max(row["peak_rss_bytes"] for row in self.rows),
             "measured_worker_invocations": len(self.rows),

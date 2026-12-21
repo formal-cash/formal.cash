@@ -28,6 +28,8 @@ The run used the saved wallet fixture's `dev_fast` FRI profile, full-claim packe
 
 The Merge worker measurement includes the deliberate outbox publication failure after journaling the final packet. Recovery resent the same bytes. The run also checked interruption after preparing and including the Merge, rejection of finalization before inclusion, rejection of both consumed inputs at restore, and idempotent credit of the replayed packets at F and G. G's durable backup is in fixture wallet `w079`. This result covers the encrypted wallet fixture. Live settlement and the shared and FRI Lean acceptance audits are separate work.
 
+The full run starts at a fresh mint and carries the credited outputs through every stage. [Qualification run and audit status](pcd-v1-qualification.md)
+
 ## Reproduce
 
 Use the fixture directory from the completed PR 5 run and a new output directory.

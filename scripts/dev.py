@@ -191,8 +191,8 @@ def main() -> None:
 
         manifest = ROOT / "tools" / "fc-cert-check" / "Cargo.toml"
         offline_flag = [] if args.online else ["--offline"]
-        run("cargo", "test", *offline_flag, "--manifest-path", str(manifest))
-        run("cargo", "build", "--release", *offline_flag, "--manifest-path", str(manifest))
+        run("cargo", "test", "--locked", *offline_flag, "--manifest-path", str(manifest))
+        run("cargo", "build", "--locked", "--release", *offline_flag, "--manifest-path", str(manifest))
         checker_bin = ROOT / "tools" / "fc-cert-check" / "target" / "release" / "fc-cert-check"
         run(str(checker_bin), str(cert_path))
         run(lake, "--quiet", "exe", "prime_air_replay", cwd=ROOT / "formal")
@@ -391,7 +391,7 @@ def main() -> None:
         run("cargo", "test", "--profile", profile, "-q", "-p", "fc-air", "exported_air_specs_match_fixtures_and_lean_vectors")
         run("cargo", "test", "--profile", profile, "-q", "-p", "fc-boundary", "lean_vectors_byte_for_byte_differential")
         print("[audit-lean] 4/5 Rust<->Lean AIR spec & fc-boundary differential parity PASSED.")
-        print("[audit-lean] ALL LEAN TRACKER CHECKS GREEN (35 headline theorems verified by Lean 4 + nanoda_lib, plus 4-AIR PrimeAirReplay).")
+        print("[audit-lean] All registered Lean checks passed. The independent checker reports the exported theorem count.")
     elif args.tier == "zcash":
         run("cargo", "test", "--profile", profile, "-p", "fc-zcash")
         if args.live:

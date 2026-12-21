@@ -2,12 +2,13 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use fc_wallet::recursive_wallet::{
-    provision, provision_fork, provision_merge, MergeWorker, Worker,
+    audit_qualification, provision, provision_fork, provision_merge, MergeWorker, Worker,
 };
 
 fn run() -> Result<(), String> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     match args.as_slice() {
+        [mode, root] if mode == "audit-qualification" => audit_qualification(Path::new(root)),
         [mode, root, layers] if mode == "provision" => {
             provision(Path::new(root), layers.parse().map_err(|_| "invalid layer count")?)
         }

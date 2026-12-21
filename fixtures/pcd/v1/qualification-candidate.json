@@ -1,0 +1,44 @@
+{
+  "status": "candidate; PR 7 baseline freeze blocked on refinement",
+  "workload": {
+    "workload": "linear64-split-4-7-merge-re-spend",
+    "backend": "FRI",
+    "profile": "dev_fast",
+    "statement": "full claim",
+    "chain": "deterministic fixture",
+    "revision": "75ac35bbf8d958740b2f36f8c41ed097b05ee54a",
+    "worker_sha256": "51d64985d9cb94bda6c1bc829a9d267e0b3637df3d5a8f63e85b3370434779cf",
+    "cargo_lock_sha256": "a3984fcbbc14f8c1377d1df52b6304844dde085c42517cf742adee2208f32739",
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "compiler": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "rayon_threads": "4",
+    "isolation": "macOS sandbox",
+    "status": "audit pending"
+  },
+  "fri_policy": {
+    "num_queries": 4,
+    "log_blowup": 2,
+    "max_log_arity": 2,
+    "commit_grinding_bits": 0,
+    "query_grinding_bits": 0
+  },
+  "audit_checker_lock_sha256": "c6e9518641f5a61d2cb84d6c3f0acc68ad53083e6ff1f8f41affa1f03b8229e2",
+  "sha256": {
+    "manifest.json": "fec37bc2dbbf82dc21c6ebb55d498e39f47975f81c8fa9273da7992395657a8a",
+    "summary.json": "5df1eb84b99685c5e8adc28df3cb4d2851cecc627acee0de04d072f64815c6fb",
+    "hops.jsonl": "f8686eee04074da012d1d5452afd52c9bfd49d609c9cded2333c67c9f47c3e25",
+    "failures.jsonl": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "rust-replay.txt": "084782db2c1caf51f0dd93eaac3ea6ffe9cad17b333630cae606d5853e8c1592",
+    "lean-audit.txt": "fbd2b61ac33ae8b5f85a0171f5797ec95a7ca2ca7de99f65bc1911442017de1d",
+    "lean-workload-replay.txt": "47cc31fda332393619fc83fea8b6d5edc48deeffd8f611df0ff2740571c6bb9a",
+    "lean-certificate.export": "26056d1f179f765e9ca367932d4697c50c979e866c9cd8a4d9a097013a1cc952",
+    "verifier-sha256.json": "fa59fa4135c27132aa3dc6c71c476c6cad183792dde538318995c0f13e8a2b78",
+    "prefix/fixture/public/fixture.profile": "c0e631402b1517469a9b58ae077498b8ba7d2556647dc295680207c1a4caffda",
+    "fork/fixture/public/fixture.profile": "72e9cbfa119a3e4f41d036c3b295555e39f507bb7e2b9db4a71cd437e86bce51",
+    "merge/fixture/public/fixture.profile": "dfd9fd4d4ffefe4144d06074b7a997befc182253c523f11c4d6a8662a8b93712"
+  },
+  "open_audit_gates": [
+    "Derive compatible canonical DAG replay from local accepted histories and settlement bindings.",
+    "Export and refine the actual Rust FRI step, settlement and composition constraints, including rank and approved verifier/preprocessing binding."
+  ]
+}

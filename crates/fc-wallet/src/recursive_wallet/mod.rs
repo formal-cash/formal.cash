@@ -2,6 +2,7 @@
 
 mod fixture;
 mod merge;
+mod qualification;
 mod split;
 mod storage;
 
@@ -29,6 +30,7 @@ use crate::backup::{
 pub use fixture::{provision, provision_fork, provision_merge};
 use fixture::{Hop, Invoice, Keys, Opening, Profile};
 pub use merge::MergeWorker;
+pub use qualification::audit_qualification;
 use storage::{exists, load, locked, nonce, pack, read, unpack, write};
 
 const VERSION: u8 = 1;

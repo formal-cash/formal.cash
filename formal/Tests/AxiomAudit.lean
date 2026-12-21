@@ -43,5 +43,24 @@ import FormalCash
 #print axioms FormalCash.AirBridge.translate_sound
 
 -- Revision 4 backend-independent settlement interface.
+
+-- PCD shared qualification obligations
 #print axioms FormalCash.PCD.IndexFaithful.unique_spend
 #print axioms FormalCash.PCD.IndexFaithful.unique_asset_digest_of_shared_carrier
+#print axioms FormalCash.PCD.Qualification.pair_elim
+#print axioms FormalCash.PCD.Qualification.pair_no_ledger_effect
+#print axioms FormalCash.PCD.Qualification.apply_preserves_supply
+#print axioms FormalCash.PCD.Qualification.apply_preserves_untouched_output
+#print axioms FormalCash.PCD.Qualification.apply_rejects_event_replay
+#print axioms FormalCash.PCD.Qualification.qualification_schedule_replays
+#print axioms FormalCash.PCD.Qualification.qualification_before_merge
+#print axioms FormalCash.PCD.Qualification.unique_asset_event_of_shared_carrier
+#print axioms FormalCash.PCD.Qualification.apply_live_exactly
+#print axioms FormalCash.PCD.Qualification.apply_removes_earlier_input
+#print axioms FormalCash.PCD.Qualification.apply_output_live
+#print axioms FormalCash.PCD.Qualification.accepted_has_provenance
+
+-- FRI statement and conditional adapter obligations
+#print axioms FormalCash.PCD.Fri.unpack_pack_words
+#print axioms FormalCash.PCD.Fri.accepts_binds_statement
+#print axioms FormalCash.PCD.Fri.fri_accepted_has_provenance

@@ -52,6 +52,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 [[package]]
 name = "nanoda_lib"
 version = "0.4.33"
+source = "git+https://github.com/ammkrn/nanoda_lib?rev=7aa17cf#7aa17cf6d5aca6a298db935f5a317076db2d1e25"
 dependencies = [
  "indexmap",
  "num-bigint",
