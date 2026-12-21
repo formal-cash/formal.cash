@@ -229,3 +229,11 @@ import FormalCash
 #print axioms FormalCash.PCD.FriAdmission.accepted_bytes_supply_trace_handoff
 #print axioms FormalCash.PCD.FriPayQualification.facts_to_settled_pay
 #print axioms FormalCash.PCD.FriPayQualification.admitted_pay_has_settled_trace
+#print axioms FormalCash.PCD.FriBatchStages.verified_batch_iff_execution
+#print axioms FormalCash.PCD.FriBatchStages.approved_pay_exposes_pinned_execution
+#print axioms FormalCash.PCD.FriBatchStages.valid_execution_binds_pcs
+#print axioms FormalCash.PCD.FriPayImport.batch_read_preserves_suffix
+#print axioms FormalCash.PCD.FriRustBatchReader.position_read_preserves_suffix
+#print axioms FormalCash.PCD.FriRustBatchReader.position_koalabear_read_refines
+#print axioms FormalCash.PCD.FriPayChildExecution.checked_pay_child_supplies_settlement
+#print axioms FormalCash.PCD.FriPayChildExecution.admitted_pay_with_child_execution

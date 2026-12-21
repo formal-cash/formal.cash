@@ -151,23 +151,19 @@ structure PayReadout {Proof F : Type} [Lean.Grind.CommRing F]
   add : ∀ row ∈ rows, Nonempty (AddReads trace.terms row)
   zero : ∀ wire ∈ zeroes, ScalarRead trace.terms wire 0
 
-theorem pay_reads_from_assignment {Proof F : Type} [Lean.Grind.CommRing F]
+theorem pay_calls_from_assignment {Proof F : Type} [Lean.Grind.CommRing F]
     {registry : List ArtifactPin} {pin : ArtifactPin} {ops : FriRecursive.Scalars F}
     {opening : OpeningProtocol Proof F} {trace : Trace F}
     {wrapper : WrapperReadout registry pin ops opening trace}
-    {role : ArtifactPin → Qualification.Action → Prop} {exported : ClaimWords} {verify : WordVerifier}
+    {role : ArtifactPin → Qualification.Action → Prop} {exported : ClaimWords}
     {assignment : Assignment}
     (common : ∀ wire coefficients,
       ((wire, coefficients) ∈ expand false trace.terms ∨ (wire, coefficients) ∈ expand true trace.terms) →
       assignment wire = some coefficients)
     (readout : PayReadout wrapper role exported)
-    (nativeChild : ∀ (child : ChildReadout Proof F) (assignment : Assignment),
-      child.Authenticated opening assignment → child.call.checks.native ops →
-      verify child.call.pin child.call.words) :
-    wrapper.left.Authenticated opening assignment ∧
+    : wrapper.left.Authenticated opening assignment ∧
       wrapper.right.Authenticated opening assignment ∧
-      note verify wrapper.left.call.pin readout.input.claim ∧
-      step verify role wrapper.right.call.pin .pay [readout.input.claim] exported.claim := by
+      readout.prior.claim = readout.input.claim ∧ readout.output.claim = exported.claim := by
   have connected wire coefficients (read : (wire, coefficients) ∈ expand true trace.terms) :=
     common wire coefficients (.inr read)
   obtain ⟨links, slot⟩ := checked_action_words readout.layout
@@ -193,10 +189,28 @@ theorem pay_reads_from_assignment {Proof F : Type} [Lean.Grind.CommRing F]
       (fun matrix member => recover matrix (List.mem_append_right _ member))
       (opening.commitments wrapper.right.call.proof) opening.nextPoint
       (opening.zeta wrapper.right.call) opening.verify wrapper.rightOpening
+  exact ⟨left, right, same_words_same_claim inputLink, same_words_same_claim outputLink⟩
+
+theorem pay_reads_from_assignment {Proof F : Type} [Lean.Grind.CommRing F]
+    {registry : List ArtifactPin} {pin : ArtifactPin} {ops : FriRecursive.Scalars F}
+    {opening : OpeningProtocol Proof F} {trace : Trace F}
+    {wrapper : WrapperReadout registry pin ops opening trace}
+    {role : ArtifactPin → Qualification.Action → Prop} {exported : ClaimWords} {verify : WordVerifier}
+    {assignment : Assignment}
+    (common : ∀ wire coefficients,
+      ((wire, coefficients) ∈ expand false trace.terms ∨ (wire, coefficients) ∈ expand true trace.terms) →
+      assignment wire = some coefficients)
+    (readout : PayReadout wrapper role exported)
+    (nativeChild : ∀ (child : ChildReadout Proof F) (assignment : Assignment),
+      child.Authenticated opening assignment → child.call.checks.native ops →
+      verify child.call.pin child.call.words) :
+    wrapper.left.Authenticated opening assignment ∧
+      wrapper.right.Authenticated opening assignment ∧
+      note verify wrapper.left.call.pin readout.input.claim ∧
+      step verify role wrapper.right.call.pin .pay [readout.input.claim] exported.claim := by
+  obtain ⟨left, right, inputClaim, outputClaim⟩ := pay_calls_from_assignment common readout
   have acceptedParent := nativeChild _ _ left (FriRecursive.batch_equations_refine wrapper.leftBatch)
   have acceptedLeaf := nativeChild _ _ right (FriRecursive.batch_equations_refine wrapper.rightBatch)
-  have inputClaim := same_words_same_claim inputLink
-  have outputClaim := same_words_same_claim outputLink
   refine ⟨left, right, ⟨readout.prior, inputClaim, readout.parentWords ▸ acceptedParent⟩,
     [readout.input], [readout.output], 0, readout.purpose, rfl, rfl, ?_, ?_⟩
   · simpa using outputClaim
