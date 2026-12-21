@@ -87,7 +87,7 @@ private theorem fromLEBytes_value (bytes : List U8) :
     simp [leWord, Nat.add_comm]
 
 private theorem word_from_native_array (a : Aeneas.Std.Array U8 4#usize) :
-    FriPortableImport.word (byteView a.val) = some (UInt32.ofNat (core.num.U32.from_le_bytes a).val) := by
+    FormalCash.PCD.FriPortableImport.word (byteView a.val) = some (UInt32.ofNat (core.num.U32.from_le_bytes a).val) := by
   have size : a.val.length = 4 := a.property
   have w : (core.num.U32.from_le_bytes a).val = leWord a.val := by
     change ((BitVec.fromLEBytes (a.val.map U8.bv)).cast (by simp)).toNat = _
@@ -99,7 +99,7 @@ private theorem word_from_native_array (a : Aeneas.Std.Array U8 4#usize) :
     | [] | [_] | [_, _] | [_, _, _] | _ :: _ :: _ :: _ :: _ :: _ =>
       simp [h] at size
   rw [raw]
-  simp only [byteView, List.map_cons, List.map_nil, FriPortableImport.word, FormalCash.Spec.decodeU32Le,
+  simp only [byteView, List.map_cons, List.map_nil, FormalCash.PCD.FriPortableImport.word, FormalCash.Spec.decodeU32Le,
     UInt8.toNat_ofNat', leWord, List.foldr_cons, List.foldr_nil, Option.some.injEq]
   have fits (x : U8) : x.val < 256 := x.bv.isLt
   simp only [Nat.mod_eq_of_lt (fits _)]
@@ -261,4 +261,243 @@ theorem read_d4_refines (reader next : Reader) (value : Aeneas.Std.Array U32 4#u
 #print axioms read_u32_refines
 #print axioms read_koalabear_refines
 #print axioms read_d4_refines
+end PinnedPayCursor
+
+namespace PinnedPayCursor
+
+/-- The successful wire-count prelude, before allocation and the item loop. -/
+def vectorPrelude (limit minimum : Nat) : FormalCash.PCD.FriPayImport.Parser Nat := do
+  let n ← FormalCash.PCD.FriPayImport.count
+  FormalCash.PCD.FriPayImport.require (n ≤ limit)
+  FormalCash.PCD.FriPayImport.requireRemaining (n * minimum)
+  FormalCash.PCD.FriPayImport.charge 0 (n + 1)
+  return n
+
+private theorem native_count_refines {reader next : Reader} {raw : U32}
+    (h : reader.read_u32 = .ok (.Ok raw, next)) :
+    FormalCash.PCD.FriPayImport.count.read (view reader).suffix = some (raw.val, (view next).suffix) := by
+  have rawRead := read_u32_refines reader next raw h
+  unfold readU32 at rawRead
+  cases sliced : readBytes (view reader) 4 with
+  | none => simp [sliced] at rawRead
+  | some pair =>
+    obtain ⟨bytes, stop⟩ := pair
+    cases decoded : FormalCash.PCD.FriPortableImport.word bytes with
+    | none => simp [sliced, decoded] at rawRead
+    | some word =>
+      simp [sliced, decoded] at rawRead
+      obtain ⟨rfl, rfl⟩ := rawRead
+      obtain ⟨width, decomposition, resources⟩ := position_read_preserves_suffix sliced
+      have head : (view reader).suffix.remaining.take 4 = bytes := by
+        rw [decomposition, ← width, List.take_append_length]
+      have tail : (view reader).suffix.remaining.drop 4 = (view next).suffix.remaining := by
+        rw [decomposition, ← width, List.drop_append_length]
+      change (if ((view reader).suffix.remaining.take 4).length = 4
+        then ((FormalCash.PCD.FriPortableImport.word ((view reader).suffix.remaining.take 4)).map UInt32.toNat).map
+          (fun value => (value, (⟨(view reader).suffix.remaining.drop 4, (view reader).suffix.usage⟩ :
+              FormalCash.PCD.FriPayImport.Cursor)))
+        else none) = some (raw.val, (view next).suffix)
+      rw [head, width, tail, decoded]
+      simp [Position.suffix, resources, UInt32.toNat_ofNat']
+
+private theorem successful_product {x y product : Usize}
+    (h : checked_product x y = .ok (.Ok product)) : product.val = x.val * y.val := by
+  have spec := Usize.checked_mul_bv_spec x y
+  cases result : Usize.checked_mul x y with
+  | none => simp [checked_product, result, lift, core.option.Option.ok_or] at h
+  | some value =>
+    simp [checked_product, result, lift, core.option.Option.ok_or] at h
+    subst product
+    rw [result] at spec
+    exact spec.2.1
+
+private theorem successful_remaining {reader : Reader} {remaining : Usize}
+    (h : reader.remaining = .ok remaining) :
+    remaining.val = (view reader).suffix.remaining.length := by
+  have spec := UScalar.sub_equiv (Slice.len reader.bytes) reader.position
+  have actual : (Slice.len reader.bytes - reader.position) = Result.ok remaining := h
+  have exactSpec : reader.position.val ≤ reader.bytes.val.length ∧
+      reader.bytes.val.length = remaining.val + reader.position.val ∧
+      remaining.bv = (Slice.len reader.bytes).bv - reader.position.bv := by
+    simpa [actual, Slice.len_val] using spec
+  simp [view, Position.suffix]
+  omega
+
+theorem native_vector_prelude_refines {reader next : Reader}
+    {component : Str} {limit minimum count : Usize}
+    (h : reader.read_vector_header component limit minimum = .ok (.Ok count, next)) :
+    (vectorPrelude limit.val minimum.val).read (view reader).suffix =
+      some (count.val, (view next).suffix) := by
+  unfold Reader.read_vector_header at h
+  obtain ⟨⟨decoded, middle⟩, read, proceeded⟩ := native_bind_success h
+  cases decoded with
+  | Err error =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at proceeded
+  | Ok raw =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch, lift] at proceeded
+    split at proceeded
+    · simp at proceeded
+    · rename_i countLimited
+      obtain ⟨prod, prodRead, proceeded⟩ := native_bind_success proceeded
+      cases prod with
+      | Err error =>
+        simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at proceeded
+      | Ok bytes =>
+        simp at proceeded
+        obtain ⟨remaining, remain, proceeded⟩ := native_bind_success proceeded
+        split at proceeded
+        · simp at proceeded
+        · rename_i hasBytes
+          let n := UScalar.cast .Usize raw
+          cases entries : Usize.checked_add n 1#usize with
+          | none =>
+            simp [n, entries, core.option.Option.ok_or,
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at proceeded
+          | some delta =>
+            simp [← show n = UScalar.cast .Usize raw from rfl, entries,
+              core.option.Option.ok_or] at proceeded
+            cases charged : Usize.checked_add middle.container_entries delta with
+            | none =>
+              simp [charged,
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at proceeded
+            | some total =>
+              simp [charged] at proceeded
+              split at proceeded
+              · simp at proceeded
+              · simp at proceeded
+                obtain ⟨rfl, rfl⟩ := proceeded
+                have countEq : n.val = raw.val := U32.cast_Usize_val_eq raw
+                have upper : n.val ≤ limit.val := by
+                  have limited : n.val ≤ min limit.val CONTAINER_LIMIT.val := by simpa [n] using countLimited
+                  exact le_trans limited (Nat.min_le_left _ _)
+                have minBytes : n.val * minimum.val ≤ (view middle).suffix.remaining.length := by
+                  rw [← successful_product prodRead, ← successful_remaining remain]
+                  omega
+                have entryAdd := Usize.checked_add_bv_spec n 1#usize
+                rw [entries] at entryAdd
+                have totalAdd := Usize.checked_add_bv_spec middle.container_entries delta
+                rw [charged] at totalAdd
+                have entryEq : delta.val = n.val + 1 := entryAdd.2.1
+                have totalEq : total.val = middle.container_entries.val + (n.val + 1) := by
+                  rw [← entryEq]
+                  exact totalAdd.2.1
+                simp only [vectorPrelude, parser_read_bind, parser_read_pure,
+                  native_count_refines read, Option.bind_some]
+                rw [← countEq]
+                simp [FormalCash.PCD.FriPayImport.require, FormalCash.PCD.FriPayImport.requireRemaining,
+                  FormalCash.PCD.FriPayImport.charge, parser_read_pure, List.length_take, upper, minBytes]
+                simp [Position.suffix, view, totalEq]
+
+theorem native_power_guard_refines {length : Usize}
+    (h : accepts_power_of_two_length length = .ok true) :
+    FormalCash.PCD.FriPayImport.powerOfTwo length.val = true := by
+  unfold accepts_power_of_two_length at h
+  split at h
+  · simp [core.num.Usize.is_power_of_two, UScalar.is_power_of_two] at h
+    obtain ⟨exponent, eq⟩ := h
+    simp [FormalCash.PCD.FriPayImport.powerOfTwo, eq]
+  · simp at h
+
+#print axioms native_vector_prelude_refines
+#print axioms native_power_guard_refines
+
+end PinnedPayCursor
+
+namespace PinnedPayCursor
+
+/-- Ordered successful element calls. A native loop correspondence must
+    supply this trace between the post-header reader and the final reader. -/
+inductive ItemReads {α : Type} (item : Reader → α → Reader → Prop) :
+    Reader → List α → Reader → Prop where
+  | nil (reader : Reader) : ItemReads item reader [] reader
+  | cons {before middle after : Reader} {entry : α} {entries : List α}
+      (head : item before entry middle) (tail : ItemReads item middle entries after) :
+      ItemReads item before (entry :: entries) after
+
+private theorem item_reads_refine {α β : Type} {item : Reader → α → Reader → Prop}
+    (parser : FormalCash.PCD.FriPayImport.Parser β) (project : α → β)
+    (refines : ∀ {before value after}, item before value after →
+      parser.read (view before).suffix = some (project value, (view after).suffix))
+    {before after : Reader} {entries : List α} (reads : ItemReads item before entries after) :
+    (FormalCash.PCD.FriPayImport.many parser entries.length).read (view before).suffix =
+      some (entries.map project, (view after).suffix) := by
+  induction reads with
+  | nil reader => rfl
+  | cons head _ ih =>
+    simp [FormalCash.PCD.FriPayImport.many, parser_read_bind, parser_read_pure, refines head, ih]
+
+/-- Combines the checked, extracted wire prelude with a trace of successful
+    element reads. The result includes the final cursor, even with unread bytes. -/
+theorem vector_from_native_prelude_and_items {α β : Type}
+    {item : Reader → α → Reader → Prop} (parser : FormalCash.PCD.FriPayImport.Parser β)
+    (project : α → β)
+    (refines : ∀ {before value after}, item before value after →
+      parser.read (view before).suffix = some (project value, (view after).suffix))
+    {initial afterHeader final : Reader} {component : Str} {limit minimum count : Usize}
+    {entries : List α}
+    (header : initial.read_vector_header component limit minimum = .ok (.Ok count, afterHeader))
+    (loop : ItemReads item afterHeader entries final)
+    (countMatches : entries.length = count.val) :
+    (FormalCash.PCD.FriPayImport.vector limit.val minimum.val parser).read (view initial).suffix =
+      some (entries.map project, (view final).suffix) := by
+  have parsed := native_vector_prelude_refines header
+  have body := item_reads_refine parser project refines loop
+  rw [countMatches] at body
+  have expanded (input : FormalCash.PCD.FriPayImport.Cursor) :
+      (FormalCash.PCD.FriPayImport.vector limit.val minimum.val parser).read input =
+        ((vectorPrelude limit.val minimum.val).read input).bind
+          (fun (n, rest) => (FormalCash.PCD.FriPayImport.many parser n).read rest) := by
+    simp [FormalCash.PCD.FriPayImport.vector, vectorPrelude, parser_read_bind,
+      parser_read_pure, Option.bind_assoc]
+  rw [expanded, parsed]
+  exact body
+
+#print axioms vector_from_native_prelude_and_items
+end PinnedPayCursor
+
+namespace PinnedPayCursor
+
+private def readPowerOfTwoVector {α : Type} (limit minimum : Nat)
+    (item : FormalCash.PCD.FriPayImport.Parser α) : FormalCash.PCD.FriPayImport.Parser (List α) := do
+  let values ← FormalCash.PCD.FriPayImport.vector limit minimum item
+  FormalCash.PCD.FriPayImport.require (FormalCash.PCD.FriPayImport.powerOfTwo values.length)
+  return values
+
+private theorem power_vector_from_guard {α : Type} {limit minimum : Nat}
+    {item : FormalCash.PCD.FriPayImport.Parser α}
+    {start next : FormalCash.PCD.FriPayImport.Cursor} {values : List α} {length : Usize}
+    (read : (FormalCash.PCD.FriPayImport.vector limit minimum item).read start = some (values, next))
+    (size : length.val = values.length) (guard : accepts_power_of_two_length length = .ok true) :
+    (readPowerOfTwoVector limit minimum item).read start = some (values, next) := by
+  have power := native_power_guard_refines guard
+  rw [size] at power
+  simp [readPowerOfTwoVector, parser_read_bind, parser_read_pure, read,
+    FormalCash.PCD.FriPayImport.require, power]
+
+/-- Lifts a successful root-vector read and the native size guard into the
+    complete Lean Merkle cap read. The vector premise retains the root order. -/
+theorem merkle_cap_from_root_read {start next : FormalCash.PCD.FriPayImport.Cursor}
+    {roots : List (List UInt32)} {length : Usize}
+    (read : (FormalCash.PCD.FriPayImport.vector (2 ^ 16) 32
+      (FormalCash.PCD.FriPayImport.many FormalCash.PCD.FriPayImport.readScalar 8)).read start =
+        some (roots, next))
+    (size : length.val = roots.length) (guard : accepts_power_of_two_length length = .ok true) :
+    FormalCash.PCD.FriPayImport.cap.read start = some (roots, next) :=
+  power_vector_from_guard read size guard
+
+/-- The final polynomial uses the same native length predicate on D4 rows. -/
+theorem fri_final_polynomial_from_coefficient_read
+    {start next : FormalCash.PCD.FriPayImport.Cursor} {coefficients : List (List UInt32)} {length : Usize}
+    (read : FormalCash.PCD.FriPayImport.extensionVector.read start = some (coefficients, next))
+    (size : length.val = coefficients.length) (guard : accepts_power_of_two_length length = .ok true) :
+    ((do
+      let values ← FormalCash.PCD.FriPayImport.extensionVector
+      FormalCash.PCD.FriPayImport.require (FormalCash.PCD.FriPayImport.powerOfTwo values.length)
+      return values) : FormalCash.PCD.FriPayImport.Parser (List (List UInt32))).read start =
+        some (coefficients, next) :=
+  power_vector_from_guard read size guard
+
+#print axioms merkle_cap_from_root_read
+#print axioms fri_final_polynomial_from_coefficient_read
 end PinnedPayCursor

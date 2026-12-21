@@ -119,6 +119,14 @@ For the first archived Pay, the pinned Rust importer re-encoded the 60,728-byte 
 (cd formal && lake env lean --run Tests/PcdFriBatchReader.lean "$pay_artifact")
 ```
 
+### Native reader checks
+
+The standalone extraction check now covers the pinned `read_vec_limited` wire prelude. On the deployed 64-bit target it checks the widened count, the component and global count limits, the checked minimum-byte product, the remaining bytes and the wire container charge. Lean proves that success returns the same count and leaves the same unread suffix as the Lean prelude. Ordered successful element reads of that count produce the same decoded vector and final suffix.
+
+The standalone check also proves the nonempty power-of-two guard used by the pinned Merkle cap and FRI final polynomial. Given the root vector or coefficient vector read with its suffix, Lean derives the full cap read or guarded polynomial read with that suffix. These are source-slice and composition theorems. R03 still requires a mechanical correspondence for the native allocation and element loop, the digest read, and traversal of the remaining nested FRI fields. [Extraction command](../scripts/check_pcd_pay_cursor.py) · [Correspondence theorems](../formal/Extraction/PayCursorRefinement.lean)
+
+A local Charon build kept tuple declarations and skipped operator and index lowering when using the Aeneas preset with full monomorphization. It produced the pinned Pay call graph with `has_errors: false`, and Aeneas accepted the intermediate representation. A tuple smoke test exposed a translation error. Charon retained the `(u32, usize)` return type, while Aeneas emitted `Result Unit`. The full Pay translation also reported unsupported loop control flow and internal type-analysis errors. The audit retains the scratch patch and the two reproducers. The qualification still uses the pinned bundle for the separately checked source-slice proofs.
+
 ## Pay decoder, trace readout and upstream proofs
 
 The Pay import reuses the parser consumption discipline from Zhabu-Hydrogen’s PrimeFriWire. The pinned p3-recursion codec uses fixed-width little-endian counts where PrimeFriWire uses postcard varints. The Lean decoder reads typed batch commitments, opened instances, FRI input and fold openings, lookup terminals, degrees, and work witnesses. It checks exact byte consumption and binds the structured batch to the approved key and expected public words in the Lean import model. A runtime cross-check decoded the complete 60,728-byte artifact for the first archived Pay and matched the 89 Rust Statement words and all six table degrees. The audit retained only the comparison report. [Pay import and consumption proof](../formal/FormalCash/PCD/Backend/FriPayImport.lean)
