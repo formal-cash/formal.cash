@@ -2,7 +2,7 @@
 
 PR 3 defines a Rust reference evaluator and wire formats. The V1 wallet,
 FCE1 validation, deployed proof registry and Plonky3 verifier pins stay unchanged.
-PR 4 adds a separate experimental native circuit. PR 6 enables the [Regtest wallet](#native-regtest-wallet) behind the pcd-fri feature. PR 7 adds [branching](#native-split-and-merge). PR 8 adds [local verifier derivation](#derived-verifier-identities). Production dispatch stays disabled. Decoding FCW2 alone cannot authorize credit.
+PR 4 adds a separate experimental native circuit. PR 6 enables the [Regtest wallet](#native-regtest-wallet) behind the pcd-fri feature. PR 7 adds [branching](#native-split-and-merge). PR 8 adds [local verifier derivation](#derived-verifier-identities). PR 9 adds [Pay lookup and receipt reuse](#cold-verification-and-receipt-reuse). Production dispatch stays disabled. Decoding FCW2 alone cannot authorize credit.
 
 ## Who knows what
 
@@ -364,7 +364,8 @@ The same Pay trace dimensions recur at every supported depth. Each parent
 verifier carries a preprocessing commitment that the next circuit pins as
 constants. Those constants change the successor's verifier identity.
 Consequently a single Pay verifier cannot authorize every depth. The wallet
-derives the exact verifier from the ordered receipt history.
+derives the exact verifier from the ordered receipt history. PR 9 ships the
+precomputed linear prefix and retains direct compilation for other histories.
 
 ### Pay depth sweep
 
@@ -450,4 +451,161 @@ FC_NATIVE_SAMPLE_EXPORT="$run" \
   cargo test --profile iteration --locked -p fc-pcd --features pcd-fri --lib qualify_ordered_graphs
 cargo test --profile iteration --locked -p fc-wallet --features pcd-fri --lib \
   native::dag -- --include-ignored --nocapture --test-threads=1
+```
+
+## Cold verification and receipt reuse
+
+PR 9 keeps the PR 8 proof and invoice formats. It moves the cost of compiling
+the initial Pay sequence to qualification and lets a recipient reuse selected
+receipts while their anchor remains on the authenticated chain. Neither
+optimization permits a sender to supply a trusted verifier or a chain fact.
+
+### Pay compilation and lookup
+
+The [compiler](../crates/fc-pcd/src/pcd/backend/fri/native/dag/topology.rs)
+uses the preceding verifier's SHA3-256 identity as the lookup key for Pay.
+The index covers the uninterrupted Pay sequence from the Regtest mint.
+Each of its 511 successors must match the corresponding local
+[PR 8 digest](../fixtures/pcd/v2/pay-depths.csv). The first use validates
+the full index. A different parent at the same depth misses the index.
+The original compiler handles misses and branching. Its 1,024-entry FIFO
+cache now uses a keyed map to avoid scanning every earlier entry.
+
+Only 37 byte positions vary across these 459-byte verifier artifacts.
+The [packed data](../fixtures/pcd/v2/topology/pay-prefix.bin) contains
+one complete artifact followed by 510 sets of 37 bytes. It uses 19,329 B
+in place of 234,549 B of raw artifacts. The binary also embeds the existing
+46,985 B CSV. Neither file travels in the payment. Qualification compiles
+every successor independently, compares all bytes and regenerates both files.
+
+| Pay depth | Direct compilation, ms | Indexed reconstruction, ms |
+|---:|---:|---:|
+| 1 | 140.870 | 2.513 |
+| 10 | 995.351 | 12.703 |
+| 100 | 9642.119 | 74.429 |
+| 511 | 49136.080 | 424.182 |
+
+Both sweeps start at Mint and include decoding each successor. The indexed
+run includes first-use validation. Times are cumulative wall-clock samples
+from separate processes on a 16 GiB Apple Silicon host with four Rayon
+threads and the iteration profile. A second full compilation with artifact
+comparison took 90.54 s. These are local verifier preparation costs, excluding
+proof generation, proof verification and network requests. Other regression
+jobs ran concurrently. Direct compilation varied with machine load.
+
+### Incremental receipt verification
+
+A [VerificationSession](../crates/fc-wallet/src/recursive_wallet/native/dag.rs)
+retains the last verified history in memory. A wallet handle uses an internal
+session. Call `receive_with_session` to reuse a history across receiving
+wallets. The session has no public importer and holds at most one FCW2 DAG.
+It stores chain facts and input references, with no note openings or proof
+authorization. Dropping the session restores full lookup on the next receive.
+
+* An adapter can implement `Chain::selected_block` if it authenticates the
+  block and preceding history on the same fork as all other reads. The
+  selected hash at the old tip height must still match in the same domain.
+  All other rows in the previous DAG have strictly lower heights. A missing
+  anchor, shorter chain or changed hash forces fresh selection. Lookup
+  errors propagate. Adapters without this capability default to full replay.
+* Reuse requires the same effect ID, locator, action kind, Action indices
+  and ordered parent references. Fresh rows still require transaction and
+  spender lookups. The wallet repeats envelope, owner, DAG, lineage, local
+  verifier and proof checks. New credit still checks the receiver's unspent
+  token. A cached history alone cannot establish today's balance.
+* This reduces chain reads. The envelope still carries every distinct row,
+  and the verifier still walks those rows. Local verification can take
+  similar time with an in-memory chain. No constant-time claim follows.
+
+### Wallet measurements
+
+The [wallet benchmark](../crates/fc-wallet/src/recursive_wallet/native/dag/tests/benchmark.rs)
+generates recursive proofs and encrypted deliveries using synthetic selected
+chain data. The test runs each Pay in sequence. The packet column measures
+FCI2. The wire column includes the packet, verifier, receipts and encrypted
+delivery. Receipt bytes include the two-byte count.
+
+| Pay depth | Effects | Receipts B | FCI2 B | Wire B |
+|---:|---:|---:|---:|---:|
+| 1 | 2 | 217 | 65,344 | 68,927 |
+| 10 | 11 | 1,198 | 65,696 | 70,260 |
+| 100 | 101 | 11,094 | 63,904 | 78,364 |
+| 511 | 512 | 56,304 | 63,488 | 123,158 |
+
+| Pay depth | Full reads | Extension reads | Repeat reads | Full ms | Extension ms | Repeat ms |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 4 | 3 | 1 | 4.071 | 4.232 | 4.220 |
+| 10 | 22 | 3 | 1 | 4.545 | 4.905 | 5.018 |
+| 100 | 202 | 3 | 1 | 9.077 | 9.570 | 8.440 |
+| 511 | 1,024 | 3 | 1 | 40.780 | 32.955 | 27.574 |
+
+Measurements cover decryption through receipt and proof verification.
+They exclude journal loading, credit writes, the separate recipient token
+lookup and network latency. Each transaction, spender or anchor lookup
+counts as one read. The full case starts with no receipt history. Extension
+starts with the preceding payment. Repeat starts with the same payment.
+The verifier index is already initialized in these wallet measurements.
+
+The final wallet reopened with 100 units. Receipt data grew by about
+110 bytes per additional Pay and accounted for 45.7% of the final wire.
+At short depths the in-memory timings sometimes favored full lookup.
+The clearest saving is the number of chain requests. Measure remote request
+latency and mobile memory before adding a history commitment or changing
+the envelope limit.
+
+### Split and Merge scaling
+
+In each real diamond a 100-unit note splits into 40 and 60 and merges back
+to 100. The prior history ends at the preceding diamond or Mint. The new
+rows require two transaction reads and three spender reads in addition
+to the anchor. Both arms reference the same Split by different slots.
+
+| Diamonds | Effects | Receipts B | Wire B | Full reads | Extension reads |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 3 | 330 | 69,072 | 7 | 6 |
+| 5 | 11 | 1,218 | 70,696 | 27 | 6 |
+| 10 | 21 | 2,334 | 70,372 | 52 | 6 |
+
+The following FCW2 codec test uses the actual locator format with synthetic
+IDs and placeholder proof and delivery payloads. It measures structural
+decoding only. Each row costs 37 bytes plus its locator and three bytes per
+parent edge. The first four graphs chain diamonds. The last graph splits
+into two arms of 249 diamonds each, merges them and pays once. That fits
+1,000 distinct effects within the depth bound. A linear chain of 1,000
+payments remains outside the envelope.
+
+| Effects | Edges | Depth | Receipts B | Median decode µs, 101 runs |
+|---:|---:|---:|---:|---:|
+| 3 | 3 | 2 | 330 | 0.375 |
+| 21 | 30 | 20 | 2,334 | 4.166 |
+| 201 | 300 | 200 | 22,494 | 18.958 |
+| 511 | 765 | 510 | 57,214 | 59.333 |
+| 1,000 | 1,498 | 501 | 111,980 | 141.250 |
+
+### Qualification and reproduction
+
+In [Lean](../formal/FormalCash/PCD/Backend/FriNative.lean),
+`indexed_replay` proves the same ordered replay when every indexed successor
+agrees with direct compilation. `cached_receipt` transports checked evidence
+through a prefix agreement up to an anchor height. The adapter must establish
+that agreement. The model assumes the same schedule and receipt interpretation.
+The Rust runs separately check the lookup table, fallback and reorg behavior.
+The funded Zebra Regtest diamond consumed seal Actions 0 and 2 and credited
+100 units. The longer runs used synthetic chain views and dev_fast proofs.
+
+Run from the repository root with an empty temporary directory. For a cold
+measurement run the indexed test alone in a new process.
+
+```sh
+export RAYON_NUM_THREADS=4
+run=$(mktemp -d)
+cargo test --profile iteration --locked -p fc-pcd --features pcd-fri --lib \
+  indexed_pay_prefix -- --nocapture
+FC_NATIVE_PAY_ARTIFACTS="$run/pay-prefix.bin" FC_NATIVE_DEPTH_CSV="$run/pay-depths.csv" \
+  cargo test --profile iteration --locked -p fc-pcd --features pcd-fri --lib \
+  full_depth_identities -- --ignored --nocapture
+cmp "$run/pay-prefix.bin" fixtures/pcd/v2/topology/pay-prefix.bin
+cmp "$run/pay-depths.csv" fixtures/pcd/v2/pay-depths.csv
+cargo test --profile iteration --locked -p fc-wallet --features pcd-fri --lib \
+  native::dag::tests::benchmark -- --include-ignored --nocapture --test-threads=1
 ```
