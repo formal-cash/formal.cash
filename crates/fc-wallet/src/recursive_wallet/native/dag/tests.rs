@@ -174,6 +174,21 @@ fn workload(prefix: u8, left: u8, right: u8) {
     let coins = open(&carol).coins(&journal, &c).unwrap();
     let facts = &coins[0].facts;
     assert_eq!(facts.len(), c.chain.len());
+    let mut replaced = Packet {
+        verifier: coins[0].packet.verifier.clone(),
+        package: coins[0].packet.package.clone(),
+    };
+    replaced.verifier[0] ^= 1;
+    assert_eq!(
+        ironwood_registry()
+            .verify_dag(
+                &coins[0].claim,
+                &replaced,
+                &graph(facts, c.domain()).unwrap()
+            )
+            .unwrap_err(),
+        "verifier differs from local compilation"
+    );
     let merged = facts.values().find(|f| f.parents.len() == 2).unwrap();
     assert!(merged.parents[0] < merged.parents[1]);
     assert_eq!(merged.evidence.indices, [2, 1]);
@@ -216,4 +231,63 @@ fn unequal_diamond() {
 #[ignore = "extended native wallet qualification"]
 fn native_wallet_qualification() {
     workload(64, 4, 7)
+}
+
+#[test]
+fn repeated_diamonds() {
+    let mut c = View {
+        chain: vec![],
+        signed: RefCell::default(),
+    };
+    let issuer = account(&[]);
+    let mut owner = account(&[1]);
+    send(&mut c, &issuer, &[(&owner, 0, 100)]);
+    for k in [10, 20, 30] {
+        let merger = account(&[k, k + 1]);
+        send(&mut c, &owner, &[(&merger, 1, 40), (&merger, 0, 60)]);
+        let next = account(&[k + 2]);
+        send(&mut c, &merger, &[(&next, 0, 100)]);
+        owner = next;
+    }
+    let journal = open(&owner).load().unwrap();
+    let credit = journal.credit[0].as_ref().unwrap();
+    assert_eq!(credit.positions.len(), 7);
+    std::thread::scope(|s| {
+        s.spawn(move || {
+            assert_eq!(open(&owner).spendable(&c).unwrap(), 100);
+        })
+        .join()
+        .unwrap();
+    });
+}
+
+#[test]
+fn unlisted_unequal_arms() {
+    workload(3, 2, 5)
+}
+
+#[test]
+#[ignore = "extended derived topology qualification"]
+fn beyond_pinned_prefix() {
+    workload(65, 0, 0)
+}
+
+#[test]
+fn legacy_journal_requires_explicit_profile() {
+    let a = Account::new();
+    {
+        let old = DagWallet::connect(&a.local, &a.backup, [9; 32], Routes::Legacy).unwrap();
+        old.0.storage.initialize().unwrap();
+        let mut journal = State {
+            identity: [1; 32],
+            revision: 0,
+            receive: vec![],
+            credit: vec![],
+            pending: None,
+        };
+        old.0.save(&mut journal).unwrap();
+    }
+    assert!(DagWallet::open(&a.local, &a.backup, [9; 32]).is_err());
+    let old = DagWallet::open_pr7(&a.local, &a.backup, [9; 32]).unwrap();
+    assert_eq!(old.load().unwrap().identity, [1; 32]);
 }

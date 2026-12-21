@@ -17,6 +17,8 @@ pub struct ParentProof<'a> {
     pub receipts: &'a Dag<'a>,
 }
 
+pub(in crate::pcd::backend::fri) mod topology;
+pub use topology::profile_binding as derived_profile_binding;
 const PINS: &str = include_str!("../../../../../../../fixtures/pcd/v2/regtest-dag.txt");
 const WORKLOAD: &str = include_str!("../../../../../../../fixtures/pcd/v2/regtest-workload.txt");
 
@@ -24,8 +26,7 @@ pub fn profile_binding() -> Hash32 {
     pin(&[PINS.as_bytes(), WORKLOAD.as_bytes()].concat())
 }
 
-/// A route identifies a compiled ordered verifier graph. Select it from
-/// approved children only. Unknown routes fail before signing.
+/// Retained only for signing with PR 7 journals and their older recipients.
 fn route(action: Action, slot: u8, parents: &[Hash32]) -> Result<Hash32, String> {
     type Key = (u8, u8, Vec<Hash32>);
     static ROUTES: std::sync::OnceLock<BTreeMap<Key, Hash32>> = std::sync::OnceLock::new();
@@ -64,18 +65,25 @@ pub fn approved_outputs(action: Action, parents: &[Hash32]) -> Result<Vec<Hash32
         .collect()
 }
 
+fn require_artifact(packet: &Packet, expected: &[u8]) -> Result<(), String> {
+    if packet.verifier != expected {
+        return Err("verifier differs from local compilation".into());
+    }
+    Ok(())
+}
+
 struct Checked {
     height: u32,
     lineage: Hash32,
-    pins: Vec<Hash32>,
+    slots: usize,
     depth: usize,
 }
 
 impl Registry {
-    /// Check one topological pass over the exact union. An effect reached
+    /// Validate the exact union before deriving verifier artifacts. An effect reached
     /// through two different slots is hashed once. Every other repeated
     /// consumption, token, transaction or extra disconnected tip fails.
-    fn check_dag(&self, claim: &Claim, dag: &Dag<'_>) -> Result<(Hash32, usize), String> {
+    fn check_dag(&self, claim: &Claim, dag: &Dag<'_>) -> Result<(Vec<u8>, usize), String> {
         let g = &self.genesis;
         if claim.context != g.domain().context || dag.is_empty() || dag.len() > Envelope::MAX_NODES
         {
@@ -88,7 +96,7 @@ impl Registry {
         let mut tokens = BTreeSet::new();
         let mut transactions = BTreeSet::new();
         let mut verified = BTreeMap::<Hash32, Checked>::new();
-        for (&id, row) in rows {
+        for &(&id, row) in &rows {
             let tx = &row.tx;
             let n = row.action.arity().0;
             if row.parents.len() != n
@@ -107,7 +115,7 @@ impl Registry {
             let mut preimage = app::context_bytes(claim.context);
             preimage.push(n as u8);
             let mut depth = 0;
-            let mut inputs = Vec::new();
+
             for p in &row.parents {
                 let parent = verified
                     .get(&p.event_id)
@@ -116,30 +124,22 @@ impl Registry {
                     return Err("invalid parent spend".into());
                 }
                 referenced.insert(p.event_id);
-                inputs.push(
-                    *parent
-                        .pins
-                        .get(p.output_index as usize)
-                        .ok_or("missing parent slot")?,
-                );
+                if p.output_index as usize >= parent.slots {
+                    return Err("missing parent slot".into());
+                }
                 preimage.extend(parent.lineage);
                 depth = depth.max(parent.depth + 1);
             }
             if depth >= Envelope::MAX_DEPTH {
                 return Err("native depth exceeded".into());
             }
-            let pins = if n == 0 {
-                vec![self.mint]
-            } else {
-                approved_outputs(row.action, &inputs)?
-            };
             preimage.extend(id);
             verified.insert(
                 id,
                 Checked {
                     height: tx.height,
                     lineage: app::digest(app::LINEAGE, &preimage),
-                    pins,
+                    slots: row.action.arity().1,
                     depth,
                 },
             );
@@ -154,11 +154,52 @@ impl Registry {
         {
             return Err("receipt DAG differs from FCQ2".into());
         }
-        let pin = tip
-            .pins
-            .get(claim.output.output_index as usize)
-            .ok_or("wrong tip slot")?;
-        Ok((*pin, tip.depth))
+        if claim.output.output_index as usize >= tip.slots {
+            return Err("wrong tip slot".into());
+        }
+        // Reject malformed, disconnected or mismatched histories before
+        // spending CPU on any recursive compilation.
+        require_pin(topology::mint(), self.mint)?;
+        let mut artifacts = BTreeMap::<Hash32, Vec<Vec<u8>>>::new();
+        for (&key, row) in rows {
+            let children = row
+                .parents
+                .iter()
+                .map(|p| artifacts[&p.event_id][p.output_index as usize].clone())
+                .collect::<Vec<_>>();
+            let outputs = if children.is_empty() {
+                vec![topology::mint().to_vec()]
+            } else {
+                topology::outputs(row.action, &children)?
+            };
+            artifacts.insert(key, outputs);
+        }
+        Ok((
+            artifacts[&id][claim.output.output_index as usize].clone(),
+            tip.depth,
+        ))
+    }
+
+    /// Check availability and envelope bounds before asking a signer to spend.
+    /// This only establishes topology. Branch and receive verify actual proofs.
+    pub fn preflight(&self, action: Action, parents: &[(&Claim, &Dag<'_>)]) -> Result<(), String> {
+        if parents.len() != action.arity().0 || parents.is_empty() {
+            return Err("wrong branch arity".into());
+        }
+        let mut nodes = BTreeSet::new();
+        let mut inputs = Vec::new();
+        for &(claim, dag) in parents {
+            let (artifact, depth) = self.check_dag(claim, dag)?;
+            if depth + 1 >= Envelope::MAX_DEPTH {
+                return Err("native depth exceeded".into());
+            }
+            nodes.extend(dag.keys().copied());
+            inputs.push(artifact);
+        }
+        if nodes.len() >= Envelope::MAX_NODES {
+            return Err("native node count exceeded".into());
+        }
+        topology::outputs(action, &inputs).map(|_| ())
     }
 
     /// The caller obtains every Inclusion from one authenticated chain view.
@@ -170,7 +211,7 @@ impl Registry {
         dag: &Dag<'_>,
     ) -> Result<usize, String> {
         let (expected, depth) = self.check_dag(claim, dag)?;
-        require_pin(&packet.verifier, expected)?;
+        require_artifact(packet, &expected)?;
         wire::open_continuation(TAG, &packet.verifier, &packet.package, &words(claim)?)?;
         Ok(depth)
     }
@@ -187,10 +228,10 @@ impl Registry {
         let mut pins = Vec::new();
         for (proof, i) in prior.iter().zip(body.inputs) {
             let (approved, _) = self.check_dag(&i.claim, proof.receipts)?;
-            require_pin(&proof.packet.verifier, approved)?;
+            require_artifact(proof.packet, &approved)?;
             pins.push(approved);
         }
-        let expected = approved_outputs(body.action, &pins)?;
+        let expected = topology::outputs(body.action, &pins)?;
         let packets = compose_step(
             &self.genesis,
             body,
@@ -198,7 +239,7 @@ impl Registry {
             &prior.iter().map(|i| i.packet).collect::<Vec<_>>(),
         )?;
         for ((_, p), approved) in packets.iter().zip(expected) {
-            require_pin(&p.verifier, approved)?;
+            require_artifact(p, &approved)?;
         }
         Ok(packets)
     }

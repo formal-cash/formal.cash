@@ -199,18 +199,28 @@ pub enum Status {
     Deliver(Vec<(usize, Vec<u8>)>),
 }
 
-pub struct DagWallet<'a>(Wallet<'a>);
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Routes {
+    Derived,
+    Legacy,
+}
+
+pub struct DagWallet<'a>(Wallet<'a>, Routes);
 
 impl<'a> DagWallet<'a> {
-    fn connect(local: &'a Path, backup: &'a Path, key: Hash32) -> Result<Self> {
+    fn connect(local: &'a Path, backup: &'a Path, key: Hash32, routes: Routes) -> Result<Self> {
         let mut w = Wallet::connect(local, backup, key)?;
         w.profile.profile_id = sha3_256(&pack(&(
             b"native-dag-1",
             w.profile.profile_id,
-            dag::profile_binding(),
+            if routes == Routes::Legacy {
+                dag::profile_binding()
+            } else {
+                dag::derived_profile_binding()
+            },
         ))?);
         w.profile.max_layer = Some((Envelope::MAX_DEPTH - 1) as u16);
-        Ok(Self(w))
+        Ok(Self(w, routes))
     }
 
     /// Empty inventory provisions the mint. Two tokens provision a merger.
@@ -220,7 +230,7 @@ impl<'a> DagWallet<'a> {
         key: Hash32,
         tokens: &[Token],
     ) -> Result<Self> {
-        let w = Self::connect(local, backup, key)?;
+        let w = Self::connect(local, backup, key, Routes::Derived)?;
         w.0.storage.initialize()?;
         if tokens.len() > 2 || (tokens.len() == 2 && tokens[0] == tokens[1]) {
             return Err("invalid native inventory".into());
@@ -240,7 +250,13 @@ impl<'a> DagWallet<'a> {
     }
 
     pub fn open(local: &'a Path, backup: &'a Path, key: Hash32) -> Result<Self> {
-        let w = Self::connect(local, backup, key)?;
+        let w = Self::connect(local, backup, key, Routes::Derived)?;
+        w.load()?;
+        Ok(w)
+    }
+    /// Explicit recovery for PR 7 stores. Their invoices still require pinned routes.
+    pub fn open_pr7(local: &'a Path, backup: &'a Path, key: Hash32) -> Result<Self> {
+        let w = Self::connect(local, backup, key, Routes::Legacy)?;
         w.load()?;
         Ok(w)
     }
@@ -388,7 +404,7 @@ impl<'a> DagWallet<'a> {
         };
         let g = &self.0.registry.genesis;
         let (profile, initial) = g.parameters();
-        if action != Action::Mint {
+        if self.1 == Routes::Legacy && action != Action::Mint {
             let pins = coins
                 .iter()
                 .map(|q| sha3_256(&q.packet.verifier))
@@ -484,6 +500,18 @@ impl<'a> DagWallet<'a> {
                     if c.spender(t)?.is_some() {
                         return Err("spent source".into());
                     }
+                }
+                if body.action != Action::Mint {
+                    let dags = coins
+                        .iter()
+                        .map(|coin| graph(&coin.facts, self.domain()))
+                        .collect::<Result<Vec<_>>>()?;
+                    let inputs = coins
+                        .iter()
+                        .zip(&dags)
+                        .map(|(coin, dag)| (&coin.claim, dag))
+                        .collect::<Vec<_>>();
+                    self.0.registry.preflight(body.action, &inputs)?;
                 }
                 let signed = sign(tokens, transition)?;
                 if signed.is_empty() || signed.len() > LIMIT / 2 {

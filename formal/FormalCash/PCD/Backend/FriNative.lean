@@ -21,6 +21,67 @@ def fold (ctx : ClaimContext) (id : Hash32) (parents : List Digest) : Digest :=
   hashBytes 38 ([ctx.network] ++ ctx.genesis.toBytes ++ ctx.asset.toBytes ++
     [UInt8.ofNat parents.length] ++ parents.flatMap digestBytes ++ id.toBytes)
 
+/-- The local profile fixes leaf relations and partial compilation. The
+    selected receipt supplies action and input slots by effect ID. -/
+structure Compiler where
+  mint : Hash32
+  pay : Hash32 → Option Hash32
+  split : Hash32 → Option (Hash32 × Hash32)
+  pair : Hash32 → Hash32 → Option Hash32
+  merge : Hash32 → Option Hash32
+  isSplit : Hash32 → Bool
+  slot : Hash32 → Nat → Nat
+
+abbrev Artifacts := Option (List Hash32)
+
+def Compiler.unary (c : Compiler) (id : Hash32) (parent : Artifacts) : Artifacts := do
+  let input ← (← parent)[c.slot id 0]?
+  if c.isSplit id then
+    let (l, r) ← c.split input
+    return [l, r]
+  else
+    return [← c.pay input]
+
+def Compiler.join (c : Compiler) (id : Hash32) (left right : Artifacts) : Artifacts := do
+  let l ← (← left)[c.slot id 0]?
+  let r ← (← right)[c.slot id 1]?
+  let pair ← c.pair l r
+  return [← c.merge pair]
+
+def Compiler.replay (c : Compiler) : Tree → Artifacts
+  | .mint _ => some [c.mint]
+  | .unary k p => c.unary k (c.replay p)
+  | .merge k l r => c.join k (c.replay l) (c.replay r)
+
+/-- The map stores both projections together. A local equation reads only
+    the ordered parents of the current effect. -/
+def Compiler.row (c : Compiler) (m : Hash32 → Artifacts) : Tree → Prop
+  | .mint k => m k = some [c.mint]
+  | .unary k p => m k = c.unary k (m p.id)
+  | .merge k l r => m k = c.join k (m l.id) (m r.id)
+
+theorem derived_artifacts (c : Compiler) (m : Hash32 → Artifacts) (t : Tree)
+    (checked : t.closed (c.row m)) : m t.id = c.replay t := by
+  induction t with
+  | mint k => exact checked
+  | unary k p ih =>
+    exact checked.1.trans (congrArg (c.unary k) (ih checked.2))
+  | merge k l r il ir =>
+    have h : m k = c.join k (m l.id) (m r.id) := checked.1
+    rw [il checked.2.1, ir checked.2.2] at h
+    exact h
+
+theorem lineage_artifact {hash : Hash32 → List Digest → Digest} {allowed : Tree → Prop}
+    (binding : Binding hash allowed) {certified delivered : Tree}
+    (hc : certified.closed allowed) (hd : delivered.closed allowed)
+    (same : certified.root hash = delivered.root hash)
+    (c : Compiler) (m : Hash32 → Artifacts) (checked : delivered.closed (c.row m))
+    {slot : Nat} {artifact : Hash32}
+    (accepted : (m delivered.id).bind (fun outputs => outputs[slot]?) = some artifact) :
+    (c.replay certified).bind (fun outputs => outputs[slot]?) = some artifact := by
+  rw [ordered_lineage binding hc hd same, ← derived_artifacts c m delivered checked]
+  exact accepted
+
 structure Witness where
   event : Event
   receipt : Receipt

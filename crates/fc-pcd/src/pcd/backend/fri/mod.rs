@@ -88,6 +88,10 @@ impl<K> Certified<K> {
             kind: PhantomData,
         };
         wire::export(&mut value)?;
+        #[cfg(test)]
+        if let Some(dir) = std::env::var_os("FC_NATIVE_SAMPLE_EXPORT") {
+            native::dag::topology::export_sample(&value, Path::new(&dir))?;
+        }
         Ok(value)
     }
 

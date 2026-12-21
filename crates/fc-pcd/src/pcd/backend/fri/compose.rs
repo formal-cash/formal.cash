@@ -36,11 +36,10 @@ struct Allocated<'a> {
 }
 
 impl<'a> Allocated<'a> {
-    fn new(builder: &mut CircuitBuilder<FriChallenge>, input: Input<'a>) -> Result<Self, String> {
-        input
-            .verifier
-            .verify(input.proof, input.claim)
-            .map_err(|e| e.to_string())?;
+    fn allocate(
+        builder: &mut CircuitBuilder<FriChallenge>,
+        input: Input<'a>,
+    ) -> Result<Self, String> {
         let tables =
             trusted_batch_tables::<_, 4>(input.verifier, input.claim).map_err(|e| e.to_string())?;
         let statement_table = input
@@ -373,17 +372,26 @@ fn link_equal(
     [difference, negative, zero]
 }
 
-fn compose<K>(
-    left: Input<'_>,
-    right: Input<'_>,
+/// The allocation pass also derives local verifier identities. Only
+/// compose runs witnesses, after verifying both children.
+fn compile<'a>(
+    left: Input<'a>,
+    right: Input<'a>,
     left_width: usize,
     composition: Composition<'_>,
     policy: RecursionFriPolicy,
-) -> Result<Certified<K>, String> {
-    let start = Instant::now();
+) -> Result<
+    (
+        prepared::Prepared,
+        Allocated<'a>,
+        Allocated<'a>,
+        Vec<FriVal>,
+    ),
+    String,
+> {
     let mut builder = prepared::builder();
-    let left_child = Allocated::new(&mut builder, left)?;
-    let right_child = Allocated::new(&mut builder, right)?;
+    let left_child = Allocated::allocate(&mut builder, left)?;
+    let right_child = Allocated::allocate(&mut builder, right)?;
     let left_targets = left_child.statement();
     let right_targets = right_child.statement();
     let successor = match composition {
@@ -465,6 +473,50 @@ fn compose<K>(
             &links,
         )?;
     }
+    Ok((prepared, left_child, right_child, claim))
+}
+
+pub(super) enum Topology {
+    Pay,
+    Split(usize),
+    Pair,
+    Merge,
+}
+
+pub(super) fn derive(left: Input<'_>, right: Input<'_>, op: Topology) -> Result<Vec<u8>, String> {
+    use p3_recursion::artifact::{ArtifactLimits, PortableArtifactExport};
+    let width = fc_boundary::pcd::v2::NoteClaim::WORDS;
+    let (n, composition) = match op {
+        Topology::Pay => (width, Composition::Link(width)),
+        Topology::Split(slot @ 0..=1) => (width, Composition::Split { width, slot }),
+        Topology::Split(_) => return Err("bad projection".into()),
+        Topology::Pair => (width, Composition::NativePair),
+        Topology::Merge => (2 * width, Composition::Link(width)),
+    };
+    let (compiled, ..) = compile(left, right, n, composition, prepared::POLICY)?;
+    compiled
+        .prover
+        .verifier()
+        .encode_verifier_artifact(ArtifactLimits::default())
+        .map_err(|e| format!("derive verifier: {e:?}"))
+}
+
+fn compose<K>(
+    left: Input<'_>,
+    right: Input<'_>,
+    left_width: usize,
+    composition: Composition<'_>,
+    policy: RecursionFriPolicy,
+) -> Result<Certified<K>, String> {
+    for child in [left, right] {
+        child
+            .verifier
+            .verify(child.proof, child.claim)
+            .map_err(|e| e.to_string())?;
+    }
+    let start = Instant::now();
+    let (prepared, left_child, right_child, claim) =
+        compile(left, right, left_width, composition, policy)?;
     let preparation = start.elapsed();
     let start = Instant::now();
     let (mut public, mut private) = left_child.pack()?;
