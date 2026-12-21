@@ -174,3 +174,13 @@ import FormalCash
 #print axioms FormalCash.PCD.FriQueryGeometry.route_uses_exact_bits
 #print axioms FormalCash.PCD.FriQueryGeometry.query_splits_into_group_and_slot
 #print axioms FormalCash.PCD.FriQueryGeometry.verified_route_bounds_terminal_group
+#print axioms FormalCash.PCD.FriTraceWindow.next_point_is_successor
+#print axioms FormalCash.PCD.FriTraceWindow.domain_points_vanish
+#print axioms FormalCash.PCD.FriTraceWindow.committed_columns_give_row_window
+#print axioms FormalCash.PCD.FriTraceWindow.last_row_selectors
+#print axioms FormalCash.PCD.FriTraceWindow.recovered_columns_satisfy_compiled_air
+#print axioms FormalCash.PCD.FriChildOpeningWitness.exact_bus_recovers_both_child_arguments
+#print axioms FormalCash.PCD.FriChildOpeningWitness.exact_bus_recovers_child_arguments_and_statement
+#print axioms FormalCash.PCD.FriChildOpeningWitness.recovered_argument_authenticates_requests
+#print axioms FormalCash.PCD.FriTraceStatement.projected_expression_evaluates
+#print axioms FormalCash.PCD.FriTraceStatement.projected_trace_satisfies_statement_roots

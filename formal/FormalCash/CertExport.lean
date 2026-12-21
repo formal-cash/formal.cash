@@ -538,6 +538,16 @@ def pcdFriTargets : List Name :=
   , `FormalCash.PCD.FriQueryGeometry.route_uses_exact_bits
   , `FormalCash.PCD.FriQueryGeometry.query_splits_into_group_and_slot
   , `FormalCash.PCD.FriQueryGeometry.verified_route_bounds_terminal_group
+  , `FormalCash.PCD.FriTraceWindow.next_point_is_successor
+  , `FormalCash.PCD.FriTraceWindow.domain_points_vanish
+  , `FormalCash.PCD.FriTraceWindow.committed_columns_give_row_window
+  , `FormalCash.PCD.FriTraceWindow.last_row_selectors
+  , `FormalCash.PCD.FriTraceWindow.recovered_columns_satisfy_compiled_air
+  , `FormalCash.PCD.FriChildOpeningWitness.exact_bus_recovers_both_child_arguments
+  , `FormalCash.PCD.FriChildOpeningWitness.exact_bus_recovers_child_arguments_and_statement
+  , `FormalCash.PCD.FriChildOpeningWitness.recovered_argument_authenticates_requests
+  , `FormalCash.PCD.FriTraceStatement.projected_expression_evaluates
+  , `FormalCash.PCD.FriTraceStatement.projected_trace_satisfies_statement_roots
   ]
 
 /-- All audited `FormalCash` headline theorems exported for `nanoda_lib`. -/
