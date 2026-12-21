@@ -241,6 +241,9 @@ import FormalCash
 #print axioms FormalCash.PCD.FriPayVerifierBinding.first_pay_cap_matches_preprocessing_export
 #print axioms FormalCash.PCD.FriPayVerifierBinding.first_pay_verifier_binds_registry
 #print axioms FormalCash.PCD.FriPayVerifierBinding.first_pay_import_exposes_execution
+#print axioms FormalCash.PCD.FriRustPayImport.pay_batch_starts_at_attached_suffix
+#print axioms FormalCash.PCD.FriRustPayImport.decoded_pay_refines_reader
+#print axioms FormalCash.PCD.FriRustPayImport.decoded_pay_supplies_checked_import
 #print axioms FormalCash.PCD.FriPayCompilerLayout.checked_pay_layout_binds_program
 #print axioms FormalCash.PCD.FriPayCompilerLayout.checked_pay_layout_reads_statement
 #print axioms FormalCash.PCD.FriPayChildExecution.checked_pay_child_supplies_settlement

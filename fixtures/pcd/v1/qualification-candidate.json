@@ -38,7 +38,7 @@
     "merge/fixture/public/fixture.profile": "dfd9fd4d4ffefe4144d06074b7a997befc182253c523f11c4d6a8662a8b93712"
   },
   "open_audit_gates": [
-    "Connect successful pinned Rust typed import, verifier reconstruction and batch verification to the positioned source model, approved first Pay verifier descriptor and shared batch execution. The nested reader and concrete Lean registry-binding refinement are checked. The deployed ProofSystemAssumptions are still required.",
+    "Connect successful pinned Rust typed import, verifier reconstruction and batch verification to the positioned source model, approved first Pay verifier descriptor and shared batch execution. Lean composes first Pay framing, exact statement and registry binding with the positioned batch reader and suffix preservation. The mechanically justified correspondence to native Rust and deployed ProofSystemAssumptions remain open.",
     "Justify the compiled recursive wrapper readout and native child bridge, including the ordered Pair case, from the committed outer trace and approved layouts.",
     "Justify the compiled monetary leaf readout from the same trace and canonical index. This supplies the exact amount, carrier, asset-map, output metadata, and settlement path premises of the conditional settlement theorem."
   ],
@@ -690,6 +690,37 @@
       "lean-workload-replay.txt": "47cc31fda332393619fc83fea8b6d5edc48deeffd8f611df0ff2740571c6bb9a",
       "lean-openings.txt": "f052bb1b2ba2ee20488561259c4097fed7650931457220d1816e161818f80b0b",
       "lean-preprocessing.txt": "6bb1f8cc09db7df9838f8a9003a64e0de185c66a7ba8cb7023ecdccf8b4b5531"
+    }
+  },
+  "pinned_pay_import_audit": {
+    "status": "first Pay source-model refinement and native fixture comparison checked, universal Rust correspondence open",
+    "archive": "target/pcd-runs/revision4-qualification/fri-pinned-pay-import-audit",
+    "runtime_replay_input": "target/pcd-runs/revision4-qualification/run-a",
+    "native_reader_revision": "3a69ba61f713c8400b14eb3d8f0e52caa13512c7",
+    "first_pay_artifact_bytes": 60728,
+    "first_pay_batch_start": 379,
+    "checked_unread_suffix_bytes": 4,
+    "verified_outputs": 80,
+    "replayed_events": 79,
+    "lean_headline_theorems": 233,
+    "independent_kernel_declarations": 7852,
+    "sha256": {
+      "source-pins.txt": "184de436b1fc2325e45b88921618cc80d3a4e76eefddd4ec59e095a0f278f2bc",
+      "rust-build.txt": "8e4474f05486feecc5bb248c7dd4c0dd2c7e98cf1f6e95e1932ad92d3d9d9cc9",
+      "rust-pay-fixture.txt": "aa228fbac9346326c0fe3db05ac771c027b97ee0b22f04daa17508cea1f2ae92",
+      "runtime-replay.txt": "6d1b6f780e4fe73d955cff3bb072279d86c6d49187c14035b90b1d029b82b6e5",
+      "catalog.txt": "3227e5588896ed4bbaa519f683597f70a25ef4efb975dddb5c2a1accdfd65efe",
+      "query-pins.txt": "a44ca27eb005675c3b5c146455d521b351bac9f149b4fb57b95c1ae9e40b7df2",
+      "trace-pins.txt": "f94899c4eb98fba47dd4893670f3b0ae375ca6a2499d7243f1bb649752dedc46",
+      "admission-pins.txt": "14233c953ea397dbf6ac5c36c8be6f65b960da11ec0d328898795a5d6deda53e",
+      "lean-workload-replay.txt": "47cc31fda332393619fc83fea8b6d5edc48deeffd8f611df0ff2740571c6bb9a",
+      "lean-pay-import.txt": "abb22d4821a4e7beeeade766553ba66d92548587aaf967bbb2ad4100aaa6fb0b",
+      "lean-nested-reader.txt": "5c2d7ab0f681614b45b83e810d908303b5a381461ef3d23cc321cb26a6347068",
+      "lean-pay-verifier.txt": "45396f830ed4be7aee10014dead193b4001855775be7c000901230be7ef738d6",
+      "lean-openings.txt": "f052bb1b2ba2ee20488561259c4097fed7650931457220d1816e161818f80b0b",
+      "lean-preprocessing.txt": "6bb1f8cc09db7df9838f8a9003a64e0de185c66a7ba8cb7023ecdccf8b4b5531",
+      "lean-audit.txt": "a4c8de28ed9e5706158077d2c7cdc10eb4da2a2c917e32c391d1ac42d79c0636",
+      "lean-certificate.export": "bed34844d4390be38279bc4ebdf54d27a9376c52aab5138254035be98ce5df22"
     }
   }
 }

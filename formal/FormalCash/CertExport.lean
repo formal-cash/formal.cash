@@ -605,6 +605,9 @@ def pcdFriTargets : List Name :=
   , `FormalCash.PCD.FriPayVerifierBinding.first_pay_cap_matches_preprocessing_export
   , `FormalCash.PCD.FriPayVerifierBinding.first_pay_verifier_binds_registry
   , `FormalCash.PCD.FriPayVerifierBinding.first_pay_import_exposes_execution
+  , `FormalCash.PCD.FriRustPayImport.pay_batch_starts_at_attached_suffix
+  , `FormalCash.PCD.FriRustPayImport.decoded_pay_refines_reader
+  , `FormalCash.PCD.FriRustPayImport.decoded_pay_supplies_checked_import
   , `FormalCash.PCD.FriPayCompilerLayout.checked_pay_layout_binds_program
   , `FormalCash.PCD.FriPayCompilerLayout.checked_pay_layout_reads_statement
   , `FormalCash.PCD.FriPayChildExecution.checked_pay_child_supplies_settlement

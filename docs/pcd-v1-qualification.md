@@ -75,8 +75,8 @@ Track deployment premises separately from the theorem count. During development,
 
 | ID | Obligation | Current evidence |
 |---|---|---|
-| R03 | Connect successful Rust batch execution to the positioned reader model | Open. The full nested model refines the Lean reader and preserves the unread suffix. |
-| R04 | Bind the reconstructed first Pay verifier to the approved registry | The Lean instance supplies the concrete pin and descriptor, eliminating its generic reconstruction premise. The native Rust decoder and constructor still need correspondence to this instance. |
+| R03 | Connect successful Rust batch execution to the positioned reader model | The first Pay source model composes framing, statement equality, the positioned batch read, and exact consumption. The native Rust execution still needs a mechanically justified link to this model. |
+| R04 | Bind the reconstructed first Pay verifier to the approved registry | The source-model import uses the concrete approved pin and descriptor. The native decoder and verifier constructor still need correspondence to this instance. |
 | R06 | Relate pinned verifier stages and pruned frontier to the Lean execution | Open. The phase inversion and filled-frontier projection supply the downstream targets. |
 | C01 | Check the ordered Pay Statement and parent links | The reusable Lean layout checker proves that accepted metadata supplies the Statement sink and parent-word equations. The first Pay fixture is a client. |
 | C03 | Construct the wrapper readout for arbitrary satisfying rows | Open. In particular, establish the exact role-specific opening addresses and native child readouts. |
@@ -90,6 +90,12 @@ The first Pay key is provisioned from exact approved verifier bytes and the pinn
 `read_batch_proof_refines` covers every successful read in the positional source model of the pinned KoalaBear-D4 binary FRI batch codec. The proof composes fixed-width reads, count checks, vector allocation charges, item loops, and option tags through commitments, opened instances, extension coefficients, FRI input and commit-phase openings, pruned Merkle paths, lookup terminals, degree bits, and work witnesses. It identifies the typed result and the exact unread suffix, with the same scalar and container-entry charges. The suffix may be nonempty. [Nested reader and refinement theorem](../formal/FormalCash/PCD/Backend/FriRustBatchReader.lean)
 
 The reference reader is a handwritten model of the pinned Rust code. Its theorem quantifies over successful executions of that model. It accounts for wire limits and abstracts host allocation success. Connecting actual Rust execution to the model remains a deployment correspondence obligation, together with trusted verifier reconstruction and the verification phases after body decoding. [Pinned batch reader](https://github.com/Plonky3/Plonky3-recursion/blob/3a69ba61f713c8400b14eb3d8f0e52caa13512c7/recursion/src/artifact/native/batch.rs#L218)
+
+### First Pay import and suffix
+
+The monetary wallet calls `open_fixture_proof` and `open_proof_words` with the portable artifact and the 89 words packed from the approved claim. `decoded_pay_refines_reader` proves that every successful execution of the first Pay source model reconstructs the registered key, identifies the exact attached statement and batch, and yields the same typed batch and wire charges when the body reader is given an arbitrary following suffix. The positioned read starts 362 bytes into the framed body, at artifact offset 379. Full framed admission requires an empty remainder. `decoded_pay_supplies_checked_import` connects that result to the existing checked import when the verifier succeeds on the same key, words and batch. [Monetary Rust entry point](../crates/fc-pcd/src/pcd/backend/fri/monetary.rs#L566) · [Pay import refinement](../formal/FormalCash/PCD/Backend/FriRustPayImport.lean)
+
+The first Pay fixture check takes the public verifier, expected statement serialized separately from the wallet-approved claim, and a Rust-accepted portable artifact. The fixture comparison exercises the actual Rust importer. The universal theorem still targets the source model. [First Pay import fixture](../formal/Tests/PcdFriRustPayImport.lean)
 
 For the first archived Pay, the pinned Rust importer re-encoded the 60,728-byte artifact byte for byte. The two Lean readers agreed on every decoded component. When the body was read inside a larger buffer, both left the four following bytes unread and agreed on 15,007 scalar elements and 6,683 container entries. The audit retained the comparison and source hashes. The fixture runner takes a portable Pay artifact as its input.
 

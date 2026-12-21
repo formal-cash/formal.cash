@@ -26,6 +26,7 @@ import FormalCash.PCD.Backend.FriPayQualification
 import FormalCash.PCD.Backend.FriRustBatchReader
 import FormalCash.PCD.Backend.FriPayChildExecution
 import FormalCash.PCD.Backend.FriPayVerifierBinding
+import FormalCash.PCD.Backend.FriRustPayImport
 import FormalCash.PCD.Backend.FriPayCompilerLayout
 import FormalCash.PCD.Backend.FriPreprocessing
 import FormalCash.PCD.Backend.FriSettlementWitness
