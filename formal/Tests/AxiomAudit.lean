@@ -135,3 +135,12 @@ import FormalCash
 #print axioms FormalCash.PCD.FriSettlementWitness.authenticated_fact_matches_index
 #print axioms FormalCash.PCD.FriSettlementWitness.settlement_witness_from_authenticated_fact
 #print axioms FormalCash.PCD.FriSettlementWitness.monetary_settlement_witness
+#print axioms FormalCash.PCD.FriFold.binary_fold_matches_native
+#print axioms FormalCash.PCD.FriFold.arity_four_inserts_current_evaluation
+#print axioms FormalCash.PCD.FriFold.arity_four_fold_matches_native
+#print axioms FormalCash.PCD.FriFold.final_polynomial_evaluation_matches
+#print axioms FormalCash.PCD.FriLookupPolynomial.cleared_identity_binds_multiplicity
+#print axioms FormalCash.PCD.FriLookupPolynomial.cleared_lookup_identity_exact
+#print axioms FormalCash.PCD.FriLookupPolynomial.cleared_witness_checks_recover
+#print axioms FormalCash.PCD.FriSettlementWitness.carrier_slots_consume_inputs
+#print axioms FormalCash.PCD.FriSettlementWitness.monetary_settlement_witness_from_slots

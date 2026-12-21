@@ -149,6 +149,74 @@ theorem settlement_witness_from_authenticated_fact {view : SettlementView} {even
   exact ⟨anchor, a.fact, transition, txAt, by rw [same]; exact indexed,
     authority, projection, carriers⟩
 
+/-- A checked carrier byte equality at a specified wire position. -/
+def CarrierAt (fact : EventFactV1) (outpoint : Spec.ZcashOutpoint) (second : Bool) : Prop :=
+  ∃ carrier,
+    (if second then fact.second = some carrier
+     else fact.first = carrier ∧ fact.second = none) ∧
+    carrier.txid.isValid ∧ carrier.txid = outpoint.txid ∧
+    carrier.vout = outpoint.vout ∧ carrier.kind = 1
+
+private theorem carrier_at_single_consumes {fact : EventFactV1} {op : Spec.ZcashOutpoint}
+    (checked : CarrierAt fact op false) : Consumes fact op := by
+  obtain ⟨carrier, ⟨first, _⟩, _, txid, vout, _⟩ := checked
+  exact .inl ⟨(congrArg Carrier.txid first).trans txid, (congrArg Carrier.vout first).trans vout⟩
+
+/-- The two orders permitted by the compiled Merge relation. The
+    first-slot check is paired with an occupied second slot. -/
+def CarrierPair (fact : EventFactV1) (first second : Spec.ZcashOutpoint) : Prop :=
+  fact.first.txid = first.txid ∧ fact.first.vout = first.vout ∧
+  fact.first.kind = 1 ∧ CarrierAt fact second true ∧ first ≠ second
+
+private theorem carrier_pair_consumes {fact : EventFactV1} {first second : Spec.ZcashOutpoint}
+    (checked : CarrierPair fact first second) : Consumes fact first ∧ Consumes fact second := by
+  obtain ⟨txid, vout, _, secondSlot, _⟩ := checked
+  obtain ⟨carrier, slot, _, txid', vout', _⟩ := secondSlot
+  have same : fact.second = some carrier := by simpa using slot
+  exact ⟨.inl ⟨txid, vout⟩, .inr ⟨carrier, by simp [same], txid', vout'⟩⟩
+
+/-- Checked public-action arity and selected carrier slots for the compiled
+    monetary relation. Mint checks the registered authority outpoint even
+    though it has no parent notes. -/
+inductive CarrierSlots (carrierFor : OutputRef → Spec.ZcashOutpoint)
+    (genesisAuthority : Spec.ZcashOutpoint) (fact : EventFactV1) :
+    Action → List OutputRef → Prop
+  | mint : CarrierAt fact genesisAuthority false → CarrierSlots carrierFor genesisAuthority fact .mint []
+  | pay (input : OutputRef) : CarrierAt fact (carrierFor input) false →
+      CarrierSlots carrierFor genesisAuthority fact .pay [input]
+  | split (input : OutputRef) : CarrierAt fact (carrierFor input) false →
+      CarrierSlots carrierFor genesisAuthority fact .split [input]
+  | merge (left right : OutputRef) :
+      (CarrierPair fact (carrierFor left) (carrierFor right) ∨
+        CarrierPair fact (carrierFor right) (carrierFor left)) →
+      CarrierSlots carrierFor genesisAuthority fact .merge [left, right]
+
+theorem carrier_slots_consume_inputs {carrierFor : OutputRef → Spec.ZcashOutpoint}
+    {genesisAuthority : Spec.ZcashOutpoint} {fact : EventFactV1}
+    {action : Action} {inputs : List OutputRef}
+    (slots : CarrierSlots carrierFor genesisAuthority fact action inputs) :
+    (∀ ref ∈ inputs, Consumes fact (carrierFor ref)) ∧
+    (action = .mint → Consumes fact genesisAuthority) := by
+  cases slots with
+  | mint checked =>
+    exact ⟨by simp, fun _ => carrier_at_single_consumes checked⟩
+  | pay input checked | split input checked =>
+    refine ⟨?_, by simp⟩
+    intro ref member
+    have same : ref = input := by simpa using member
+    exact same ▸ carrier_at_single_consumes checked
+  | merge left right checked =>
+    have both : Consumes fact (carrierFor left) ∧ Consumes fact (carrierFor right) := by
+      rcases checked with forward | reverse
+      · exact carrier_pair_consumes forward
+      · exact (carrier_pair_consumes reverse).symm
+    refine ⟨?_, by simp⟩
+    intro ref member
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at member
+    rcases member with rfl | rfl
+    · exact both.1
+    · exact both.2
+
 /-- The local replay witness combines arithmetic legality with authenticated
     settlement. Each premise corresponds to a separate circuit projection. -/
 theorem monetary_settlement_witness {view : SettlementView} {event : Event}
@@ -168,5 +236,28 @@ theorem monetary_settlement_witness {view : SettlementView} {event : Event}
     CanonicalReplay.Local history event ∧ Settled view event :=
   ⟨projected_monetary_rows_legal amounts ledger,
     settlement_witness_from_authenticated_fact bindings observed canonical txAt indexed authority projection carriers⟩
+
+theorem monetary_settlement_witness_from_slots {view : SettlementView} {event : Event}
+    {history : List Event} {inputs outputs : List (List Nat)}
+    (amounts : AmountRows event.action inputs outputs)
+    (ledger : LedgerProjection history event inputs outputs)
+    {a b : FactPaths} {count blockIndex eventIndex : Nat} {root : Digest}
+    (bindings : ComparedOpenings a b count)
+    (observed : Authenticates a count blockIndex eventIndex root)
+    (canonical : Authenticates b count blockIndex eventIndex root)
+    {anchor : Model.WitnessAnchor} {transition : Hash32}
+    (txAt : view.txAt event.ordinal = some anchor.zcashTx)
+    (indexed : view.factFor anchor.zcashTx = some b.fact)
+    (authority : anchor.anchors view.hash view.chain view.asset transition)
+    (projection : view.project a.fact transition = some event)
+    {genesisAuthority : Spec.ZcashOutpoint}
+    (slots : CarrierSlots view.carrierFor genesisAuthority a.fact event.action event.inputs) :
+    CanonicalReplay.Local history event ∧ Settled view event ∧
+      (event.action = .mint → Consumes b.fact genesisAuthority) := by
+  have carriers := carrier_slots_consume_inputs slots
+  have same := authenticated_fact_matches_index bindings observed canonical
+  have localWitness := monetary_settlement_witness amounts ledger bindings observed canonical txAt indexed
+    authority projection carriers.1
+  exact ⟨localWitness.1, localWitness.2, fun mint => same ▸ carriers.2 mint⟩
 
 end FormalCash.PCD.FriSettlementWitness

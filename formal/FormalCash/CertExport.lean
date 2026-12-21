@@ -499,6 +499,15 @@ def pcdFriTargets : List Name :=
   , `FormalCash.PCD.FriSettlementWitness.authenticated_fact_matches_index
   , `FormalCash.PCD.FriSettlementWitness.settlement_witness_from_authenticated_fact
   , `FormalCash.PCD.FriSettlementWitness.monetary_settlement_witness
+  , `FormalCash.PCD.FriFold.binary_fold_matches_native
+  , `FormalCash.PCD.FriFold.arity_four_inserts_current_evaluation
+  , `FormalCash.PCD.FriFold.arity_four_fold_matches_native
+  , `FormalCash.PCD.FriFold.final_polynomial_evaluation_matches
+  , `FormalCash.PCD.FriLookupPolynomial.cleared_identity_binds_multiplicity
+  , `FormalCash.PCD.FriLookupPolynomial.cleared_lookup_identity_exact
+  , `FormalCash.PCD.FriLookupPolynomial.cleared_witness_checks_recover
+  , `FormalCash.PCD.FriSettlementWitness.carrier_slots_consume_inputs
+  , `FormalCash.PCD.FriSettlementWitness.monetary_settlement_witness_from_slots
   ]
 
 /-- All audited `FormalCash` headline theorems exported for `nanoda_lib`. -/

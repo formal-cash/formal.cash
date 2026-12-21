@@ -38,9 +38,9 @@
     "merge/fixture/public/fixture.profile": "dfd9fd4d4ffefe4144d06074b7a997befc182253c523f11c4d6a8662a8b93712"
   },
   "open_audit_gates": [
-    "Derive authenticated FRI query and polynomial openings for every accepted outer proof and connect the compiled child checker to the recursive verifier semantics.",
-    "Derive per-tuple field balance and bounded multiplicities for arbitrary accepted traces from LogUp, and derive the consistent producer invariant from compiled preprocessing.",
-    "Show that the recovered compiled monetary and settlement witnesses provide the full settlement and authorization projection for the canonical ledger."
+    "Derive authenticated child query and polynomial openings and the compiled trace from every accepted outer proof. Connect the compiled child checker to the recursive transcript, MMCS checks, and phase arithmetic.",
+    "Derive the cleared LogUp polynomial identity, key separation, bounded integer multiplicities, and consistent producers for recovered traces from the deployed verifier and compiled preprocessing.",
+    "Derive the monetary rows, checked carrier slots, asset authorization, and canonical ledger and settlement projections from the recovered compiled trace."
   ],
   "artifact_audit": {
     "profile": "dev_fast",
@@ -187,6 +187,41 @@
       "negative-checks.txt": "52751de2d8f16e42642f2a3681564217adc8751b840910782ee959599a79f615",
       "rust-tests.txt": "066ccd032487c0800688824a46280df9ee66657f7a674b0c3be9d2c4c97e44f0",
       "wallet-roundtrip.txt": "af4355b3b7048be81646d8d4625e8456f6100adc8a6a6bd1704d95e329c09fed"
+    }
+  },
+  "acceptance_refinement_audit": {
+    "status": "evidence pinned; universal acceptance refinement open",
+    "archive": "target/pcd-runs/revision4-qualification/fri-acceptance-audit",
+    "worker_sha256": "04aa8a42c56dcd578df27499ab6c66a11f47fa1b182f7b6d0f48347140cf3e22",
+    "cargo_lock_sha256": "2f531567cd9f6aff3b32323d03d23b56da2c684304849b645fca611210505051",
+    "verified_outputs": 80,
+    "replayed_events": 79,
+    "ordered_child_calls": 160,
+    "matrix_opening_requests": 4160,
+    "compiled_preprocessing_words": 1280,
+    "max_lookup_height_budget": 534372,
+    "lookup_debugger_enabled": true,
+    "lean_headline_theorems": 129,
+    "independent_kernel_declarations": 6698,
+    "sha256": {
+      "catalog.txt": "3227e5588896ed4bbaa519f683597f70a25ef4efb975dddb5c2a1accdfd65efe",
+      "links.txt": "107a6b66ed5c5dbd58fed1c0b80e50a6ef0a63b3a0328d7cfa15ac8c0a21b89e",
+      "air-catalog.txt": "19377dec0e8a747a3db7d3a44ad506e8ca9641eba1e6df8c265e6b7cef8a1229",
+      "air-index.txt": "5434312ea4383d71574daa88c08295183575c3d0a9eae01fb04cde7f7758438d",
+      "opening-pins.txt": "a443c03e3648cad7006c2a74fbe42bf90c08be8079ac6779100446d265303cd5",
+      "lean-preprocessing-input.txt": "f2ee5d40bf97233d851196828a2e495192255e6282ef3f8cbb05ee6171bb5068",
+      "runtime-replay.txt": "6d1b6f780e4fe73d955cff3bb072279d86c6d49187c14035b90b1d029b82b6e5",
+      "runtime-diagnostics.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "lean-workload-replay.txt": "47cc31fda332393619fc83fea8b6d5edc48deeffd8f611df0ff2740571c6bb9a",
+      "lean-artifact-bindings.txt": "3a561965f9640c6c1f76ffa4f9c4b9a1e4d7a2190c51bc4ccdfecd60cd0f90a8",
+      "lean-compiled-links.txt": "e63895e16968f5960f017233f5f967b59b8a9fc5980492e7106237876878c8a7",
+      "lean-symbolic-rows.txt": "acb7c3d158160c4adfc7b816841e1330ca3b60187b86a1376fc9adb8cc9d392b",
+      "lean-openings.txt": "1ce9f18f58046ace1ff1577722fbec928537ed731da95e580faa92d4ab56c581",
+      "lean-preprocessing.txt": "6bb1f8cc09db7df9838f8a9003a64e0de185c66a7ba8cb7023ecdccf8b4b5531",
+      "lean-audit.txt": "db5b6a3379de8f170611b1ae65687c20edeac6ac4a34b737286b321d2fbb8ae0",
+      "lean-certificate.export": "483f5fea45895f94cc30f9d8e20d48ae853d6584782b0a967610c64dd3ebaffe",
+      "rust-tests.txt": "d082528e072decb24f2a85248dd4ff4acbddb9b8249026d1704d8d8dfe1b3b47",
+      "wallet-roundtrip.txt": "2143bb34fbfd6f3b605b8a3430d84ce1db6943465ef5bd2bd4420a29659f9034"
     }
   }
 }
