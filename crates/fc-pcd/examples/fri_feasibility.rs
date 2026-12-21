@@ -4,16 +4,22 @@ use std::process::ExitCode;
 use fc_pcd::pcd::backend::fri::{
     prepare_cold_merge_with_statement, run_cold_merge_with_statement,
     run_cold_monetary_respend_with_statement, run_fork, run_linear, run_monetary_fork,
-    run_monetary_prefix, run_path_budget, run_pay_ab, run_respend, ClaimStatement,
+    run_monetary_prefix, run_path_budget, run_pay_ab, run_respend, ClaimStatement, ColdProfile,
+    ExternalIdPacking,
 };
 
-fn cold_statement(args: &[String]) -> Result<ClaimStatement, String> {
-    match args {
-        [] => Ok(ClaimStatement::Full),
-        [mode] if mode == "full" => Ok(ClaimStatement::Full),
-        [mode] if mode == "digest" => Ok(ClaimStatement::Digest),
-        _ => Err("expected optional claim encoding (full or digest)".into()),
-    }
+fn cold_profile(args: &[String]) -> Result<ColdProfile, String> {
+    let statement = match args.first().map(String::as_str) {
+        None | Some("full") => ClaimStatement::Full,
+        Some("digest") => ClaimStatement::Digest,
+        _ => return Err("expected optional claim encoding (full or digest)".into()),
+    };
+    let ids = match (args.get(1).map(String::as_str), args.len()) {
+        (None | Some("u8"), 0..=2) => ExternalIdPacking::U8,
+        (Some("u16"), 2) => ExternalIdPacking::U16,
+        _ => return Err("expected optional external ID packing (u8 or u16)".into()),
+    };
+    Ok(ColdProfile { statement, ids })
 }
 
 fn run() -> Result<(), String> {
@@ -33,13 +39,13 @@ fn run() -> Result<(), String> {
             run_pay_ab(layers.parse().map_err(|_| "expected a whole-number layer count")?, encoding == "digest")
         }
         [mode, order, tips, encoding @ ..] if mode == "cold-prepare" && (order == "forward" || order == "reverse") => {
-            prepare_cold_merge_with_statement(order == "reverse", Path::new(tips), cold_statement(encoding)?)
+            prepare_cold_merge_with_statement(order == "reverse", Path::new(tips), cold_profile(encoding)?)
         }
         [mode, order, tips, merged, encoding @ ..] if mode == "cold-merge" && (order == "forward" || order == "reverse") => {
-            run_cold_merge_with_statement(order == "reverse", Path::new(tips), Path::new(merged), cold_statement(encoding)?)
+            run_cold_merge_with_statement(order == "reverse", Path::new(tips), Path::new(merged), cold_profile(encoding)?)
         }
         [mode, order, merged, encoding @ ..] if mode == "cold-monetary-respend" && (order == "forward" || order == "reverse") => {
-            run_cold_monetary_respend_with_statement(order == "reverse", Path::new(merged), cold_statement(encoding)?)
+            run_cold_monetary_respend_with_statement(order == "reverse", Path::new(merged), cold_profile(encoding)?)
         }
         [mode, output] if mode == "fork" => {
             let worker = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -48,7 +54,7 @@ fn run() -> Result<(), String> {
         [mode, verifier, backup] if mode == "respend" => {
             run_respend(Path::new(verifier), Path::new(backup))
         }
-        _ => Err("usage: fri_feasibility linear <layers> | monetary <layers> | monetary-fork <forward|reverse> | pay-ab <full|digest> <layers> | cold-prepare <order> <tips> [full|digest] | cold-merge <order> <tips> <merged> [full|digest] | cold-monetary-respend <order> <merged> [full|digest] | fork <output-dir> | respend <verifier> <backup>".into()),
+        _ => Err("usage: fri_feasibility linear <layers> | monetary <layers> | monetary-fork <forward|reverse> | pay-ab <full|digest> <layers> | cold-prepare <order> <tips> [full|digest] [u8|u16] | cold-merge <order> <tips> <merged> [full|digest] [u8|u16] | cold-monetary-respend <order> <merged> [full|digest] [u8|u16] | fork <output-dir> | respend <verifier> <backup>".into()),
     }
 }
 

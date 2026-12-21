@@ -4,12 +4,14 @@ pub use monetary::{
     prepare_cold_merge as prepare_cold_merge_with_statement, prove_fixture_event,
     run_cold_merge as run_cold_merge_with_statement,
     run_cold_monetary_respend as run_cold_monetary_respend_with_statement, run_monetary_fork,
-    run_monetary_prefix, run_pay_ab, verify_fixture_proof, ClaimStatement, FixtureProof,
+    run_monetary_prefix, run_pay_ab, verify_fixture_proof, ClaimStatement, ColdProfile,
+    FixtureProof,
 };
 
 mod compose;
 mod leaf;
 mod path_budget;
+pub use path_budget::ExternalIdPacking;
 mod prepared;
 mod wire;
 
@@ -17,7 +19,7 @@ use std::marker::PhantomData;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use p3_circuit_prover::{BatchStarkProof, CircuitVerifier};
+use p3_circuit_prover::{batch_stark_prover::PrimitiveTable, BatchStarkProof, CircuitVerifier};
 use p3_field::PrimeField32;
 use p3_recursion::TrustedPreparedInput;
 
@@ -112,8 +114,9 @@ impl<K> Certified<K> {
             .flat_map(|common| common.instances.iter().flatten())
             .map(|matrix| (1 << matrix.degree_bits) * matrix.width * size_of::<u32>())
             .sum();
+        let alu_rows = self.verifier.relation().rows()[PrimitiveTable::Alu];
         println!(
-            "stage={stage} depth={depth} claim={:?} tables={} public_width={} degree_bits={:?} npo={non_primitives:?} proof_bytes={} verifier_bytes={} preprocessed_base_bytes={preprocessed_base_bytes} verifier_id={id} prepare_us={} prove_us={} verify_us={} encode_us={} rss_kib={:?}",
+            "stage={stage} depth={depth} claim={:?} tables={} public_width={} degree_bits={:?} alu_rows={alu_rows} npo={non_primitives:?} proof_bytes={} verifier_bytes={} preprocessed_base_bytes={preprocessed_base_bytes} verifier_id={id} prepare_us={} prove_us={} verify_us={} encode_us={} rss_kib={:?}",
             self.claim.iter().map(FriVal::as_canonical_u32).collect::<Vec<_>>(),
             self.verifier.relation().trace_degree_bits().len(), self.claim.len(),
             self.verifier.relation().trace_degree_bits(),

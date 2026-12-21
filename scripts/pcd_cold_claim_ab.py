@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run and summarize the macOS cold monetary FRI claim comparison."""
+"""Run and summarize a macOS cold monetary FRI comparison."""
 
 import argparse
 import json
@@ -12,7 +12,8 @@ from time import monotonic_ns
 
 
 ORDERS = ("forward", "reverse")
-MODES = ("full", "digest")
+CLAIMS = {"full": ("full",), "digest": ("digest",)}
+ID_PACKINGS = {"u8": ("digest", "u8"), "u16": ("digest", "u16")}
 STAGES = ("pair", "merge-step", "merge-link", "respend-step", "respend-link")
 
 
@@ -40,11 +41,11 @@ def measure(worker, log, threads, args, sandbox=None):
     return {"elapsed_us": elapsed_us, "peak_rss_bytes": peak, "stages": stages}
 
 
-def summarize(trials):
+def summarize(trials, variants):
     result = {}
     for threads in (2, 4):
         result[threads] = {}
-        for mode in MODES:
+        for mode in variants:
             runs = [r for r in trials if r["threads"] == threads and r["mode"] == mode]
             phases = ("merge", "respend")
             stages = [s for r in runs for phase in phases for s in r[phase]["stages"]]
@@ -63,6 +64,10 @@ def summarize(trials):
                 metrics["stages"][stage] = {
                     "public_width": int(rows[0]["public_width"]),
                     "degree_bits": sorted({tuple(json.loads(r["degree_bits"])) for r in rows}),
+                    "alu_rows": sorted({
+                        int(r["alu_rows"].removeprefix("Some(").removesuffix(")"))
+                        for r in rows if r.get("alu_rows", "None") != "None"
+                    }),
                     "prove_ms": median(int(r["prove_us"]) for r in rows) / 1000,
                     "proof_bytes": sorted({int(r["proof_bytes"]) for r in rows}),
                     "sample_peak_mib": max(samples, default=None),
@@ -75,18 +80,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("worker", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--compare", choices=("claims", "external-ids"), default="claims")
     opts = parser.parse_args()
+    variants = CLAIMS if opts.compare == "claims" else ID_PACKINGS
     worker, out = opts.worker.resolve(strict=True), opts.output.resolve()
     out.mkdir(parents=True)
-    tips = {(mode, order): out / f"tips-{mode}-{order}" for mode in MODES for order in ORDERS}
+    tips = {(mode, order): out / f"tips-{mode}-{order}" for mode in variants for order in ORDERS}
     sandbox = "(version 1)(allow default)" + "".join(
         f"(deny file-read* (subpath {json.dumps(str(path))}))" for path in tips.values()
     )
     for (mode, order), path in tips.items():
-        measure(worker, out / f"prepare-{mode}-{order}", 4, ("cold-prepare", order, path, mode))
+        measure(worker, out / f"prepare-{mode}-{order}", 4, ("cold-prepare", order, path, *variants[mode]))
     for order in ORDERS:
         for tip in ("tip-0.note", "tip-1.note"):
-            claims = [(tips[mode, order] / tip).read_bytes()[4:182] for mode in MODES]
+            claims = [(tips[mode, order] / tip).read_bytes()[4:182] for mode in variants]
             if claims[0] != claims[1] or len(claims[0]) != 178:
                 raise RuntimeError(f"tip claim differs between encodings: {order} {tip}")
 
@@ -97,23 +104,25 @@ def main():
             thread_order = (2, 4) if repeat % 2 else (4, 2)
             for order in ORDERS:
                 for threads in thread_order:
-                    modes = MODES if (repeat + threads // 2 + ORDERS.index(order)) % 2 else MODES[::-1]
+                    modes = list(variants)
+                    if (repeat + threads // 2 + ORDERS.index(order)) % 2 == 0:
+                        modes.reverse()
                     for mode in modes:
                         name = f"{mode}-{order}-{threads}t-r{repeat}"
                         merged = out / name
                         merge = measure(worker, out / f"{name}-merge", threads,
-                                        ("cold-merge", order, tips[mode, order], merged, mode))
+                                        ("cold-merge", order, tips[mode, order], merged, *variants[mode]))
                         claim = (merged / "merged.note").read_bytes()[4:182]
                         if len(claim) != 178 or claim != merged_claims.setdefault(order, claim):
                             raise RuntimeError(f"merged claim differs between encodings: {name}")
                         respend = measure(worker, out / f"{name}-respend", threads,
-                                          ("cold-monetary-respend", order, merged, mode), sandbox)
+                                          ("cold-monetary-respend", order, merged, *variants[mode]), sandbox)
                         trial = dict(name=name, mode=mode, order=order, threads=threads,
                                      repeat=repeat, merge=merge, respend=respend)
                         trials.append(trial)
                         print(json.dumps(trial), file=raw, flush=True)
                         print(f"Verified {name}", flush=True)
-    (out / "summary.json").write_text(json.dumps(summarize(trials), indent=2) + "\n")
+    (out / "summary.json").write_text(json.dumps(summarize(trials, variants), indent=2) + "\n")
 
 
 if __name__ == "__main__":

@@ -29,6 +29,8 @@ All 24 paths verified. The digest cut median total time by 35% at two threads an
 
 The recursive Merge link drove peak memory in both modes. At four threads its sampled peak fell from 406.6 to 270.7 MiB. The monetary Merge step retained its `2^16` ALU table and nearly the same proving time. Despite that stable circuit size, its proof shrank from 105,888–106,240 bytes to 41,236–41,972 bytes. The final re-spend proof shrank from 60,376 to 38,292 bytes.
 
+The follow-on run measures native Poseidon2 limbs and compares u8 with u16 external-ID packing on the digest path. [Native-limb benchmark](pcd-v1-native-limbs.md)
+
 ## Reproduce on macOS
 
 Use a new output directory. It retains the stage logs, kernel timings, trial records, and `summary.json`. The measured run is under `target/pcd-runs/revision4-cold-claim-ab`.

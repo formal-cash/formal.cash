@@ -4,7 +4,7 @@ use std::{fs, path::Path, time::Instant};
 
 use fc_air::pcd_v1::{addition_carries, AMOUNT_BYTES, RADIX};
 use fc_boundary::pcd::NoteClaim;
-use fc_boundary::{Hash32, DOMAIN_NOTE, DOMAIN_SEAL};
+use fc_boundary::{unpack_koala_root, Hash32, DOMAIN_NOTE, DOMAIN_SEAL};
 use p3_circuit::{ExprId, StatementExport};
 use p3_field::{Field, PrimeCharacteristicRing};
 use p3_recursion::TrustedPreparedInput;
@@ -14,7 +14,11 @@ use crate::pcd::application::{Action, Delivery, Genesis};
 use crate::pcd::fixtures::{self, Event, CHECKPOINT};
 use crate::pcd::settlement::{hash_bytes, HASH_EVENT_ID, HASH_MONETARY, HASH_TRANSITION};
 
-use super::{compose, path_budget::BudgetCircuit, prepared, wire, Certified};
+use super::{
+    compose,
+    path_budget::{BudgetCircuit, Digest, ExternalIdPacking},
+    prepared, wire, Certified,
+};
 
 pub(super) const CLAIM_WORDS: usize = NoteClaim::LEN / 2;
 const NOTE_TAG: &[u8; 4] = b"FCM3";
@@ -58,25 +62,38 @@ impl ClaimStatement {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct ColdProfile {
+    pub statement: ClaimStatement,
+    pub ids: ExternalIdPacking,
+}
+
+impl From<ClaimStatement> for ColdProfile {
+    fn from(statement: ClaimStatement) -> Self {
+        Self {
+            statement,
+            ids: ExternalIdPacking::default(),
+        }
+    }
+}
+
 pub(super) enum MonetaryNote {}
 pub(super) enum MonetaryStep {}
 pub(super) enum MonetaryPair {}
 
-const CLAIM_CONTEXT: std::ops::Range<usize> = 0..71;
 const OUTPUT_ID: std::ops::Range<usize> = 71..104;
 const COMMITMENT: std::ops::Range<usize> = 104..136;
-const PREFIX: std::ops::Range<usize> = 136..168;
 const HEIGHT: std::ops::Range<usize> = 168..172;
 
 struct NoteTargets {
     amount: Vec<ExprId>,
-    commitment: Vec<ExprId>,
+    commitment: Digest,
     outpoint: Vec<ExprId>,
 }
 
 impl BudgetCircuit {
     fn note(&mut self, delivery: &Delivery, asset: &[ExprId]) -> Result<NoteTargets, String> {
-        let mut outpoint = self.bytes(&delivery.opening.outpoint.txid)?;
+        let mut outpoint = self.external_id(&delivery.opening.outpoint.txid)?;
         outpoint.extend(self.bytes(&delivery.opening.outpoint.vout.to_le_bytes())?);
         let blinding = self.bytes(&delivery.opening.blinding)?;
         let mut seal = self.constants(&[DOMAIN_SEAL]);
@@ -109,8 +126,7 @@ impl BudgetCircuit {
         // of the empty authorization payload's u32 length and the policy tag.
         note.extend(self.constants(&[1, 5, 0, 0, 0, 0, 0, 0, 0, 0]));
         note.extend(nonce);
-        let hash = self.hash_bytes(HASH_MONETARY, &note)?;
-        let commitment = self.digest_bytes(hash)?;
+        let commitment = self.hash_bytes(HASH_MONETARY, &note)?;
         Ok(NoteTargets {
             amount,
             commitment,
@@ -220,6 +236,7 @@ fn build_relation(
     event: &Event,
     selected: usize,
     statement: ClaimStatement,
+    ids: ExternalIdPacking,
 ) -> Result<BudgetCircuit, String> {
     let (num_inputs, num_outputs) = event.action.arity();
     if event.parents.len() != num_inputs
@@ -231,7 +248,7 @@ fn build_relation(
     {
         return Err("monetary witness arity".into());
     }
-    let mut circuit = BudgetCircuit::new();
+    let mut circuit = BudgetCircuit::with_id_packing(ids);
     let paths = circuit.authenticate(event)?;
     let fact = paths.fact;
     if paths.parent_entries.len() != num_inputs {
@@ -262,18 +279,24 @@ fn build_relation(
         if parent.height >= event.tip.height || parent.height > event.body_height {
             return Err("parent height outside the canonical fixture window".into());
         }
-        let claim = circuit.bytes(&parent.encode().map_err(|e| format!("{e:?}"))?)?;
-        circuit.equal(&claim[CLAIM_CONTEXT], &claim_context);
-        circuit.equal(&claim[PREFIX], &block[41..73]);
-        circuit.equal_bytes(&claim[HEIGHT], &parent.height.to_le_bytes());
+        let encoded = parent.encode().map_err(|e| format!("{e:?}"))?;
         // The authenticated entry is exactly the block after the parent's claim.
         let next_height = parent
             .height
             .checked_add(1)
             .ok_or("parent height overflow")?;
-        circuit.equal_bytes(&block[37..41], &next_height.to_le_bytes());
+        circuit.equal_bytes(&block.bytes[37..41], &next_height.to_le_bytes());
         let note = circuit.note(delivery, &asset)?;
-        circuit.equal(&claim[COMMITMENT], &note.commitment);
+        // Reuse the derived commitment and authenticated prefix in the claim.
+        // The exported claim binds these values to the verified parent.
+        let event_id = circuit.encoded_field_digest(&parent.output.event_id)?;
+        let mut claim = claim_context.clone();
+        claim.extend(circuit.digest_bytes(event_id)?);
+        claim.extend(circuit.bytes(&encoded[103..104])?);
+        claim.extend(circuit.digest_bytes(note.commitment)?);
+        claim.extend_from_slice(&block.bytes[41..73]);
+        claim.extend(circuit.constants(&encoded[HEIGHT]));
+        claim.extend(circuit.bytes(&encoded[172..])?);
         parent_claims.push(claim);
         input_notes.push(note);
     }
@@ -288,7 +311,10 @@ fn build_relation(
             return Err("mint must use the registered checkpoint seed".into());
         }
         circuit.equal_bytes(&output_notes[0].amount, &genesis.cap.to_le_bytes());
-        circuit.equal_bytes(&output_notes[0].commitment, &genesis.initial_note);
+        let initial =
+            unpack_koala_root(&genesis.initial_note).ok_or("noncanonical mint commitment")?;
+        let initial = circuit.constant_digest(initial)?;
+        circuit.equal(&output_notes[0].commitment, &initial);
         vec![circuit.constants(&outpoint_bytes(genesis.authority.outpoint))]
     } else {
         input_notes
@@ -306,7 +332,8 @@ fn build_relation(
     }
     for (outpoint, &slot) in spent.iter().zip(slots) {
         let start = 110 + 37 * usize::from(slot);
-        circuit.equal(&fact[start..start + 36], outpoint);
+        circuit.equal_external_id(&fact[start..start + 32], &outpoint[..32]);
+        circuit.equal(&fact[start + 32..start + 36], &outpoint[32..]);
         circuit.equal_bytes(&fact[start + 36..start + 37], &[1]);
     }
     if spent.len() == 1 {
@@ -391,13 +418,17 @@ fn build_relation(
         body.extend_from_slice(&parent[COMMITMENT]);
     }
     body.extend(spent.into_iter().flatten());
-    for note in &output_notes {
-        body.extend_from_slice(&note.commitment);
+    let output_commitments = output_notes
+        .iter()
+        .map(|note| circuit.digest_bytes(note.commitment))
+        .collect::<Result<Vec<_>, _>>()?;
+    for commitment in &output_commitments {
+        body.extend_from_slice(commitment);
     }
     body.extend(circuit.constants(&[0; 8]));
     let digest = circuit.hash_bytes(HASH_TRANSITION, &body)?;
     let digest = circuit.digest_bytes(digest)?;
-    circuit.asset_map(&fact, &asset, &digest)?;
+    circuit.asset_map(paths.anchor, &asset, &digest)?;
 
     let mut event_id = network;
     event_id.extend(genesis_id);
@@ -413,7 +444,7 @@ fn build_relation(
     let mut successor = claim_context;
     successor.extend(circuit.digest_bytes(event_id)?);
     successor.extend(circuit.constants(&[selected as u8]));
-    successor.extend_from_slice(&output_notes[selected].commitment);
+    successor.extend_from_slice(&output_commitments[selected]);
     successor.extend(output_prefix);
     successor.extend_from_slice(&fact[37..45]);
     let rank =
@@ -433,6 +464,15 @@ fn prove_with_statement<K>(
     selected: usize,
     encoding: ClaimStatement,
 ) -> Result<Certified<K>, String> {
+    prove_with_profile(genesis, event, selected, encoding.into())
+}
+
+fn prove_with_profile<K>(
+    genesis: &Genesis,
+    event: &Event,
+    selected: usize,
+    profile: ColdProfile,
+) -> Result<Certified<K>, String> {
     let start = Instant::now();
     let BudgetCircuit {
         builder,
@@ -440,7 +480,7 @@ fn prove_with_statement<K>(
         exports,
         statement,
         ..
-    } = build_relation(genesis, event, selected, encoding)?;
+    } = build_relation(genesis, event, selected, profile.statement, profile.ids)?;
     let prepared = prepared::prepare_exports(builder, &exports, true)?;
     drop(exports);
     let preparation = start.elapsed();
@@ -723,16 +763,17 @@ fn imported_input<'a>(
 
 /// Run the short monetary fixture with two independently advanced split tips.
 pub fn run_monetary_fork(reverse: bool) -> Result<(), String> {
-    build_monetary_fork(reverse, None, ClaimStatement::Full)
+    build_monetary_fork(reverse, None, ClaimStatement::Full.into())
 }
 
 fn build_monetary_fork(
     reverse: bool,
     tips: Option<&Path>,
-    mode: ClaimStatement,
+    profile: ColdProfile,
 ) -> Result<(), String> {
     use std::collections::BTreeMap;
 
+    let mode = profile.statement;
     let genesis = fixtures::fork_genesis();
     let fixture = fixtures::build(reverse).map_err(|e| format!("{e:?}"))?;
     let mut live: BTreeMap<_, Certified<MonetaryNote>> = BTreeMap::new();
@@ -765,16 +806,16 @@ fn build_monetary_fork(
         for (selected, claim) in event.projected.claims.iter().enumerate() {
             let note = match inputs.as_slice() {
                 [] if event.action == Action::Mint => {
-                    prove_with_statement(&genesis, event, selected, mode)?
+                    prove_with_profile(&genesis, event, selected, profile)?
                 }
                 [parent] => {
-                    let step = prove_with_statement(&genesis, event, selected, mode)?;
+                    let step = prove_with_profile(&genesis, event, selected, profile)?;
                     compose::monetary_advance_with_statement(*parent, &step, mode)?
                 }
                 [left, right] if event.action == Action::Merge => {
                     let pair = compose::monetary_pair(*left, *right, mode, &event.parents)?;
                     pair.report("monetary-fork-pair", index);
-                    let step = prove_with_statement(&genesis, event, selected, mode)?;
+                    let step = prove_with_profile(&genesis, event, selected, profile)?;
                     compose::monetary_merge(&pair, &step, mode)?
                 }
                 _ => return Err("unregistered fork action".into()),
@@ -810,9 +851,13 @@ fn import_fork_note(
     open_packet(&note.verifier_bytes, &packet, claim, mode)
 }
 
-pub fn prepare_cold_merge(reverse: bool, dir: &Path, mode: ClaimStatement) -> Result<(), String> {
+pub fn prepare_cold_merge(
+    reverse: bool,
+    dir: &Path,
+    profile: impl Into<ColdProfile>,
+) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    build_monetary_fork(reverse, Some(dir), mode)
+    build_monetary_fork(reverse, Some(dir), profile.into())
 }
 
 fn write_fixture_note(
@@ -862,8 +907,10 @@ pub fn run_cold_merge(
     reverse: bool,
     tips: &Path,
     merged: &Path,
-    mode: ClaimStatement,
+    profile: impl Into<ColdProfile>,
 ) -> Result<(), String> {
+    let profile = profile.into();
+    let mode = profile.statement;
     let start = Instant::now();
     let genesis = fixtures::fork_genesis();
     let fixture = fixtures::build(reverse).map_err(|e| format!("{e:?}"))?;
@@ -880,7 +927,7 @@ pub fn run_cold_merge(
     })?;
     pair.report("cold-pair", 0);
     let step = super::measure_rss("cold-merge-step", || {
-        prove_with_statement::<MonetaryStep>(&genesis, event, 0, mode)
+        prove_with_profile::<MonetaryStep>(&genesis, event, 0, profile)
     })?;
     step.report("cold-merge-step", 0);
     let note = super::measure_rss("cold-merge-link", || {
@@ -900,14 +947,16 @@ pub fn run_cold_merge(
 pub fn run_cold_monetary_respend(
     reverse: bool,
     merged: &Path,
-    mode: ClaimStatement,
+    profile: impl Into<ColdProfile>,
 ) -> Result<(), String> {
+    let profile = profile.into();
+    let mode = profile.statement;
     let start = Instant::now();
     let genesis = fixtures::fork_genesis();
     let fixture = fixtures::build(reverse).map_err(|e| format!("{e:?}"))?;
     let event = fixture.event("respend");
     let (authority, verified) = read_fixture_note(merged, "merged", &event.parents[0], mode)?;
-    let step = prove_with_statement::<MonetaryStep>(&genesis, event, 0, mode)?;
+    let step = prove_with_profile::<MonetaryStep>(&genesis, event, 0, profile)?;
     step.report("cold-respend-step", 0);
     let note = compose::monetary_advance_with_statement(
         imported_input(&authority, &verified)?,
@@ -1015,11 +1064,17 @@ mod tests {
     #[test]
     fn monetary_circuit_rejects_a_changed_history_sibling() {
         let (genesis, fixture) = fixtures::linear(1, 100).unwrap();
-        let mut circuit =
-            build_relation(&genesis, &fixture.events[1], 0, ClaimStatement::Full).unwrap();
-        // The first history opening allocates the record bytes, its index, then
-        // the sibling digests. Modify the witness after native fixture validation.
-        let first_sibling = fc_boundary::pcd::BlockEntryV1::LEN + 1;
+        let mut circuit = build_relation(
+            &genesis,
+            &fixture.events[1],
+            0,
+            ClaimStatement::Full,
+            ExternalIdPacking::U8,
+        )
+        .unwrap();
+        // The record allocates two native targets per root, then the path index
+        // and sibling digests. Change the witness after native validation.
+        let first_sibling = fc_boundary::pcd::BlockEntryV1::LEN - 64 + 4 + 1;
         circuit.witness[first_sibling] += FriChallenge::ONE;
         let compiled = prepared::prepare_exports(circuit.builder, &circuit.exports, true).unwrap();
         let mut runner = compiled.circuit.runner();
