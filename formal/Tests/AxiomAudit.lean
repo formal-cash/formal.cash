@@ -263,5 +263,7 @@ import FormalCash
 #print axioms FormalCash.PCD.FriPayImport.batch_read_preserves_suffix
 #print axioms FormalCash.PCD.FriRustBatchReader.position_read_preserves_suffix
 #print axioms FormalCash.PCD.FriRustBatchReader.position_koalabear_read_refines
+#print axioms FormalCash.PCD.FriRustBatchReader.read_batch_proof_refines
+#print axioms FormalCash.PCD.FriRustBatchReader.read_batch_proof_preserves_suffix
 #print axioms FormalCash.PCD.FriPayChildExecution.checked_pay_child_supplies_settlement
 #print axioms FormalCash.PCD.FriPayChildExecution.admitted_pay_with_child_execution
