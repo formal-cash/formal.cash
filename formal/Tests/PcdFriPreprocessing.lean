@@ -60,7 +60,8 @@ private def checkBatch (directory : System.FilePath) (catalog : List ArtifactPin
         throw (IO.userError "preprocessing constant has nonzero extension coefficients")
 
 def main (args : List String) : IO Unit := do
-  let v2 := args.head? == some "--v2"
+  let dag := args.head? == some "--dag"
+  let v2 := dag || args.head? == some "--v2"
   let args := if v2 then args.drop 1 else args
   let [catalogPath, directory, report] := args |
     throw (IO.userError "expected the pinned catalog, AIR export directory, and preprocessing links")
@@ -88,6 +89,6 @@ def main (args : List String) : IO Unit := do
     | fields =>
       let some batch := current | throw (IO.userError "preprocessing gate outside a section")
       current := some (← readResult (addLine batch fields))
-  unless current.isNone && (slots.length, words) == (if v2 then (4, 32) else (160, 1280)) do
+  unless current.isNone && (slots.length, words) == (if dag then (166, 1328) else if v2 then (4, 32) else (160, 1280)) do
     throw (IO.userError "incomplete preprocessing linkage")
   IO.println s!"[pcd-fri] Checked {words} compiled preprocessing words across {slots.length} child calls."

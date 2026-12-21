@@ -115,3 +115,19 @@ The wallet reopens between phases, restores Bob with an empty device directory,
 redelivers each encrypted packet and checks a single 100-unit credit. Carol
 uses her own inventory, local registry, delivered packet and the selected
 chain projection. See [measurements and recovery limits](../../docs/unified-settlement-v2.md#native-regtest-wallet).
+
+## Funded diamond
+
+Use the same builds and disposable chain setup as funded wallet recovery.
+
+```sh
+RAYON_NUM_THREADS=4 python3 tools/ironwood-regtest/regtest.py --marginal 1000 \
+  --zebrad /absolute/path/to/zebrad \
+  --dag-wallet "${CARGO_TARGET_DIR:-target}/iteration/examples/native_regtest"
+```
+
+This mints 100, splits 40 and 60 to two reservations held by one wallet,
+then spends both seals alongside a fee input. The worker verifies both
+selected Actions against the mined transaction. The final wallet restores
+100 units from the merged delivery. See the [branching profile](../../docs/unified-settlement-v2.md#native-split-and-merge)
+for longer workloads using synthetic chain records.

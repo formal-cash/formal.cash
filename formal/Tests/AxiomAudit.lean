@@ -87,6 +87,8 @@ import FormalCash
 #print axioms FormalCash.PCD.FriNative.accepted_settles
 #print axioms FormalCash.PCD.FriNative.replay_extension
 #print axioms FormalCash.PCD.FriNative.replay_closed_union
+#print axioms FormalCash.PCD.FriNative.ordered_pair_links
+#print axioms FormalCash.PCD.FriNative.merge_distinct
 #print axioms FormalCash.PCD.ClaimV2.claim_length
 #print axioms FormalCash.PCD.ClaimV2.claim_injective
 #print axioms FormalCash.PCD.ClaimV2.words_length

@@ -81,6 +81,18 @@ impl Wallet<'_> {
                     .collect(),
             })
             .collect();
+        self.wrap(invoice, note, claim, packet, receipts, nodes.len() - 1)
+    }
+
+    pub(super) fn wrap(
+        &self,
+        invoice: &Invoice,
+        note: OutputNote,
+        claim: &NoteClaim,
+        packet: Packet,
+        receipts: Vec<Receipt<'_>>,
+        depth: usize,
+    ) -> Result<Outbox> {
         let ack = nonce()?;
         let private = pack(&(note.encode().map_err(|_| "invalid output")?, ack))?;
         let ad = invoice.encode()?;
@@ -96,15 +108,15 @@ impl Wallet<'_> {
             fri_micros: 0,
             packet_bytes: packet.package.len(),
             verifier_bytes: packet.verifier.len(),
-            receipt_bytes: 2 + rows
+            receipt_bytes: 2 + receipts
                 .iter()
-                .map(|(_, p, b)| 37 + 3 * usize::from(p.is_some()) + b.len())
+                .map(|r| 37 + 3 * r.parents.len() + r.evidence.len())
                 .sum::<usize>(),
         };
         let proof = pack(&(packet.verifier, packet.package))?;
         let plain = Envelope {
             claim: *claim,
-            layer: Some((nodes.len() - 1) as u16),
+            layer: Some(depth as u16),
             proof: &proof,
             encrypted_delivery: &delivery,
             receipts,
@@ -124,25 +136,22 @@ impl Wallet<'_> {
         })
     }
 
-    pub(super) fn verify_delivery(
-        &self,
-        r: &Reservation,
-        wire: &[u8],
-        c: &dyn Chain,
-    ) -> Result<Credit> {
+    pub(super) fn decrypt(&self, r: &Reservation, wire: &[u8]) -> Result<Vec<u8>> {
         if wire.len() > Envelope::MAX_BYTES {
             return Err("oversize delivery".into());
         }
         let ad = self.invoice_for(r)?.encode()?;
         let plain = decrypt_xwing_backup_blob(wire, None, &r.inbox, &ad)
             .map_err(|_| "invalid native envelope")?;
-        let env = Envelope::decode(&plain, self.domain().context, &self.profile)
-            .map_err(|_| "invalid FCW2")?;
-        if env.receipts.len() > MAX_PAYMENTS + 1
-            || env.layer != Some((env.receipts.len() - 1) as u16)
-        {
-            return Err("unsupported receipt depth".into());
-        }
+        Ok(plain)
+    }
+
+    pub(super) fn payload(
+        &self,
+        r: &Reservation,
+        env: &Envelope<'_>,
+    ) -> Result<(Packet, OutputNote, Hash32)> {
+        let ad = self.invoice_for(r)?.encode()?;
         let claim = env.claim;
         let (verifier, package) = unpack(env.proof)?;
         let packet = Packet { verifier, package };
@@ -158,6 +167,25 @@ impl Wallet<'_> {
         if !r.opening().matches(&self.registry.genesis, &note, &claim) {
             return Err("recipient opening mismatch".into());
         }
+        Ok((packet, note, ack))
+    }
+
+    pub(super) fn verify_delivery(
+        &self,
+        r: &Reservation,
+        wire: &[u8],
+        c: &dyn Chain,
+    ) -> Result<Credit> {
+        let plain = self.decrypt(r, wire)?;
+        let env = Envelope::decode(&plain, self.domain().context, &self.profile)
+            .map_err(|_| "invalid FCW2")?;
+        if env.receipts.len() > MAX_PAYMENTS + 1
+            || env.layer != Some((env.receipts.len() - 1) as u16)
+        {
+            return Err("unsupported receipt depth".into());
+        }
+        let claim = env.claim;
+        let (packet, note, ack) = self.payload(r, &env)?;
         let mut row = env
             .receipts
             .iter()

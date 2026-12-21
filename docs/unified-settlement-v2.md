@@ -2,7 +2,7 @@
 
 PR 3 defines a Rust reference evaluator and wire formats. The V1 wallet,
 FCE1 validation, deployed proof registry and Plonky3 verifier pins stay unchanged.
-PR 4 adds a separate experimental native circuit. PR 6 enables the [Regtest wallet](#native-regtest-wallet) behind the pcd-fri feature. Production dispatch stays disabled. Decoding FCW2 alone cannot authorize credit.
+PR 4 adds a separate experimental native circuit. PR 6 enables the [Regtest wallet](#native-regtest-wallet) behind the pcd-fri feature. PR 7 adds [branching](#native-split-and-merge). Production dispatch stays disabled. Decoding FCW2 alone cannot authorize credit.
 
 ## Who knows what
 
@@ -105,7 +105,7 @@ lineage from the independently authenticated path. It checks strictly increasing
 heights, distinct tokens and the final claim. The FCI2 proof packet contains the
 tag, public words as u32s and proof bytes. The pinned verifier artifact and
 chain evidence are separate. PR 6 carries these fields in an encrypted
-FCW2 delivery. Split and Merge proofs and production parameters remain open.
+FCW2 delivery. PR 7 extends the profile to branching. Production parameters remain open.
 
 ### Funded qualification
 
@@ -157,9 +157,7 @@ calls. This includes the two ordered children of an abstract merge. Each
 effect ID must bind its transition and ordered parent IDs including slots.
 The checked map must validate its entries and enumerate exactly the reachable
 keys without duplicates. Under these premises each required key has a checked
-entry, including an ancestor reached down both sides of a diamond. The map
-contract and merge theorem specify future wallet behavior. The current Rust
-verifier processes a bounded linear path.
+entry, including an ancestor reached down both sides of a diamond. PR 7 implements this map contract for bounded branching paths.
 
 [FriNative](../formal/FormalCash/PCD/Backend/FriNative.lean) separates three claims.
 
@@ -203,7 +201,7 @@ symbolic programs, four ordered child calls, 104 matrices, 32 preprocessing
 words and the geometry of 12 outer and 16 child queries. The runner checks
 the attached statement and proof digest and exercises seven negative cases.
 These are fixture checks under dev_fast. Production soundness parameters,
-production wallet acceptance and native Split and Merge circuits remain open.
+production wallet acceptance and arbitrary branching remain open.
 
 ## Native Regtest wallet
 
@@ -263,7 +261,7 @@ a Postcard pair of verifier bytes and FCI2 bytes. The inner encrypted field
 contains FCN2 and a fresh acknowledgment secret, authenticated against the
 invoice, effect ID and proof packet hash. Each receipt row contains a
 canonical Postcard locator for block, height, transaction index, txid and
-Action index. The wallet follows parent indices from the tip, accepts only
+Action index. The linear wallet follows parent indices from the tip, accepts only
 slot zero and derives the complete ordered path from independently selected
 v6 effects. It recomputes every effect ID and verifies the pinned proof and
 lineage. No recipient opening travels with the payment.
@@ -298,3 +296,63 @@ Bob restored to an empty local directory. All three recipients credited
 100 units exactly once despite a repeated delivery. The funded run uses
 public fixture keys. Fault injection and reorgs use the separate
 [wallet tests](../crates/fc-wallet/src/recursive_wallet/native/tests.rs).
+
+## Native Split and Merge
+
+PR 7 adds a separate [DagWallet](../crates/fc-wallet/src/recursive_wallet/native/dag.rs)
+and [branch verifier](../crates/fc-pcd/src/pcd/backend/fri/native/dag.rs).
+The deployed scope of this experiment is disposable Ironwood Regtest with
+dev_fast and unconditional policy. The registry pins short diamonds and a
+64-payment prefix with 4/7-payment arms, Merge and one further Pay. Both
+parent orders are covered. Unknown routes fail before signing. Keep the
+linear and branching wallet stores separate.
+
+* Split proves the transition once. Two projections bind slots 0 and 1 to
+  different output commitments under the same effect. Each invoice gets its
+  own encrypted delivery and acknowledgment. The sender journals both before
+  delivery and can resume with just the unacknowledged slot. The recipients
+  keep their openings. Distinct seals cannot guarantee distinct hidden tokens.
+* Merge spends two local reservations. The wallet sorts by event bytes then
+  slot, carrying the opening, proof and Action locator with each claim.
+  The Pair circuit enforces strict order and exports the two 105-word FCQ2
+  claims in that order. The step checks both openings, different tokens and
+  Action indices, the common carrier and amount conservation. The physical
+  order of Ironwood Actions can differ. Joint signing across wallets is open.
+* Receipt edges identify (effect ID, slot). FCW2 stores one row per effect
+  and references its parents by index. The wallet rejects inconsistent
+  copies when combining histories. It resolves locators against the same
+  selected chain and the registry recomputes effects, lineage, verifier pins
+  and longest depth in height order. Each parent must be strictly earlier.
+  Repeated spends, missing parents and unreachable rows fail. Receipt size
+  scales with distinct effects and edges. Chain authentication and consensus
+  uniqueness remain external assumptions.
+
+Lean's `merge_distinct` uses two observed Ironwood spends in the same selected
+transaction. `ordered_pair_links` recovers both claims from their concatenated
+words. The readout and admission assumptions above still apply. The DAG
+audit checks 87 verifier bindings, 8,715 word links, 166 child calls and
+1,328 preprocessing words. It checks opening requests without an outer
+query replay for this profile. The separate linear audit covers its own queries.
+
+### Reproduction
+
+Use a fresh export directory at the repository root.
+
+```sh
+export RAYON_NUM_THREADS=4
+run=$(mktemp -d)
+FC_FRI_DEBUG_LOOKUPS=1 FC_PCD_FRI_RELATION_EXPORT="$run/export" \
+  cargo test --profile iteration --locked -p fc-pcd --features pcd-fri --lib \
+  qualify_native_workload -- --ignored --nocapture
+python3 scripts/pcd_dag_qualify.py "$run"
+cargo test --profile iteration --locked -p fc-wallet --features pcd-fri --lib \
+  native::dag -- --include-ignored --nocapture --test-threads=1
+```
+
+With real recursive proofs and synthetic chain records the restored final
+wallet counted 79 effects and 100 units. Its encrypted delivery was 77,388 B.
+In a separate [funded Zebra run](../tools/ironwood-regtest/README.md#funded-diamond)
+the mint, 40/60 Split and 100-unit Merge occupied heights 113–115. The split
+deliveries were 68,543 and 68,927 B. The merged delivery was 68,464 B.
+Action indices 2 and 0 selected the seals around a fee input at 1.
+These are individual observations. Proof sizes vary between runs.

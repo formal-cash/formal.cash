@@ -71,13 +71,13 @@ impl TestChain {
     }
 }
 
-struct Account {
+pub(super) struct Account {
     root: PathBuf,
-    local: PathBuf,
-    backup: PathBuf,
+    pub(super) local: PathBuf,
+    pub(super) backup: PathBuf,
 }
 impl Account {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let root = std::env::temp_dir().join(fc_boundary::encode_hex(&nonce::<16>().unwrap()));
         let local = root.join("device");
         let backup = root.join("recovery");

@@ -82,6 +82,8 @@ const PCD_SHARED_THEOREMS: &[&str] = &[
     "FormalCash.PCD.FriNative.accepted_settles",
     "FormalCash.PCD.FriNative.replay_extension",
     "FormalCash.PCD.FriNative.replay_closed_union",
+    "FormalCash.PCD.FriNative.ordered_pair_links",
+    "FormalCash.PCD.FriNative.merge_distinct",
     "FormalCash.PCD.ClaimV2.claim_length",
     "FormalCash.PCD.ClaimV2.claim_injective",
     "FormalCash.PCD.ClaimV2.words_length",

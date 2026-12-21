@@ -8,7 +8,7 @@ use fc_boundary::{
 fn word(s: &str) -> Hash32 {
     std::array::from_fn(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap())
 }
-fn seal(i: usize) -> Token {
+pub(super) fn seal(i: usize) -> Token {
     Token(word(
         include_str!("../../../../../../../fixtures/pcd/v2/regtest-seals.txt")
             .lines()
@@ -16,7 +16,7 @@ fn seal(i: usize) -> Token {
             .unwrap(),
     ))
 }
-fn profile() -> Profile {
+pub(super) fn profile() -> Profile {
     Profile {
         network: Network::Fixture,
         chain_genesis: word("029f11d80ef9765602235e1bc9727e3eb6ba20839319f761fee920d63401e327"),
@@ -28,13 +28,18 @@ fn profile() -> Profile {
         cap: 100,
     }
 }
-fn opening(id: u8) -> SpendOpening {
+pub(super) fn opening(id: u8) -> SpendOpening {
     SpendOpening::new(seal(id as usize), [id.wrapping_add(10); 32])
 }
-fn note(id: u8) -> OutputNote {
+pub(super) fn note(id: u8) -> OutputNote {
     OutputNote::new(100, [id; 32], opening(id).owner_seal(&profile()).unwrap())
 }
-fn inclusion<'a>(g: &Genesis, b: &Body<'_>, actions: &'a [(u32, Token)], id: u8) -> Inclusion<'a> {
+pub(super) fn inclusion<'a>(
+    g: &Genesis,
+    b: &Body<'_>,
+    actions: &'a [(u32, Token)],
+    id: u8,
+) -> Inclusion<'a> {
     Inclusion {
         domain: g.domain(),
         block: [id; 32],
@@ -125,7 +130,7 @@ fn two_hops() {
     assert!(registry.verify(&claim, &p, &path).is_err());
 }
 
-fn approved(g: Genesis) -> Registry {
+pub(super) fn approved(g: Genesis) -> Registry {
     let pins: Vec<_> = include_str!("../../../../../../../fixtures/pcd/v2/regtest-verifiers.txt")
         .lines()
         .map(word)

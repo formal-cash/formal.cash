@@ -1,5 +1,6 @@
 //! Experimental native wallet. One incoming seal and one outbound spend per
 //! recovery identity. Only the public Regtest OP_RETURN profile is enabled.
+pub mod dag;
 mod delivery;
 
 use super::{
@@ -98,12 +99,12 @@ struct Received {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Journal {
+struct Journal<R = Option<Reservation>, C = Option<Received>, P = Pending> {
     identity: Hash32,
     revision: u64,
-    receive: Option<Reservation>,
-    credit: Option<Received>,
-    pending: Option<Pending>,
+    receive: R,
+    credit: C,
+    pending: Option<P>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -227,39 +228,40 @@ impl<'a> Wallet<'a> {
     ) -> Result<Self> {
         let wallet = Self::connect(local, recovery, key)?;
         wallet.storage.initialize()?;
-        let receive = match seal {
-            Some(token) => {
-                if token == wallet.registry.genesis.parameters().0.authority {
-                    return Err("cannot invoice the authority".into());
-                }
-                // The approved Regtest genesis fixes Alice's public opening.
-                // All subsequent invoices get a fresh receiver-only blind.
-                let (profile, initial) = wallet.registry.genesis.parameters();
-                let fixed = SpendOpening::new(token, [11; 32])
-                    .owner_seal(&profile)
-                    .map_err(|_| "bad scope")?;
-                let blind = if fixed == initial.owner_seal {
-                    [11; 32]
-                } else {
-                    nonce()?
-                };
-                Some(Reservation {
-                    token: token.0,
-                    blind,
-                    inbox: nonce()?,
-                    id: nonce()?,
-                })
-            }
-            None => None,
-        };
-        wallet.save(&mut Journal {
-            identity: nonce()?,
-            revision: 0,
-            receive,
-            credit: None,
-            pending: None,
-        })?;
+        let receive = seal.map(|token| wallet.reserve(token)).transpose()?;
+        wallet.save(
+            &mut Journal::<Option<Reservation>, Option<Received>, Pending> {
+                identity: nonce()?,
+                revision: 0,
+                receive,
+                credit: None,
+                pending: None,
+            },
+        )?;
         Ok(wallet)
+    }
+
+    fn reserve(&self, token: Token) -> Result<Reservation> {
+        if token == self.registry.genesis.parameters().0.authority {
+            return Err("cannot invoice the authority".into());
+        }
+        // The approved Regtest genesis fixes Alice's public opening.
+        // All subsequent invoices get a fresh receiver-only blind.
+        let (profile, initial) = self.registry.genesis.parameters();
+        let fixed = SpendOpening::new(token, [11; 32])
+            .owner_seal(&profile)
+            .map_err(|_| "bad scope")?;
+        let blind = if fixed == initial.owner_seal {
+            [11; 32]
+        } else {
+            nonce()?
+        };
+        Ok(Reservation {
+            token: token.0,
+            blind,
+            inbox: nonce()?,
+            id: nonce()?,
+        })
     }
 
     pub fn open(local: &'a Path, recovery: &'a Path, key: Hash32) -> Result<Self> {
@@ -272,19 +274,29 @@ impl<'a> Wallet<'a> {
         self.registry.genesis.domain()
     }
 
-    fn decode(&self, bytes: &[u8]) -> Result<Journal> {
+    fn decode<T: serde::de::DeserializeOwned>(&self, bytes: &[u8]) -> Result<T> {
         let plain = decrypt_backup_blob(bytes, &self.key, &self.profile.profile_id)
             .map_err(|_| "native recovery authentication failed")?;
         unpack(&plain)
     }
 
     fn load(&self) -> Result<Journal> {
+        self.load_as()
+    }
+
+    fn load_as<
+        R: serde::de::DeserializeOwned,
+        C: serde::de::DeserializeOwned,
+        P: serde::de::DeserializeOwned,
+    >(
+        &self,
+    ) -> Result<Journal<R, C, P>> {
         let bytes = self.storage.load()?;
-        let journal = self.decode(&bytes)?;
+        let journal: Journal<R, C, P> = self.decode(&bytes)?;
         let local = self.storage.local()?;
         if local.as_deref() != Some(bytes.as_slice()) {
             if let Some(previous) = local {
-                let old = self.decode(&previous)?;
+                let old: Journal<R, C, P> = self.decode(&previous)?;
                 if old.identity != journal.identity || old.revision >= journal.revision {
                     return Err("divergent native journal or stale recovery copy".into());
                 }
@@ -294,7 +306,10 @@ impl<'a> Wallet<'a> {
         Ok(journal)
     }
 
-    fn save(&self, j: &mut Journal) -> Result<()> {
+    fn save<R: Serialize, C: Serialize, P: Serialize>(
+        &self,
+        j: &mut Journal<R, C, P>,
+    ) -> Result<()> {
         j.revision = j
             .revision
             .checked_add(1)

@@ -94,8 +94,8 @@ fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("address") => return address(),
-        Some("seals") => {
-            for i in 0..4 {
+        Some("seals" | "dag-seals") => {
+            for i in 0..(if args[0] == "dag-seals" { 5 } else { 4 }) {
                 let (sk, n) = seal(i);
                 println!(
                     "{}",
@@ -104,8 +104,9 @@ fn main() {
             }
             return;
         }
-        Some("step") if args.len() == 4 => (),
-        Some("verify") if matches!(args.len(), 9 | 11 | 15) => return verify_mined(&args[1..]),
+        Some("step" | "merge") if args.len() == 4 => (),
+        Some("verify-merge") if args.len() == 15 => return verify_mined(&args[1..], 3),
+        Some("verify") if matches!(args.len(), 9 | 11 | 15) => return verify_mined(&args[1..], 2),
         Some("build") if args.len() == 2 => (),
         _ => panic!("run with address, build or verify via the regtest driver"),
     }
@@ -116,7 +117,8 @@ fn main() {
     let payfvk = FullViewingKey::from(&payer);
     let pk = ProvingKey::build(BundleVersion::ironwood_v3().circuit_version());
     let v = BundleVersion::ironwood_v3();
-    let step = (args[0] == "step").then(|| args[2].parse::<usize>().unwrap());
+    let merging = args[0] == "merge";
+    let step = (merging || args[0] == "step").then(|| args[2].parse::<usize>().unwrap());
     let commitment: [u8; 32] = if step.is_some() {
         hex::decode(&args[3]).unwrap().try_into().unwrap()
     } else {
@@ -135,7 +137,14 @@ fn main() {
             ["opret", "memo", "duplicate"][i]
         };
         let memo_only = step.is_none() && i == 1;
-        let fee = marginal * if memo_only { 2 } else { 4 };
+        let fee = marginal
+            * if memo_only {
+                2
+            } else if merging {
+                5
+            } else {
+                4
+            };
         let change = fee_note.value().inner() - fee;
         let (sk, note) = seal(step.unwrap_or(usize::from(memo_only)));
         let fvk = FullViewingKey::from(&sk);
@@ -152,6 +161,17 @@ fn main() {
         assert!(b.add_spend(fvk.clone(), positive, path.clone()).is_err());
         let nf = note.nullifier(&fvk);
         b.add_spend(fvk.clone(), note, path.clone()).unwrap();
+        let mut keys = vec![
+            SpendAuthorizingKey::from(&sk),
+            SpendAuthorizingKey::from(&payer),
+        ];
+        if merging {
+            assert_eq!(step, Some(2));
+            let (other, second) = seal(3);
+            b.add_spend(FullViewingKey::from(&other), second, path.clone())
+                .unwrap();
+            keys.push(SpendAuthorizingKey::from(&other));
+        }
         b.add_spend(payfvk.clone(), fee_note, path.clone()).unwrap();
         b.add_output(
             None,
@@ -196,16 +216,7 @@ fn main() {
         if step.is_some() {
             eprintln!("ironwood_proof_us={}", proof_start.elapsed().as_micros());
         }
-        let signed = proved
-            .apply_signatures(
-                rng,
-                msg,
-                &[
-                    SpendAuthorizingKey::from(&sk),
-                    SpendAuthorizingKey::from(&payer),
-                ],
-            )
-            .unwrap();
+        let signed = proved.apply_signatures(rng, msg, &keys).unwrap();
         signed.verify_proof(&pk.verifying_key()).unwrap();
         assert_eq!(
             signed
@@ -247,7 +258,7 @@ fn main() {
         let mut bytes = vec![];
         tx.write(&mut bytes).unwrap();
         assert_eq!(tx.txid().as_ref(), &msg);
-        assert_eq!(signed.actions().len(), 2);
+        assert_eq!(signed.actions().len(), keys.len());
         let change_notes = signed.decrypt_outputs_with_keys(&[payfvk.to_ivk(Scope::Internal)]);
         assert_eq!(change_notes.len(), 1);
         assert_eq!(change_notes[0].2.value().inner(), change);
@@ -274,7 +285,7 @@ fn main() {
 
 /// Read the independent block locator, txid, raw transaction and preselected seal
 /// supplied by the regtest driver. Never use the receipt to select a chain.
-fn verify_mined(args: &[String]) {
+fn verify_mined(args: &[String], action_count: usize) {
     use fc_boundary::{
         pcd::{Context, Network},
         settlement::{IronwoodEffect, IronwoodNullifier, SettlementDomain, SettlementMode},
@@ -302,7 +313,7 @@ fn verify_mined(args: &[String]) {
     let bundle = tx.ironwood_bundle().unwrap();
     let fee = i64::from(*bundle.value_balance());
     assert_eq!(fee, args[7].parse::<i64>().unwrap());
-    assert_eq!(bundle.actions().len(), 2);
+    assert_eq!(bundle.actions().len(), action_count);
     assert_ne!(token.0, fee_nf);
     assert!(bundle
         .actions()

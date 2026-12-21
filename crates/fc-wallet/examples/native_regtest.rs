@@ -28,11 +28,15 @@ fn read() -> Result<Vec<String>> {
 }
 
 impl Session {
-    fn sign(&self, token: Token, digest: Hash32) -> Result<Vec<u8>> {
+    fn sign(&self, tokens: &[Token], digest: Hash32) -> Result<Vec<u8>> {
         println!(
             "commit {} {} {}",
             encode_hex(&self.domain.context.genesis),
-            encode_hex(&token.0),
+            tokens
+                .iter()
+                .map(|token| encode_hex(&token.0))
+                .collect::<Vec<_>>()
+                .join(","),
             encode_hex(&digest)
         );
         io::stdout().flush().unwrap();
@@ -41,8 +45,12 @@ impl Session {
             return Err("expected verified signed bytes".into());
         };
         let bytes = decode_hex(raw).ok_or("bad signed bytes")?;
-        let mut ironwood = vec![hash(payer).ok_or("fee")?; 2];
-        ironwood[index.parse::<usize>().unwrap()] = token.0;
+        let mut ironwood = vec![hash(payer).ok_or("fee")?; tokens.len() + 1];
+        let indices = index.split(',').collect::<Vec<_>>();
+        assert_eq!(indices.len(), tokens.len());
+        for (i, t) in indices.iter().zip(tokens) {
+            ironwood[i.parse::<usize>().unwrap()] = t.0;
+        }
         *self.signed.borrow_mut() = Some((
             bytes.clone(),
             Effect {
@@ -61,7 +69,9 @@ impl Session {
         };
         let (_, tx) = self.signed.take().ok_or("no signed tx")?;
         assert_eq!(hash(id), Some(tx.txid));
-        assert!(action.parse::<usize>().unwrap() < 2);
+        assert!(action
+            .split(',')
+            .all(|a| a.parse::<usize>().unwrap() < tx.ironwood.len()));
         self.selected.push((
             Position {
                 height: h.parse().unwrap(),
@@ -120,6 +130,9 @@ fn main() -> Result<()> {
         })
         .collect();
     let key = |i: usize| [80 + i as u8; 32];
+    if let Some(fifth) = std::env::args().nth(1) {
+        return diamond(&dirs, &seals, Token(hash(&fifth).ok_or("bad fifth seal")?));
+    }
     for (i, (dir, backup)) in dirs.iter().enumerate() {
         fs::create_dir(dir).unwrap();
         fs::create_dir(backup).unwrap();
@@ -133,7 +146,9 @@ fn main() -> Result<()> {
     };
     for i in 0..3 {
         let invoice = Invoice::decode(&open(i + 1)?.invoice(&chain)?.encode()?)?;
-        open(i)?.prepare(&chain, invoice, |token, digest| chain.sign(token, digest))?;
+        open(i)?.prepare(&chain, invoice, |token, digest| {
+            chain.sign(&[token], digest)
+        })?;
         assert!(matches!(open(i)?.resume(&chain)?, Progress::Submitted));
         chain.mine()?;
         assert!(matches!(open(i)?.resume(&chain)?, Progress::Confirmed));
@@ -158,6 +173,61 @@ fn main() -> Result<()> {
             metrics.receipt_bytes,
             metrics.fri_micros
         );
+    }
+    Ok(())
+}
+
+fn diamond(dirs: &[(PathBuf, PathBuf)], seals: &[Token], last: Token) -> Result<()> {
+    use fc_wallet::recursive_wallet::native::dag::{DagWallet, Status};
+    let key = |i: usize| [60 + i as u8; 32];
+    for (i, (dir, backup)) in dirs.iter().enumerate() {
+        fs::create_dir(dir).unwrap();
+        fs::create_dir(backup).unwrap();
+        let inventory = match i {
+            0 => vec![],
+            1 => vec![seals[1]],
+            2 => vec![seals[3], seals[2]],
+            _ => vec![last],
+        };
+        DagWallet::create(dir, backup, key(i), &inventory)?;
+    }
+    let open = |i: usize| DagWallet::open(&dirs[i].0, &dirs[i].1, key(i));
+    let mut chain = Session {
+        domain: open(0)?.domain(),
+        selected: vec![],
+        signed: RefCell::new(None),
+    };
+    for i in 0..3 {
+        let dest = if i == 1 {
+            let recipient = open(2)?;
+            vec![
+                (recipient.invoice(&chain, 1)?, 40),
+                (recipient.invoice(&chain, 0)?, 60),
+            ]
+        } else {
+            vec![(open(i + 1)?.invoice(&chain, 0)?, 100)]
+        };
+        open(i)?.prepare(&chain, &dest, |tokens, h| chain.sign(tokens, h))?;
+        assert_eq!(open(i)?.resume(&chain)?, Status::Submitted);
+        chain.mine()?;
+        assert_eq!(open(i)?.resume(&chain)?, Status::Confirmed);
+        let Status::Deliver(wires) = open(i)?.resume(&chain)? else {
+            return Err("no delivery".into());
+        };
+        for (slot, wire) in wires {
+            let idx = if i == 1 { 1 - slot } else { 0 };
+            let ack = open(i + 1)?.receive(&chain, idx, &wire)?;
+            open(i)?.acknowledge(&chain, slot, ack)?;
+            eprintln!(
+                "diamond step={i} slot={slot} wire={} credit={}",
+                wire.len(),
+                open(i + 1)?.spendable(&chain)?
+            );
+        }
+        assert_eq!(open(i)?.resume(&chain)?, Status::Acknowledged);
+        fs::rename(&dirs[i + 1].0, format!("offline{i}")).unwrap();
+        fs::create_dir(&dirs[i + 1].0).unwrap();
+        assert_eq!(open(i + 1)?.spendable(&chain)?, 100);
     }
     Ok(())
 }

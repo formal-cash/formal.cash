@@ -42,14 +42,42 @@ structure Checked (v : View) (s : Schedule) (effectId : Witness → Hash32)
 
 /-- Input resolution is the application readout obligation. It includes the
     private seal opening and the fixed authority for issuance. -/
-inductive Carrier (v : View) (token : Hash32) : Action → List OutputRef → Prop where
-  | mint (authority : token = v.authority) : Carrier v token .mint []
-  | pay (ref : OutputRef) (opening : token = v.resolve ref) : Carrier v token .pay [ref]
+inductive Carrier (v : View) (tx : Effect) (token : Hash32) : Action → List OutputRef → Prop where
+  | mint (authority : token = v.authority) : Carrier v tx token .mint []
+  | pay (ref : OutputRef) (opening : token = v.resolve ref) : Carrier v tx token .pay [ref]
+
+  | split (ref : OutputRef) (opening : token = v.resolve ref) : Carrier v tx token .split [ref]
+  | merge (left right : OutputRef) (opening : token = v.resolve left)
+      (distinct : token ≠ v.resolve right)
+      (second : ∃ r, Observed r tx (v.resolve right)) :
+      Carrier v tx token .merge [left, right]
+
+/-- The recursive Pair exports both complete FCQ2 statements. Equality of
+    their concatenation binds each input in place, including its output slot. -/
+theorem ordered_pair_links {a b x y : ClaimV2.Claim} {l r u w : List Nat}
+    (va : ClaimV2.Valid a) (vb : ClaimV2.Valid b) (vx : ClaimV2.Valid x) (vy : ClaimV2.Valid y)
+    (al : Fri.packWords (ClaimV2.encode a) = some l)
+    (br : Fri.packWords (ClaimV2.encode b) = some r)
+    (xu : Fri.packWords (ClaimV2.encode x) = some u)
+    (yw : Fri.packWords (ClaimV2.encode y) = some w)
+    (linked : l ++ r = u ++ w) :
+    a = x ∧ b = y ∧ (l ++ r).length = 210 := by
+  have len := ClaimV2.words_length va al
+  obtain ⟨left, right⟩ := List.append_inj linked (len.trans (ClaimV2.words_length vx xu).symm)
+  exact ⟨(linked_parent va vx al xu left).1, (linked_parent vb vy br yw right).1,
+    by rw [List.length_append, len, ClaimV2.words_length vb br]⟩
+
+theorem merge_distinct {v : View} {tx : Effect} {nf : Hash32} {l r : OutputRef}
+    (slots : Carrier v tx nf .merge [l, r]) : l ≠ r ∧ v.resolve l ≠ v.resolve r := by
+  cases slots with
+  | merge _ _ eq ne _ =>
+    rw [eq] at ne
+    exact ⟨fun same => ne (congrArg v.resolve same), ne⟩
 
 theorem receipt_to_local {v : View} {s : Schedule} {id : Witness → Hash32}
     {key : Hash32} {w : Witness} {history : List Event} {inputs outputs : List (List Nat)}
     (checked : Checked v s id key w)
-    (carrier : Carrier v w.token w.event.action w.event.inputs)
+    (carrier : Carrier v w.effect w.token w.event.action w.event.inputs)
     (amounts : AmountRows w.event.action inputs outputs)
     (ledger : LedgerProjection history w.event inputs outputs) :
     CanonicalReplay.Local history w.event ∧ Settled v w.event := by
@@ -64,10 +92,17 @@ theorem receipt_to_local {v : View} {s : Schedule} {id : Witness → Hash32}
     generalize w.event.action = action at carrier
     cases carrier with
     | mint => simp
-    | pay ref eq =>
+    | pay ref eq | split ref eq =>
       intro r h
       obtain rfl := List.mem_singleton.mp h
       exact ⟨w.receipt, eq ▸ checked.observed⟩
+
+    | merge left right eq _ second =>
+      intro r h
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at h
+      rcases h with rfl | rfl
+      · exact ⟨w.receipt, eq ▸ checked.observed⟩
+      · exact second
 
 private theorem root_member (t : Tree) : t.id ∈ t.ids := by
   cases t <;> simp [Tree.id, Tree.ids]
@@ -90,7 +125,7 @@ structure Readout (v : View) (s : Schedule) (id : Witness → Hash32)
   position : q.fields.txPosition.toNat = (lookup q.fields.eventId).receipt.txPosition
   inputs : List (List Nat)
   outputs : List (List Nat)
-  carrier : Carrier v (lookup q.fields.eventId).token (lookup q.fields.eventId).event.action
+  carrier : Carrier v (lookup q.fields.eventId).effect (lookup q.fields.eventId).token (lookup q.fields.eventId).event.action
     (lookup q.fields.eventId).event.inputs
   rows : AmountRows (lookup q.fields.eventId).event.action inputs outputs
   ledger : LedgerProjection history (lookup q.fields.eventId).event inputs outputs

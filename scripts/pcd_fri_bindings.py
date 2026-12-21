@@ -187,7 +187,7 @@ def link_catalog(directory, bindings, edges, projections, *, width=89):
             yield "link " + " ".join(map(str, link))
 
 
-def catalog(bindings, edges, outputs):
+def catalog(bindings, edges, outputs, *, roots=None):
     ranks = {}
     visiting = set()
 
@@ -200,7 +200,8 @@ def catalog(bindings, edges, outputs):
             visiting.remove(artifact)
         return ranks[artifact]
 
-    visit(outputs[max(outputs)])
+    for root in roots if roots is not None else [outputs[max(outputs)]]:
+        visit(root)
     require(ranks.keys() == bindings.keys(), "export contains artifacts outside the final graph")
     for artifact in sorted(ranks):
         prep, program, profile, width = bindings[artifact]

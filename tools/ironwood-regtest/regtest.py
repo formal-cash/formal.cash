@@ -48,7 +48,7 @@ def call(node, method, *params):
     return result["result"]
 
 
-def exercise(node, worker, folder, marginal, fri, wallet=False):
+def exercise(node, worker, folder, marginal, fri, wallet=False, diamond=False):
     def rpc(*args):
         return call(node, *args)
 
@@ -106,10 +106,10 @@ def exercise(node, worker, folder, marginal, fri, wallet=False):
         return (str(block["height"]), block_hash, str(index)), mined
 
     if fri:
-        seals = run("seals").splitlines()
+        seals = run("dag-seals" if diamond else "seals").splitlines()
         history = []
         previous = []
-        with subprocess.Popen([fri], cwd=folder, text=True, stdin=subprocess.PIPE,
+        with subprocess.Popen([fri, seals[4]] if diamond else [fri], cwd=folder, text=True, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE) as prover:
             try:
                 for i in range(3):
@@ -117,20 +117,31 @@ def exercise(node, worker, folder, marginal, fri, wallet=False):
                     if wallet:
                         rss = subprocess.check_output(["ps", "-o", "rss=", "-p", str(prover.pid)], text=True)
                         print(f"wallet_rss_kib={int(rss)}", flush=True)
-                    if tag != "commit" or expected != seals[i]:
+                    merge = diamond and i == 2
+                    tokens = seals[2:4] if merge else [seals[i]]
+                    if tag != "commit" or expected.split(",") != tokens:
                         raise RuntimeError("unexpected FRI seal")
                     started = time.monotonic_ns()
                     label, txid, seal, size, fee, payer = run(
-                        "step", str(marginal), str(i), digest).split()
-                    if label != "opret" or seal != expected or int(fee) != marginal * 4:
+                        "merge" if merge else "step", str(marginal), str(i), digest).split()
+                    if label != "opret" or seal != tokens[0] or int(fee) != marginal * (5 if merge else 4):
                         raise RuntimeError("unexpected native transaction")
+                    def project(where, raw):
+                        # Independently locate every expected Ironwood token in
+                        # the same transaction in canonical application order.
+                        rows = [run("verify-merge" if merge else "verify", label, *where, txid,
+                                    token, payer, fee, digest, genesis, *previous, raw=raw).split()
+                                for token in tokens]
+                        if any(row[:4] != rows[0][:4] for row in rows) or len({r[4] for r in rows}) != len(rows):
+                            raise RuntimeError("inconsistent positions or repeated Action")
+                        return " ".join([*rows[0][:4], ",".join(r[4] for r in rows)])
+
                     build_ms = (time.monotonic_ns() - started) // 1_000_000
                     if wallet:
                         # Preflight projection only. Never insert this synthetic location
                         # into the selected view. The mined tx is independently re-read.
                         signed = (folder / "opret.hex").read_text().strip()
-                        preview = run("verify", label, str(113+i), "00"*32, "1", txid,
-                                      expected, payer, fee, digest, genesis, *previous, raw=signed)
+                        preview = project((str(113+i), "00"*32, "1"), signed)
                         print(*preview.split()[3:], payer, signed, file=prover.stdin, flush=True)
                         if prover.stdout.readline().split() != ["submit", signed]:
                             raise RuntimeError("wallet did not submit the journaled transaction")
@@ -138,8 +149,7 @@ def exercise(node, worker, folder, marginal, fri, wallet=False):
                     started = time.monotonic_ns()
                     if wallet and mined != signed:
                         raise RuntimeError("mined bytes changed")
-                    receipt = run("verify", label, *location, txid, expected, payer, fee,
-                                  digest, genesis, *previous, raw=mined)
+                    receipt = project(location, mined)
                     previous = receipt.split()[:4]
                     history.append(location)
                     for height, block, _ in history:
@@ -182,6 +192,7 @@ def main():
     parser.add_argument("--worker", type=Path, default=HERE / "target/release/fc-ironwood-regtest")
     parser.add_argument("--marginal", type=int, choices=(1000, 5000), default=5000)
     driver = parser.add_mutually_exclusive_group()
+    driver.add_argument("--dag-wallet", type=Path, help="native_regtest mint, split and merge")
     driver.add_argument("--wallet", type=Path, help="native_regtest wallet executable")
     driver.add_argument("--fri", type=Path, help="ironwood_fri executable for a funded mint and two payments")
     args = parser.parse_args()
@@ -196,8 +207,9 @@ def main():
     try:
         with tempfile.TemporaryDirectory() as directory:
             exercise(name, worker, Path(directory), args.marginal,
-                     (args.wallet or args.fri).resolve(strict=True) if args.wallet or args.fri else None,
-                     bool(args.wallet))
+                     (args.dag_wallet or args.wallet or args.fri).resolve(strict=True)
+                     if args.dag_wallet or args.wallet or args.fri else None,
+                     bool(args.dag_wallet or args.wallet), bool(args.dag_wallet))
     finally:
         subprocess.run(["docker", "rm", "-f", name], check=True)
 

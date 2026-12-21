@@ -1,4 +1,4 @@
-//! Experimental full-claim Ironwood Mint and Pay relations. No wallet dispatch.
+//! Full-claim Ironwood relations for the experimental native wallet.
 //! The proof binds a receipt obligation. Only an independent chain view can discharge it.
 use super::{
     compose, monetary,
@@ -27,6 +27,8 @@ use std::{collections::BTreeSet, time::Instant};
 
 pub(super) enum Continuation {}
 enum Payment {}
+pub(super) enum OrderedPair {}
+pub mod dag;
 type Bytes = Vec<ExprId>;
 
 fn hash(c: &mut Circuit, tag: u32, b: &[ExprId]) -> Result<Bytes, String> {
@@ -103,16 +105,17 @@ fn words(q: &Claim) -> Result<Vec<FriVal>, String> {
 }
 
 struct Parent {
+    amount: Bytes,
     bytes: Bytes,
     policy: Bytes,
 }
-fn pay_input(
+fn open_input(
     c: &mut Circuit,
     g: &Genesis,
     ctx: &[ExprId],
     prefix: &[ExprId],
     i: &app::Input<'_>,
-    output: &Note,
+    linear: Option<&Note>,
 ) -> Result<(Bytes, Parent), String> {
     let (token, blind) = i.opening.witness();
     let token = c.external_id(&token.0)?;
@@ -122,10 +125,16 @@ fn pay_input(
     let seal = hash(c, app::SEAL, &preimage)?;
     let n = note(c, ctx, &i.note)?;
     c.equal(&n.owner, &seal);
-    c.equal(&n.amount, &output.amount);
+    if let Some(out) = linear {
+        c.equal(&n.amount, &out.amount);
+    }
     let bytes = c.bytes(&i.claim.encode().map_err(|_| "parent encoding")?)?;
     c.equal(&bytes[..Claim::EVENT.start], prefix);
-    c.equal_bytes(&[bytes[Claim::SLOT]], &[0]);
+    if linear.is_some() {
+        c.equal_bytes(&[bytes[Claim::SLOT]], &[0]);
+    } else {
+        c.builder.assert_bool(bytes[Claim::SLOT]);
+    }
     c.equal(&bytes[Claim::COMMITMENT], &n.commitment);
     c.equal_bytes(&bytes[Claim::RANK], &[0, 0]);
     c.equal(&bytes[Claim::POLICY_OFFSET..], &n.policy);
@@ -133,26 +142,65 @@ fn pay_input(
     Ok((
         token,
         Parent {
+            amount: n.amount,
             bytes,
             policy: n.policy,
         },
     ))
 }
 
-// Mint and Pay are different compiled shapes. No selector is allocated.
+// A sum of at most 32 squared byte differences is strictly below the
+// base-field modulus. This keeps the verifier independent of the first
+// differing byte, unlike a fixture-specific coordinate check.
+fn distinct(c: &mut Circuit, a: &[ExprId], b: &[ExprId], x: &[u8], y: &[u8]) {
+    assert_eq!(
+        (a.len(), b.len(), x.len(), y.len()),
+        (a.len(), a.len(), a.len(), a.len())
+    );
+    assert!(a.len() <= 32);
+    let mut sum = ExprId::ZERO;
+    for (&l, &r) in a.iter().zip(b) {
+        let d = c.builder.sub(l, r);
+        sum = c.builder.mul_add(d, d, sum);
+    }
+    let value = x
+        .iter()
+        .zip(y)
+        .map(|(l, r)| u32::from(l.abs_diff(*r)).pow(2))
+        .sum();
+    c.nonzero(
+        sum,
+        crate::in_circuit_recursion::FriChallenge::from_u32(value),
+    );
+}
+
 fn relation(
     g: &Genesis,
     b: &Body<'_>,
     tx: &Inclusion<'_>,
     expected: &Claim,
 ) -> Result<Circuit, String> {
-    let [out] = b.outputs else {
-        return Err("one output required".into());
-    };
-    let [(index, observed)] = tx.actions else {
-        return Err("one application Action required".into());
-    };
-    if tx.domain != g.domain() || expected.context != g.domain().context {
+    if !matches!(b.action, Action::Mint | Action::Pay) {
+        return Err("unsupported linear step".into());
+    }
+    build_relation(g, b, tx, std::slice::from_ref(expected), true)
+}
+
+fn build_relation(
+    g: &Genesis,
+    b: &Body<'_>,
+    tx: &Inclusion<'_>,
+    expected: &[Claim],
+    linear: bool,
+) -> Result<Circuit, String> {
+    let (n, m) = b.action.arity();
+    if (b.inputs.len(), b.outputs.len()) != (n, m)
+        || expected.len() != m
+        || tx.actions.len() != n.max(1)
+    {
+        return Err("invalid native arity".into());
+    }
+    if tx.domain != g.domain() || expected.iter().any(|q| q.context != g.domain().context) {
         return Err("unapproved native domain".into());
     }
     let mut c = Circuit::with_id_packing(ExternalIdPacking::U16);
@@ -160,12 +208,22 @@ fn relation(
     let mut prefix = c.constants(b"FCQ2");
     prefix.extend(c.constants(&RULESET.to_le_bytes()));
     prefix.extend_from_slice(&ctx);
-    let output = note(&mut c, &ctx, out)?;
+    let outputs = b
+        .outputs
+        .iter()
+        .map(|o| note(&mut c, &ctx, o))
+        .collect::<Result<Vec<_>, _>>()?;
+    let output = &outputs[0];
     let (profile, initial) = g.parameters();
-    let (token, parent) = match (b.action, b.inputs) {
-        (Action::Mint, []) => {
-            // The approved Genesis constructor checks the cap. Pin its exact
-            // issuance and initial note, independently of the prover.
+    let mut parents = Vec::new();
+    let mut tokens = Vec::new();
+    for i in b.inputs {
+        let (token, p) = open_input(&mut c, g, &ctx, &prefix, i, linear.then_some(output))?;
+        tokens.push(token);
+        parents.push(p);
+    }
+    match b.action {
+        Action::Mint => {
             c.equal_bytes(&output.amount, &initial.amount.to_le_bytes());
             c.equal_bytes(
                 &output.commitment,
@@ -173,17 +231,48 @@ fn relation(
                     .commitment(g.domain().context)
                     .map_err(|_| "bad issuance")?,
             );
-            (c.constants(&profile.authority.0), None)
+            tokens.push(c.constants(&profile.authority.0));
         }
-        (Action::Pay, [input]) => {
-            let (nf, p) = pay_input(&mut c, g, &ctx, &prefix, input, &output)?;
-            (nf, Some(p))
+        Action::Pay => {
+            if !linear {
+                c.equal(&parents[0].amount, &output.amount);
+            }
         }
-        _ => return Err("unsupported native step".into()),
-    };
-    let count = parent.is_some() as u8;
-    let observed = c.external_id(&observed.0)?;
-    c.equal(&token, &observed);
+        Action::Split => {
+            c.sum_amounts(
+                &outputs[0].amount,
+                &outputs[1].amount,
+                &parents[0].amount,
+                b.outputs[0].amount,
+                b.outputs[1].amount,
+            )?;
+            distinct(
+                &mut c,
+                &outputs[0].owner,
+                &outputs[1].owner,
+                &b.outputs[0].owner_seal,
+                &b.outputs[1].owner_seal,
+            );
+        }
+        Action::Merge => {
+            c.sum_amounts(
+                &parents[0].amount,
+                &parents[1].amount,
+                &output.amount,
+                b.inputs[0].note.amount,
+                b.inputs[1].note.amount,
+            )?;
+            let a = b.inputs[0].opening.witness().0;
+            let z = b.inputs[1].opening.witness().0;
+            distinct(&mut c, &tokens[0], &tokens[1], &a.0, &z.0);
+            // The ordered Pair circuit constrains strict output-ID order.
+        }
+    }
+    let count = n as u8;
+    for (token, (_, observed)) in tokens.iter().zip(tx.actions) {
+        let actual = c.external_id(&observed.0)?;
+        c.equal(token, &actual);
+    }
     let body_height = c.bytes(&b.body_height.to_le_bytes())?;
     let height = c.bytes(&tx.height.to_le_bytes())?;
     let checkpoint = c.constants(&profile.checkpoint_height.to_le_bytes());
@@ -193,18 +282,24 @@ fn relation(
     body.extend_from_slice(&ctx);
     body.push(c.constant(b.action as u32));
     body.extend(body_height.iter().copied());
-    body.extend(c.constants(&[count, 1]));
-    if let Some(p) = &parent {
+    body.extend(c.constants(&[count, m as u8]));
+    for p in &parents {
         ordered(&mut c, &p.bytes[Claim::HEIGHT], &body_height, false)?;
         ordered(&mut c, &p.bytes[Claim::HEIGHT], &height, true)?;
         body.extend(hash(&mut c, app::CLAIM, &p.bytes)?);
     }
-    body.extend_from_slice(&token);
-    body.extend_from_slice(&output.commitment);
-    if let Some(p) = &parent {
+    for token in &tokens {
+        body.extend_from_slice(token);
+    }
+    for o in &outputs {
+        body.extend_from_slice(&o.commitment);
+    }
+    for p in &parents {
         body.extend_from_slice(&p.policy);
     }
-    body.extend_from_slice(&output.policy);
+    for o in &outputs {
+        body.extend_from_slice(&o.policy);
+    }
     body.extend(c.constants(&[0; 8]));
     let transition = hash(&mut c, app::TRANSITION, &body)?;
     let direct = c.external_id(&tx.transition)?;
@@ -217,13 +312,27 @@ fn relation(
     effect.extend_from_slice(&height);
     effect.extend_from_slice(&position);
     effect.extend(c.external_id(&tx.txid)?);
-    effect.push(c.constant(1));
-    effect.extend(c.bytes(&index.to_le_bytes())?);
-    effect.extend(token);
+    effect.push(c.constant(tokens.len() as u32));
+    let mut indices = Vec::new();
+    for (token, (index, _)) in tokens.iter().zip(tx.actions) {
+        let bytes = c.bytes(&index.to_le_bytes())?;
+        effect.extend_from_slice(&bytes);
+        effect.extend_from_slice(token);
+        indices.push(bytes);
+    }
+    if indices.len() == 2 {
+        distinct(
+            &mut c,
+            &indices[0],
+            &indices[1],
+            &tx.actions[0].0.to_le_bytes(),
+            &tx.actions[1].0.to_le_bytes(),
+        );
+    }
     effect.push(c.constant(count.into()));
     let mut lineage = ctx;
     lineage.push(c.constant(count.into()));
-    if let Some(p) = parent {
+    for p in parents {
         effect.extend_from_slice(&p.bytes[Claim::EVENT]);
         effect.push(p.bytes[Claim::SLOT]);
         lineage.extend_from_slice(&p.bytes[Claim::LINEAGE]);
@@ -232,16 +341,18 @@ fn relation(
     let event = hash(&mut c, app::EFFECT, &effect)?;
     lineage.extend_from_slice(&event);
     let root = hash(&mut c, app::LINEAGE, &lineage)?;
-    let mut successor = prefix;
-    successor.extend(event);
-    successor.push(c.constant(0));
-    successor.extend(output.commitment);
-    successor.extend(root);
-    successor.extend(height);
-    successor.extend(position);
-    successor.extend(c.constants(&[0, 0]));
-    successor.extend(output.policy);
-    export(&mut c, &successor, expected)?;
+    for (slot, (output, claim)) in outputs.into_iter().zip(expected).enumerate() {
+        let mut successor = prefix.clone();
+        successor.extend_from_slice(&event);
+        successor.push(c.constant(slot as u32));
+        successor.extend(output.commitment);
+        successor.extend_from_slice(&root);
+        successor.extend_from_slice(&height);
+        successor.extend_from_slice(&position);
+        successor.extend(c.constants(&[0, 0]));
+        successor.extend(output.policy);
+        export(&mut c, &successor, claim)?;
+    }
     Ok(c)
 }
 

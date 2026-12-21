@@ -30,7 +30,7 @@ private def Audit.finish (audit : Audit) : Except String Audit := do
     projections := audit.projections + 1
     links := audit.links + current.links.length }
 
-private def Audit.record (audit : Audit) (v2 : Bool) (line : String) : Except String Audit := do
+private def Audit.record (audit : Audit) (v2 dag : Bool) (line : String) : Except String Audit := do
   match line.splitOn " " with
   | ["pair", artifact, program] =>
     let audit ← audit.finish
@@ -41,7 +41,7 @@ private def Audit.record (audit : Audit) (v2 : Bool) (line : String) : Except St
     let slots ← nat slots
     let slot ← nat slot
     unless ((parents == 1 && (slots == 1 || slots == 2)) || (parents == 2 && slots == 1))
-        && slot < slots && (!v2 || (parents == 1 && slots == 1)) do
+        && slot < slots && (!v2 || dag || (parents == 1 && slots == 1)) do
       throw "invalid continuation shape"
     return { audit with
       seen := (artifact, program) :: audit.seen
@@ -66,25 +66,26 @@ private def compiledCompositions (catalog : List String) : List (String × Strin
       if left != "-" && right != "-" then some (artifact, program) else none
     | _ => none
 
-private def check (v2 : Bool) (catalog links : List String) : Except String Audit := do
-  let audit ← (← links.foldlM (fun a => Audit.record a v2) {}).finish
+private def check (v2 dag : Bool) (catalog links : List String) : Except String Audit := do
+  let audit ← (← links.foldlM (fun a => Audit.record a v2 dag) {}).finish
   let expected := compiledCompositions catalog
   unless audit.seen.length == expected.length && audit.seen.eraseDups.length == expected.length &&
       audit.seen.all expected.contains do
     throw "compiled link report differs from the pinned composition graph"
   unless (audit.pairs, audit.projections, audit.links) ==
-      (if v2 then (0, 2, 210) else (1, 79, 7120)) do
+      (if dag then (2, 81, 8715) else if v2 then (0, 2, 210) else (1, 79, 7120)) do
     throw "unexpected qualification composition counts"
   return audit
 
 def main (args : List String) : IO Unit := do
-  let v2 := args.head? == some "--v2"
+  let dag := args.head? == some "--dag"
+  let v2 := dag || args.head? == some "--v2"
   let args := if v2 then args.drop 1 else args
   let [catalog, links] := args | throw (IO.userError "expected the pinned artifact catalog and compiled link report")
   let readLines := fun (path : String) => do
     let text ← IO.FS.readFile path
     return (text.splitOn "\n").filter (!·.isEmpty)
-  match check v2 (← readLines catalog) (← readLines links) with
+  match check v2 dag (← readLines catalog) (← readLines links) with
   | .ok audit =>
     IO.println s!"[pcd-fri] Lean checked {audit.links} word links across {audit.projections} projections and {audit.pairs} Pair entries."
   | .error message => throw (IO.userError message)
