@@ -128,9 +128,10 @@ def archive_candidate(run, certificate):
         "audit_checker_lock_sha256": digest(Path("tools/fc-cert-check/Cargo.lock")),
         "sha256": {path: digest(run / path) for path in paths},
         "open_audit_gates": [
-            "Derive compatible canonical DAG replay from local accepted histories and settlement bindings.",
-            "Export and refine the actual Rust FRI step, settlement and composition constraints, "
-            "including rank and approved verifier/preprocessing binding.",
+            "Derive canonical union compatibility from accepted local histories and authenticated settlement, "
+            "and connect the replay to the full ledger model.",
+            "Prove that the pinned compiled monetary, settlement and recursive constraints imply the Lean "
+            "local decomposition law, including lookup and non-primitive AIR semantics.",
         ],
     })
 

@@ -154,6 +154,7 @@ def main() -> None:
             "Tests.AxiomAudit",
             "vectors",
             "pcd_vectors",
+            "pcd_fri_bindings",
             "cert_export",
             "prime_air_replay",
             cwd=ROOT / "formal",
@@ -184,6 +185,17 @@ def main() -> None:
             str(ROOT / "fixtures" / "pcd" / "v1" / "reverse"),
             cwd=ROOT / "formal",
         )
+
+        import hashlib
+        import json
+
+        candidate_path = ROOT / "fixtures" / "pcd" / "v1" / "qualification-candidate.json"
+        evidence = json.loads(candidate_path.read_text())["artifact_audit"]
+        fri_catalog = ROOT / evidence["catalog"]
+        if hashlib.sha256(fri_catalog.read_bytes()).hexdigest() != evidence["sha256"]["catalog.txt"]:
+            sys.exit("[formal] FRI catalog differs from the qualification manifest")
+        run(lake, "--quiet", "exe", "pcd_fri_bindings", str(fri_catalog), str(fri_catalog),
+            cwd=ROOT / "formal")
 
         cert_path = ROOT / "target" / "formal_cash_cert.export"
         cert_path.parent.mkdir(parents=True, exist_ok=True)

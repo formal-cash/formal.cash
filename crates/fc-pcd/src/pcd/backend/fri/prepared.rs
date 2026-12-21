@@ -116,6 +116,7 @@ pub(super) fn prepare_exports_with_policy(
             "trace budget exceeded with degree bits {degrees:?}"
         ));
     }
+    super::constraint_export::capture(&circuit, &verifier, policy)?;
     Ok(Prepared {
         circuit,
         prover: prepared,

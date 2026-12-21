@@ -5,6 +5,7 @@ import FormalCash.Model.ConsignmentDAG
 import FormalCash.PCD.Settlement
 import FormalCash.PCD.Header
 import FormalCash.PCD.Qualification
+import FormalCash.PCD.CanonicalReplay
 import FormalCash.PCD.Backend.Fri
 import FormalCash.Proofs.PolicySafety
 import FormalCash.Proofs.MintCap

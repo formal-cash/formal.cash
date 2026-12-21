@@ -13,7 +13,7 @@ parallel = [
 ]
 # Reduced-parameter FRI feasibility fixture. No wallet acceptance.
 pcd-v1 = []
-pcd-fri = ["pcd-v1", "in-circuit-recursion"]
+pcd-fri = ["pcd-v1", "in-circuit-recursion", "dep:sha3"]
 # Experimental R-02: true in-circuit FRI batch-STARK recursion via pinned Plonky3-recursion.
 in-circuit-recursion = [
     "dep:p3-circuit",
@@ -51,6 +51,7 @@ p3-recursion = { git = "https://github.com/Plonky3/Plonky3-recursion", rev = "3a
 p3-poseidon2-circuit-air = { git = "https://github.com/Plonky3/Plonky3-recursion", rev = "3a69ba61f713c8400b14eb3d8f0e52caa13512c7", features = ["parallel"], optional = true }
 postcard = { version = "1", features = ["alloc"] }
 serde = { version = "1", features = ["derive"] }
+sha3 = { version = "0.12", optional = true }
 
 [[bin]]
 name = "fc-pcd"

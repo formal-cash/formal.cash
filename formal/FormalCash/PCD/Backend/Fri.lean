@@ -59,7 +59,7 @@ structure Binding where
   profile : ProfileId
   verifier : ProfileId
   preprocessing : ProfileId
-  deriving DecidableEq
+  deriving DecidableEq, Repr
 
 def accepts {Proof : Type} (verify : List Nat → Proof → Bool)
     (approved supplied : Binding) (bytes : List UInt8) (proof : Proof) : Bool :=
@@ -97,5 +97,50 @@ theorem fri_accepted_has_provenance {Proof : Type} {verify : List Nat → Proof 
   obtain ⟨bound, _, _⟩ := accepts_binds_statement ok
   subst supplied
   exact accepted_has_provenance localCheck rank claim ⟨proof, rankChecked, ok⟩
+
+/-- The fixture audit carries the compiled topology identity alongside the
+    acceptance binding and the ordered verifier dependencies. -/
+structure ArtifactPin where
+  binding : Binding
+  topology : ProfileId
+  width : Nat
+  rank : Nat
+  children : List ProfileId
+  deriving DecidableEq, Repr
+
+def ArtifactPin.dependencies (registry : List ArtifactPin) (pin : ArtifactPin) : Bool :=
+  pin.children.all fun child =>
+    registry.any fun entry =>
+      decide (entry.binding.verifier = child ∧
+        entry.binding.profile = pin.binding.profile ∧ entry.rank < pin.rank)
+
+def ArtifactPin.check (registry : List ArtifactPin) (expected observed : ArtifactPin) : Bool :=
+  decide (expected = observed ∧ (observed.children.length = 0 ∨ observed.children.length = 2)) &&
+    observed.dependencies registry
+
+theorem checked_artifact_edge_decreases {registry : List ArtifactPin}
+    {expected observed : ArtifactPin} {child : ProfileId}
+    (ok : ArtifactPin.check registry expected observed = true)
+    (edge : child ∈ observed.children) :
+    ∃ entry ∈ registry, entry.binding.verifier = child ∧
+      entry.binding.profile = observed.binding.profile ∧ entry.rank < observed.rank := by
+  simp only [ArtifactPin.check, Bool.and_eq_true, decide_eq_true_eq] at ok
+  have deps : observed.dependencies registry = true := ok.2
+  have found := List.all_eq_true.mp deps child edge
+  obtain ⟨entry, member, matchEntry⟩ := List.any_eq_true.mp found
+  exact ⟨entry, member, of_decide_eq_true matchEntry⟩
+
+/-- Full claims verified under the registered binding retain their exact
+    packed statement. This only projects the acceptance and artifact checks. -/
+theorem checked_artifact_binds_statement {Proof : Type} {verify : List Nat → Proof → Bool}
+    {registry : List ArtifactPin} {expected observed : ArtifactPin}
+    {bytes : List UInt8} {proof : Proof}
+    (registered : ArtifactPin.check registry expected observed = true)
+    (ok : accepts verify expected.binding observed.binding bytes proof = true) :
+    expected = observed ∧ bytes.length = 178 ∧
+      ∃ words, packWords bytes = some words ∧ unpackWords words = bytes ∧
+        words.length = 89 ∧ verify words proof = true := by
+  simp only [ArtifactPin.check, Bool.and_eq_true, decide_eq_true_eq] at registered
+  exact ⟨registered.1.1, (accepts_binds_statement ok).2⟩
 
 end FormalCash.PCD.Fri

@@ -60,7 +60,14 @@ import FormalCash
 #print axioms FormalCash.PCD.Qualification.apply_output_live
 #print axioms FormalCash.PCD.Qualification.accepted_has_provenance
 
+#print axioms FormalCash.PCD.CanonicalReplay.compatible_branches_replay
+#print axioms FormalCash.PCD.CanonicalReplay.compatible_union_comm
+#print axioms FormalCash.PCD.CanonicalReplay.shared_record_counted_once
+#print axioms FormalCash.PCD.CanonicalReplay.qualification_branch_union
+
 -- FRI statement and conditional adapter obligations
 #print axioms FormalCash.PCD.Fri.unpack_pack_words
 #print axioms FormalCash.PCD.Fri.accepts_binds_statement
 #print axioms FormalCash.PCD.Fri.fri_accepted_has_provenance
+#print axioms FormalCash.PCD.Fri.checked_artifact_edge_decreases
+#print axioms FormalCash.PCD.Fri.checked_artifact_binds_statement

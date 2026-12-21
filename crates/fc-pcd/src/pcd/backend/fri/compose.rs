@@ -327,6 +327,10 @@ fn compose<K>(
         )
     };
     let prepared = prepared::prepare_with_policy(builder, &exports, true, policy)?;
+    super::constraint_export::capture_children(
+        &prepared.prover.verifier(),
+        [left.verifier, right.verifier],
+    )?;
     let preparation = start.elapsed();
     let start = Instant::now();
     let (mut public, mut private) = left_child.pack()?;

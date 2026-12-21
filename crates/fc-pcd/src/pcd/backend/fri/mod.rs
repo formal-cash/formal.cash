@@ -9,6 +9,7 @@ pub use monetary::{
 };
 
 mod compose;
+mod constraint_export;
 mod leaf;
 mod path_budget;
 pub use path_budget::ExternalIdPacking;

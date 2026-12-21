@@ -38,7 +38,29 @@
     "merge/fixture/public/fixture.profile": "dfd9fd4d4ffefe4144d06074b7a997befc182253c523f11c4d6a8662a8b93712"
   },
   "open_audit_gates": [
-    "Derive compatible canonical DAG replay from local accepted histories and settlement bindings.",
-    "Export and refine the actual Rust FRI step, settlement and composition constraints, including rank and approved verifier/preprocessing binding."
-  ]
+    "Derive canonical union compatibility from accepted local histories and authenticated settlement, and connect the replay to the full ledger model.",
+    "Prove that the pinned compiled monetary, settlement and recursive constraints imply the Lean local decomposition law, including lookup and non-primitive AIR semantics."
+  ],
+  "artifact_audit": {
+    "profile": "dev_fast",
+    "statement": "full claim",
+    "status": "evidence pinned",
+    "archive": "target/pcd-runs/revision4-qualification/fri-artifact-audit",
+    "worker_sha256": "5a637fd5448c2f493478a014feea52e9a43bd2a6533a16cd8fbd05bd5e40aa31",
+    "cargo_lock_sha256": "2f531567cd9f6aff3b32323d03d23b56da2c684304849b645fca611210505051",
+    "catalog": "fixtures/pcd/v1/qualification-fri-bindings.txt",
+    "compiled_relations": 159,
+    "two_child_verifiers": 80,
+    "output_verifiers": 80,
+    "max_wrapper_rank": 75,
+    "lean_headline_theorems": 56,
+    "sha256": {
+      "catalog.txt": "3227e5588896ed4bbaa519f683597f70a25ef4efb975dddb5c2a1accdfd65efe",
+      "runtime-replay.txt": "6d1b6f780e4fe73d955cff3bb072279d86c6d49187c14035b90b1d029b82b6e5",
+      "lean-workload-replay.txt": "47cc31fda332393619fc83fea8b6d5edc48deeffd8f611df0ff2740571c6bb9a",
+      "lean-artifact-bindings.txt": "3a561965f9640c6c1f76ffa4f9c4b9a1e4d7a2190c51bc4ccdfecd60cd0f90a8",
+      "lean-audit.txt": "8f552188f45b6d21c1ac0abacb08835ce66c4559718003e3478b011dd82db0ea",
+      "lean-certificate.export": "2da45be785b355ffdb984a9364901fc3d82d9d03818bab4a10abf279b0952e62"
+    }
+  }
 }

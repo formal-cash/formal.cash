@@ -55,12 +55,18 @@ const PCD_SHARED_THEOREMS: &[&str] = &[
     "FormalCash.PCD.Qualification.apply_removes_earlier_input",
     "FormalCash.PCD.Qualification.apply_output_live",
     "FormalCash.PCD.Qualification.accepted_has_provenance",
+    "FormalCash.PCD.CanonicalReplay.compatible_branches_replay",
+    "FormalCash.PCD.CanonicalReplay.compatible_union_comm",
+    "FormalCash.PCD.CanonicalReplay.shared_record_counted_once",
+    "FormalCash.PCD.CanonicalReplay.qualification_branch_union",
 ];
 
 const PCD_FRI_THEOREMS: &[&str] = &[
     "FormalCash.PCD.Fri.unpack_pack_words",
     "FormalCash.PCD.Fri.accepts_binds_statement",
     "FormalCash.PCD.Fri.fri_accepted_has_provenance",
+    "FormalCash.PCD.Fri.checked_artifact_edge_decreases",
+    "FormalCash.PCD.Fri.checked_artifact_binds_statement",
 ];
 
 fn permitted_axioms() -> Vec<String> {

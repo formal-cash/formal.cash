@@ -33,3 +33,8 @@ moreLeanArgs = ["-DwarningAsError=true"]
 name = "pcd_qualification_replay"
 root = "Tests.PcdQualificationReplay"
 moreLeanArgs = ["-DwarningAsError=true"]
+
+[[lean_exe]]
+name = "pcd_fri_bindings"
+root = "Tests.PcdFriBindings"
+moreLeanArgs = ["-DwarningAsError=true"]
