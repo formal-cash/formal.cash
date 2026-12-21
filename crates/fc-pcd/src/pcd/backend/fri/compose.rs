@@ -13,7 +13,7 @@ use crate::in_circuit_recursion::{
     FriStarkConfig, FriVal, P2_REC_CFG,
 };
 
-use super::monetary::{MonetaryNote, MonetaryPair, MonetaryStep, CLAIM_WORDS};
+use super::monetary::{ClaimStatement, MonetaryNote, MonetaryPair, MonetaryStep, CLAIM_WORDS};
 use super::{prepared, Certified, Note, Pair, Step, WIDTH};
 
 #[derive(Clone, Copy)]
@@ -105,6 +105,19 @@ pub(super) fn monetary_advance(
         step.input(),
         CLAIM_WORDS,
         Composition::Link(CLAIM_WORDS),
+    )
+}
+
+pub(super) fn monetary_advance_with_statement(
+    parent: Input<'_>,
+    step: &Certified<MonetaryStep>,
+    statement: ClaimStatement,
+) -> Result<Certified<MonetaryNote>, String> {
+    compose(
+        parent,
+        step.input(),
+        statement.width(),
+        Composition::Link(statement.width()),
     )
 }
 
@@ -244,6 +257,9 @@ fn compose<K>(
     runner
         .set_private_inputs(&private)
         .map_err(|e| e.to_string())?;
+    // The runner owns copies of the packed inputs. The loop consumes the two
+    // allocations and transfers only the operation data needed by the runner.
+    drop((public, private));
     for child in [left_child, right_child] {
         let input = child.input;
         let transcript =
@@ -261,12 +277,11 @@ fn compose<K>(
     let traces = runner
         .run()
         .map_err(|e| format!("run linked circuit: {e}"))?;
+    // run() consumes the runner. Proving uses the prepared relation and traces.
+    drop(prepared.circuit);
     let proof = prepared.prover.prove(&traces).map_err(|e| e.to_string())?;
-    Certified::checked(
-        proof,
-        prepared.prover.verifier(),
-        claim,
-        preparation,
-        start.elapsed(),
-    )
+    drop(traces);
+    let verifier = prepared.prover.verifier();
+    drop(prepared.prover);
+    Certified::checked(proof, verifier, claim, preparation, start.elapsed())
 }

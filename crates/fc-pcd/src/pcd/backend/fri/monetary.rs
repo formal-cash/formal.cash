@@ -1,6 +1,6 @@
 //! Circuit-native PCD v1 mint, payment and branch transitions.
 
-use std::time::Instant;
+use std::{fs, path::Path, time::Instant};
 
 use fc_air::pcd_v1::{addition_carries, AMOUNT_BYTES, RADIX};
 use fc_boundary::pcd::NoteClaim;
@@ -12,12 +12,52 @@ use p3_recursion::TrustedPreparedInput;
 use crate::in_circuit_recursion::{FriChallenge, FriVal};
 use crate::pcd::application::{Action, Delivery, Genesis};
 use crate::pcd::fixtures::{self, Event, CHECKPOINT};
-use crate::pcd::settlement::{HASH_EVENT_ID, HASH_MONETARY, HASH_TRANSITION};
+use crate::pcd::settlement::{hash_bytes, HASH_EVENT_ID, HASH_MONETARY, HASH_TRANSITION};
 
 use super::{compose, path_budget::BudgetCircuit, prepared, wire, Certified};
 
 pub(super) const CLAIM_WORDS: usize = NoteClaim::LEN / 2;
 const NOTE_TAG: &[u8; 4] = b"FCM3";
+// Dedicated domain for the experimental claim statement. The canonical claim
+// codec and all monetary and settlement hash domains are unchanged.
+const HASH_PAY_CLAIM: u32 = 13;
+
+#[derive(Clone, Copy)]
+pub(super) enum ClaimStatement {
+    Full,
+    Digest,
+}
+
+impl ClaimStatement {
+    pub(super) fn width(self) -> usize {
+        match self {
+            Self::Full => CLAIM_WORDS,
+            Self::Digest => 8,
+        }
+    }
+
+    fn words(self, claim: &NoteClaim) -> Result<Vec<FriVal>, String> {
+        match self {
+            Self::Full => claim_words(claim),
+            Self::Digest => {
+                let bytes = claim
+                    .encode()
+                    .map_err(|e| format!("encode monetary claim: {e:?}"))?;
+                Ok(hash_bytes(HASH_PAY_CLAIM, &bytes)
+                    .limbs
+                    .map(FriVal::from_u32)
+                    .to_vec())
+            }
+        }
+    }
+
+    fn tag(self) -> &'static [u8; 4] {
+        match self {
+            Self::Full => b"FCF4",
+            Self::Digest => b"FCD1",
+        }
+    }
+}
 
 pub(super) enum MonetaryNote {}
 pub(super) enum MonetaryStep {}
@@ -136,13 +176,26 @@ impl BudgetCircuit {
         Ok(())
     }
 
-    fn export_claim(&mut self, bytes: &[ExprId], expected: &NoteClaim) -> Result<(), String> {
-        let radix = self.constant(RADIX);
-        let words = bytes
-            .chunks_exact(2)
-            .map(|chunk| self.builder.mul_add(chunk[1], radix, chunk[0]));
-        self.exports.extend(words.map(StatementExport::Base));
-        self.statement.extend(claim_words(expected)?);
+    fn export_claim(
+        &mut self,
+        bytes: &[ExprId],
+        expected: &NoteClaim,
+        statement: ClaimStatement,
+    ) -> Result<(), String> {
+        match statement {
+            ClaimStatement::Full => {
+                let radix = self.constant(RADIX);
+                let words = bytes
+                    .chunks_exact(2)
+                    .map(|chunk| self.builder.mul_add(chunk[1], radix, chunk[0]));
+                self.exports.extend(words.map(StatementExport::Base));
+            }
+            ClaimStatement::Digest => {
+                let digest = self.hash_bytes(HASH_PAY_CLAIM, bytes)?;
+                self.exports.extend(digest.map(StatementExport::Extension));
+            }
+        }
+        self.statement.extend(statement.words(expected)?);
         Ok(())
     }
 }
@@ -167,7 +220,13 @@ fn build_relation(
     genesis: &Genesis,
     event: &Event,
     selected: usize,
+    statement: ClaimStatement,
 ) -> Result<BudgetCircuit, String> {
+    if matches!(statement, ClaimStatement::Digest)
+        && !matches!(event.action, Action::Mint | Action::Pay)
+    {
+        return Err("digest statements support only mint and pay".into());
+    }
     let (num_inputs, num_outputs) = event.action.arity();
     if event.parents.len() != num_inputs
         || event.inputs.len() != num_inputs
@@ -355,7 +414,7 @@ fn build_relation(
     let output_prefix = circuit.digest_bytes(paths.current_root)?;
 
     for (targets, parent) in parent_claims.iter().zip(&event.parents) {
-        circuit.export_claim(targets, parent)?;
+        circuit.export_claim(targets, parent, statement)?;
     }
     let mut successor = claim_context;
     successor.extend(circuit.digest_bytes(event_id)?);
@@ -366,31 +425,46 @@ fn build_relation(
     let rank =
         u16::try_from(event.projected.settlement.event.index).map_err(|_| "event rank overflow")?;
     successor.extend(circuit.constants(&rank.to_le_bytes()));
-    circuit.export_claim(&successor, &event.projected.claims[selected])?;
+    circuit.export_claim(&successor, &event.projected.claims[selected], statement)?;
     Ok(circuit)
 }
 
 fn prove<K>(genesis: &Genesis, event: &Event, selected: usize) -> Result<Certified<K>, String> {
+    prove_with_statement(genesis, event, selected, ClaimStatement::Full)
+}
+
+fn prove_with_statement<K>(
+    genesis: &Genesis,
+    event: &Event,
+    selected: usize,
+    encoding: ClaimStatement,
+) -> Result<Certified<K>, String> {
     let start = Instant::now();
-    let circuit = build_relation(genesis, event, selected)?;
-    let prepared = prepared::prepare_exports(circuit.builder, &circuit.exports, true)?;
+    let BudgetCircuit {
+        builder,
+        witness,
+        exports,
+        statement,
+        ..
+    } = build_relation(genesis, event, selected, encoding)?;
+    let prepared = prepared::prepare_exports(builder, &exports, true)?;
+    drop(exports);
     let preparation = start.elapsed();
     let mut runner = prepared.circuit.runner();
     runner
-        .set_private_inputs(&circuit.witness)
+        .set_private_inputs(&witness)
         .map_err(|e| e.to_string())?;
+    drop(witness);
     let start = Instant::now();
     let traces = runner
         .run()
         .map_err(|e| format!("monetary relation: {e}"))?;
+    drop(prepared.circuit);
     let proof = prepared.prover.prove(&traces).map_err(|e| e.to_string())?;
-    Certified::checked(
-        proof,
-        prepared.prover.verifier(),
-        circuit.statement,
-        preparation,
-        start.elapsed(),
-    )
+    drop(traces);
+    let verifier = prepared.prover.verifier();
+    drop(prepared.prover);
+    Certified::checked(proof, verifier, statement, preparation, start.elapsed())
 }
 
 fn import(
@@ -437,11 +511,24 @@ fn open_fixture_proof(
     ),
     String,
 > {
+    open_proof_words(verifier, proof, &claim_words(claim)?)
+}
+
+fn open_proof_words(
+    verifier: &[u8],
+    proof: &[u8],
+    words: &[FriVal],
+) -> Result<
+    (
+        p3_recursion::artifact::TypedArtifactVerifier<crate::in_circuit_recursion::FriStarkConfig>,
+        p3_recursion::artifact::VerifiedArtifactProof<crate::in_circuit_recursion::FriStarkConfig>,
+    ),
+    String,
+> {
     use p3_field::PrimeField32;
     use p3_recursion::artifact::{CanonicalStatement, PortableArtifactImport};
 
     let authority = wire::decode_verifier(verifier)?;
-    let words = claim_words(claim)?;
     let bytes: Vec<_> = words
         .iter()
         .flat_map(|word| word.as_canonical_u32().to_le_bytes())
@@ -517,6 +604,7 @@ pub fn run_monetary_prefix(layers: u32, amount: u64) -> Result<(), String> {
             &step,
         )
         .map_err(|e| format!("compose payment {hop}: {e}"))?;
+        drop((step, verified, authority));
         import(&current, &event.projected.claims[0])?;
         current.report("monetary-continuation", hop);
         println!(
@@ -528,14 +616,139 @@ pub fn run_monetary_prefix(layers: u32, amount: u64) -> Result<(), String> {
     Ok(())
 }
 
+const MAX_FIXTURE_PACKET: usize = 2 * 1024 * 1024;
+
+fn encode_packet(
+    note: &Certified<MonetaryNote>,
+    claim: &NoteClaim,
+    mode: ClaimStatement,
+) -> Result<Vec<u8>, String> {
+    if note.claim != mode.words(claim)? {
+        return Err("verified statement differs from fixture projection".into());
+    }
+    let claim = claim
+        .encode()
+        .map_err(|e| format!("encode packet claim: {e:?}"))?;
+    let header_len = 4 + claim.len();
+    if note.proof_bytes.is_empty() || note.proof_bytes.len() > MAX_FIXTURE_PACKET - header_len {
+        return Err("fixture proof exceeds packet bounds".into());
+    }
+    let mut packet = Vec::with_capacity(header_len + note.proof_bytes.len());
+    packet.extend(mode.tag());
+    packet.extend(claim);
+    packet.extend(&note.proof_bytes);
+    Ok(packet)
+}
+
+fn open_packet(
+    verifier: &[u8],
+    packet: &[u8],
+    expected: &NoteClaim,
+    mode: ClaimStatement,
+) -> Result<
+    (
+        p3_recursion::artifact::TypedArtifactVerifier<crate::in_circuit_recursion::FriStarkConfig>,
+        p3_recursion::artifact::VerifiedArtifactProof<crate::in_circuit_recursion::FriStarkConfig>,
+    ),
+    String,
+> {
+    if packet.len() <= 4 + NoteClaim::LEN
+        || packet.len() > MAX_FIXTURE_PACKET
+        || !packet.starts_with(mode.tag())
+    {
+        return Err("unrecognized fixture continuation envelope".into());
+    }
+    let claim = NoteClaim::decode(&packet[4..4 + NoteClaim::LEN])
+        .map_err(|e| format!("decode packet claim: {e:?}"))?;
+    if claim != *expected {
+        return Err("packet claim differs from fixture projection".into());
+    }
+    open_proof_words(
+        verifier,
+        &packet[4 + NoteClaim::LEN..],
+        &mode.words(&claim)?,
+    )
+}
+
+pub fn run_pay_ab(layers: u32, digest: bool) -> Result<(), String> {
+    let mode = if digest {
+        ClaimStatement::Digest
+    } else {
+        ClaimStatement::Full
+    };
+    let (genesis, fixture) = fixtures::linear(layers, 100).map_err(|e| format!("{e:?}"))?;
+    let mut events = fixture.events.iter();
+    let mint = events.next().ok_or("missing mint")?;
+    let seed = prove_with_statement::<MonetaryNote>(&genesis, mint, 0, mode)?;
+    let mut verifier = seed.verifier_bytes.clone();
+    let mut packet = encode_packet(&seed, &mint.projected.claims[0], mode)?;
+    drop(seed);
+    for (i, event) in events.enumerate() {
+        let hop = i + 1;
+        let start = Instant::now();
+        let (authority, verified) = open_packet(&verifier, &packet, &event.parents[0], mode)?;
+        let input = imported_input(&authority, &verified)?;
+        let step = prove_with_statement::<MonetaryStep>(&genesis, event, 0, mode)?;
+        step.report("pay-ab-step", hop);
+        let note = compose::monetary_advance_with_statement(input, &step, mode)?;
+        drop((step, verified, authority));
+        note.report("pay-ab-continuation", hop);
+        packet = encode_packet(&note, &event.projected.claims[0], mode)?;
+        verifier = note.verifier_bytes;
+        open_packet(&verifier, &packet, &event.projected.claims[0], mode)?;
+        println!(
+            "stage=pay-ab-payment depth={hop} elapsed_us={} packet_bytes={}",
+            start.elapsed().as_micros(),
+            packet.len()
+        );
+    }
+    println!(
+        "verified {layers} PayV1 payments (statement_words={})",
+        mode.width()
+    );
+    Ok(())
+}
+
+fn imported_input<'a>(
+    authority: &'a p3_recursion::artifact::TypedArtifactVerifier<
+        crate::in_circuit_recursion::FriStarkConfig,
+    >,
+    verified: &'a p3_recursion::artifact::VerifiedArtifactProof<
+        crate::in_circuit_recursion::FriStarkConfig,
+    >,
+) -> Result<compose::Input<'a>, String> {
+    let TrustedPreparedInput::BatchStark { proof, statement } = verified.as_input() else {
+        return Err("expected verified FRI monetary batch".into());
+    };
+    Ok(compose::Input {
+        proof,
+        verifier: authority.verifier(),
+        claim: statement,
+    })
+}
+
 /// Run the short monetary fixture with two independently advanced split tips.
 pub fn run_monetary_fork(reverse: bool) -> Result<(), String> {
+    build_monetary_fork(reverse, None)
+}
+
+fn build_monetary_fork(reverse: bool, tips: Option<&Path>) -> Result<(), String> {
     use std::collections::BTreeMap;
 
     let genesis = fixtures::fork_genesis();
     let fixture = fixtures::build(reverse).map_err(|e| format!("{e:?}"))?;
     let mut live: BTreeMap<_, Certified<MonetaryNote>> = BTreeMap::new();
     for (index, event) in fixture.events.iter().enumerate() {
+        if let (Action::Merge, Some(dir)) = (event.action, tips) {
+            for (position, claim) in event.parents.iter().enumerate() {
+                let tip = live
+                    .get(&claim.output)
+                    .ok_or("missing monetary branch tip")?;
+                write_fixture_note(dir, &format!("tip-{position}"), tip, claim)?;
+            }
+            println!("serialized both monetary tips (reverse={reverse})");
+            return Ok(());
+        }
         let parents = event
             .parents
             .iter()
@@ -592,9 +805,152 @@ pub fn run_monetary_fork(reverse: bool) -> Result<(), String> {
     Ok(())
 }
 
+pub fn prepare_cold_merge(reverse: bool, dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    build_monetary_fork(reverse, Some(dir))
+}
+
+fn write_fixture_note(
+    dir: &Path,
+    name: &str,
+    note: &Certified<MonetaryNote>,
+    claim: &NoteClaim,
+) -> Result<(), String> {
+    fs::write(
+        dir.join(format!("{name}.note")),
+        encode_packet(note, claim, ClaimStatement::Full)?,
+    )
+    .map_err(|e| e.to_string())?;
+    fs::write(dir.join(format!("{name}.verifier")), &note.verifier_bytes).map_err(|e| e.to_string())
+}
+
+fn read_fixture_note(
+    dir: &Path,
+    name: &str,
+    claim: &NoteClaim,
+) -> Result<
+    (
+        p3_recursion::artifact::TypedArtifactVerifier<crate::in_circuit_recursion::FriStarkConfig>,
+        p3_recursion::artifact::VerifiedArtifactProof<crate::in_circuit_recursion::FriStarkConfig>,
+    ),
+    String,
+> {
+    use std::io::Read;
+    let read = |suffix: &str| -> Result<Vec<u8>, String> {
+        let mut bytes = Vec::new();
+        fs::File::open(dir.join(format!("{name}.{suffix}")))
+            .map_err(|e| e.to_string())?
+            .take((MAX_FIXTURE_PACKET + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        if bytes.len() > MAX_FIXTURE_PACKET {
+            return Err("fixture file exceeds limit".into());
+        }
+        Ok(bytes)
+    };
+    open_packet(
+        &read("verifier")?,
+        &read("note")?,
+        claim,
+        ClaimStatement::Full,
+    )
+}
+
+pub fn run_cold_merge(reverse: bool, tips: &Path, merged: &Path) -> Result<(), String> {
+    let start = Instant::now();
+    let genesis = fixtures::fork_genesis();
+    let fixture = fixtures::build(reverse).map_err(|e| format!("{e:?}"))?;
+    let event = fixture.event("merge");
+    let pair = super::measure_rss("cold-pair", || {
+        let (left_authority, left) = read_fixture_note(tips, "tip-0", &event.parents[0])?;
+        let (right_authority, right) = read_fixture_note(tips, "tip-1", &event.parents[1])?;
+        compose::monetary_pair(
+            imported_input(&left_authority, &left)?,
+            imported_input(&right_authority, &right)?,
+        )
+    })?;
+    pair.report("cold-pair", 0);
+    let step = super::measure_rss("cold-merge-step", || {
+        prove::<MonetaryStep>(&genesis, event, 0)
+    })?;
+    step.report("cold-merge-step", 0);
+    let note = super::measure_rss("cold-merge-link", || compose::monetary_merge(&pair, &step))?;
+    drop((pair, step));
+    note.report("cold-merge-link", 0);
+    fs::create_dir_all(merged).map_err(|e| e.to_string())?;
+    write_fixture_note(merged, "merged", &note, &event.projected.claims[0])?;
+    println!(
+        "stage=cold-merge-total elapsed_us={}",
+        start.elapsed().as_micros()
+    );
+    Ok(())
+}
+
+pub fn run_cold_monetary_respend(reverse: bool, merged: &Path) -> Result<(), String> {
+    let start = Instant::now();
+    let genesis = fixtures::fork_genesis();
+    let fixture = fixtures::build(reverse).map_err(|e| format!("{e:?}"))?;
+    let event = fixture.event("respend");
+    let (authority, verified) = read_fixture_note(merged, "merged", &event.parents[0])?;
+    let step = prove::<MonetaryStep>(&genesis, event, 0)?;
+    step.report("cold-respend-step", 0);
+    let note = compose::monetary_advance(imported_input(&authority, &verified)?, &step)?;
+    drop((step, verified, authority));
+    let expected = &event.projected.claims[0];
+    let packet = encode_packet(&note, expected, ClaimStatement::Full)?;
+    open_packet(
+        &note.verifier_bytes,
+        &packet,
+        expected,
+        ClaimStatement::Full,
+    )?;
+    note.report("cold-respend-link", 0);
+    println!(
+        "stage=cold-respend-total elapsed_us={}",
+        start.elapsed().as_micros()
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn digest_statement_binds_the_canonical_packet_and_parent() {
+        let (genesis, fixture) = fixtures::linear(2, 100).unwrap();
+        let mode = ClaimStatement::Digest;
+        let mint = &fixture.events[0];
+        let seed = prove_with_statement::<MonetaryNote>(&genesis, mint, 0, mode).unwrap();
+        let expected = mint.projected.claims[0];
+        let packet = encode_packet(&seed, &expected, mode).unwrap();
+        let (authority, proof) =
+            open_packet(&seed.verifier_bytes, &packet, &expected, mode).unwrap();
+        assert_eq!(seed.claim.len(), 8);
+        assert!(open_packet(
+            &seed.verifier_bytes,
+            &packet,
+            &expected,
+            ClaimStatement::Full
+        )
+        .is_err());
+        // Even if the expected claim changes with the packet header, the
+        // artifact must verify against the digest of the newly claimed bytes.
+        let mut changed = expected;
+        changed.commitment[0] ^= 1;
+        let mut changed_packet = packet;
+        changed_packet[4..4 + NoteClaim::LEN].copy_from_slice(&changed.encode().unwrap());
+        assert!(open_packet(&seed.verifier_bytes, &changed_packet, &changed, mode).is_err());
+
+        let second =
+            prove_with_statement::<MonetaryStep>(&genesis, &fixture.events[2], 0, mode).unwrap();
+        let wrong = compose::monetary_advance_with_statement(
+            imported_input(&authority, &proof).unwrap(),
+            &second,
+            mode,
+        );
+        assert!(matches!(wrong, Err(error) if error.starts_with("run linked circuit:")));
+    }
 
     #[test]
     fn monetary_circuit_rejects_changed_amount() {
@@ -609,7 +965,8 @@ mod tests {
     #[test]
     fn monetary_circuit_rejects_a_changed_history_sibling() {
         let (genesis, fixture) = fixtures::linear(1, 100).unwrap();
-        let mut circuit = build_relation(&genesis, &fixture.events[1], 0).unwrap();
+        let mut circuit =
+            build_relation(&genesis, &fixture.events[1], 0, ClaimStatement::Full).unwrap();
         // The first history opening allocates the record bytes, its index, then
         // the sibling digests. Modify the witness after native fixture validation.
         let first_sibling = fc_boundary::pcd::BlockEntryV1::LEN + 1;
