@@ -81,4 +81,57 @@ theorem trace_lookup_exact_of_cleared_identity {α F : Type} [BEq α] [LawfulBEq
   · rw [expanded_lookup_length]
     exact Nat.le_max_right _ _
 
+open FriLinks (WitnessTuple)
+
+def producers (terms : List (Term WitnessTuple)) : List (Term WitnessTuple) :=
+  terms.filter fun term => !term.negative && term.magnitude > 0
+
+private theorem sending_term {terms : List (Term WitnessTuple)} {tuple : WitnessTuple}
+    (sent : tuple ∈ expand false terms) : ∃ term ∈ producers terms, term.label = tuple := by
+  obtain ⟨term, present, copies⟩ := List.mem_flatMap.mp sent
+  by_cases sign : term.negative = false
+  · simp only [sign, ↓reduceIte] at copies
+    obtain ⟨positive, same⟩ := List.mem_replicate.mp copies
+    have active : 0 < term.magnitude := Nat.pos_of_ne_zero positive
+    exact ⟨term, List.mem_filter.mpr ⟨present, by simp [sign, active]⟩, same.symm⟩
+  · simp [sign] at copies
+
+private theorem same_address_same_producer {terms : List (Term WitnessTuple)}
+    (unique : (terms.map fun term => term.label.1).Nodup) {a b : Term WitnessTuple}
+    (ha : a ∈ terms) (hb : b ∈ terms) (id : a.label.1 = b.label.1) : a = b := by
+  induction terms generalizing a b with
+  | nil => simp at ha
+  | cons term rest ih =>
+    obtain ⟨fresh, tail⟩ := List.nodup_cons.mp unique
+    rcases List.mem_cons.mp ha with atHead | ha
+    · rcases List.mem_cons.mp hb with atHead' | hb
+      · exact atHead.trans atHead'.symm
+      · have same : b.label.1 = term.label.1 := id.symm.trans (congrArg (fun t => t.label.1) atHead)
+        exact False.elim (fresh (List.mem_map.mpr ⟨b, hb, same⟩))
+    · rcases List.mem_cons.mp hb with atHead | hb
+      · have same : a.label.1 = term.label.1 := by rw [← atHead, id]
+        exact False.elim (fresh (List.mem_map.mpr ⟨a, ha, same⟩))
+      · exact ih tail ha hb id
+
+/-- Replication of an active writer's lookup term preserves its value.
+    Uniqueness is checked before expanding its integer multiplicity. -/
+theorem expanded_writers_agree {terms : List (Term WitnessTuple)}
+    (unique : ((producers terms).map fun term => term.label.1).Nodup) :
+    FriLookup.ProducersAgree (expand false terms) := by
+  intro wire a b ha hb
+  obtain ⟨left, leftMember, leftValue⟩ := sending_term ha
+  obtain ⟨right, rightMember, rightValue⟩ := sending_term hb
+  have address : left.label.1 = right.label.1 := by rw [leftValue, rightValue]
+  have same := same_address_same_producer unique leftMember rightMember address
+  have tuples := leftValue.symm.trans ((congrArg Term.label same).trans rightValue)
+  exact (Prod.mk.inj tuples).2
+
+theorem exact_trace_bus_recovers_witness {terms : List (Term WitnessTuple)}
+    (unique : ((producers terms).map fun term => term.label.1).Nodup)
+    (balance : (expand false terms).Perm (expand true terms)) :
+    ∃ value : Nat → Option (List Nat), ∀ wire coefficients,
+      ((wire, coefficients) ∈ expand false terms ∨ (wire, coefficients) ∈ expand true terms) →
+      value wire = some coefficients :=
+  FriLookup.exact_bus_recovers_witness (expanded_writers_agree unique) balance
+
 end FormalCash.PCD.FriLookupBounds

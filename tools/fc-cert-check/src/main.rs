@@ -150,6 +150,22 @@ const PCD_FRI_THEOREMS: &[&str] = &[
     "FormalCash.PCD.FriSettlementWitness.carrier_slots_shape",
     "FormalCash.PCD.FriSettlementWitness.ledger_projection_from_checked_rows",
     "FormalCash.PCD.FriSettlementWitness.monetary_settlement_from_checked_rows",
+    "FormalCash.PCD.FriQuotient.quotient_chunk_factor",
+    "FormalCash.PCD.FriQuotient.quotient_weight_matches_native",
+    "FormalCash.PCD.FriQuotient.divisible_coefficients_vanish",
+    "FormalCash.PCD.FriQuotient.compiled_trace_rows_from_quotient_identity",
+    "FormalCash.PCD.FriAuthorization.asset_leaf_uses_typed_encoding",
+    "FormalCash.PCD.FriAuthorization.asset_anchor_uses_typed_encoding",
+    "FormalCash.PCD.FriAuthorization.projected_fact_binds_unique_output",
+    "FormalCash.PCD.FriAuthorization.indexed_fact_binds_confirmed_opret",
+    "FormalCash.PCD.FriAuthorization.checked_asset_map_authorizes",
+    "FormalCash.PCD.FriAuthorization.monetary_settlement_from_authorized_map",
+    "FormalCash.PCD.FriLogUpRows.checked_fraction_evaluates",
+    "FormalCash.PCD.FriLogUpRows.checked_row_evaluates",
+    "FormalCash.PCD.FriLogUpRows.checked_table_terminals_give_rational_sum",
+    "FormalCash.PCD.FriLogUpRows.clearing_matches_lookup_numerator",
+    "FormalCash.PCD.FriLookupBounds.expanded_writers_agree",
+    "FormalCash.PCD.FriLookupBounds.exact_trace_bus_recovers_witness",
 ];
 
 fn permitted_axioms() -> Vec<String> {
