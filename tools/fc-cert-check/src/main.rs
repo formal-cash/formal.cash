@@ -64,6 +64,10 @@ const PCD_SHARED_THEOREMS: &[&str] = &[
     "FormalCash.PCD.AuthenticatedReplay.settled_shared_input_agrees",
     "FormalCash.PCD.AuthenticatedReplay.fce1_agreement",
     "FormalCash.PCD.AuthenticatedReplay.compatible_of_agreement",
+    "FormalCash.PCD.NativeSettlement.observed_member",
+    "FormalCash.PCD.NativeSettlement.same_effect",
+    "FormalCash.PCD.NativeSettlement.unique_mint",
+    "FormalCash.PCD.NativeSettlement.native_agreement",
     "FormalCash.PCD.AuthenticatedReplay.authenticated_histories_compatible",
     "FormalCash.PCD.AuthenticatedReplay.authenticated_histories_replay",
 ];

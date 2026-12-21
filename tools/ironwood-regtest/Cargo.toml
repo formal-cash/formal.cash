@@ -1,0 +1,18 @@
+[package]
+name = "fc-ironwood-regtest"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+fc-boundary = { path = "../../crates/fc-boundary" }
+hex = "0.4"
+incrementalmerkletree = "0.9"
+orchard = "=0.16.0"
+rand = "0.10"
+zcash_address = "=0.14.0-pre.1"
+zcash_primitives = "=0.31.0-pre.1"
+zcash_protocol = "=0.11.0-pre.0"
+zcash_transparent = "=0.11.0-pre.1"
+
+[workspace]

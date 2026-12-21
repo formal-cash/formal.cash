@@ -7,6 +7,7 @@ import FormalCash.PCD.Header
 import FormalCash.PCD.Qualification
 import FormalCash.PCD.CanonicalReplay
 import FormalCash.PCD.AuthenticatedReplay
+import FormalCash.PCD.NativeSettlement
 import FormalCash.PCD.Backend.Fri
 import FormalCash.PCD.Backend.FriRecursive
 import FormalCash.PCD.Backend.FriMmcs

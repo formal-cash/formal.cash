@@ -1,0 +1,365 @@
+// Zebra Regtest only. Public fixture keys. Never use on a public chain.
+use orchard::{
+    builder::{Builder, BundleType},
+    bundle::BundleVersion,
+    circuit::ProvingKey,
+    keys::{FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey},
+    note::{NoteVersion, RandomSeed, Rho},
+    tree::{MerkleHashOrchard, MerklePath},
+    value::NoteValue,
+    Note,
+};
+use rand::{rand_core::UnwrapErr, rngs::SysRng};
+use zcash_address::unified::{self, Encoding, Receiver, Uitem};
+use zcash_primitives::transaction::{
+    sighash::{signature_hash, SignableInput},
+    txid::TxIdDigester,
+    Authorized, TransactionData, Unauthorized,
+};
+use zcash_protocol::{address::Revision, consensus::NetworkType};
+use zcash_protocol::{consensus::BranchId, value::ZatBalance};
+use zcash_transparent::builder::TransparentBuilder;
+fn address() {
+    let fvk = FullViewingKey::from(&SpendingKey::from_bytes([33; 32]).unwrap());
+    let r = fvk.address_at(0u32, Scope::External).to_raw_address_bytes();
+    println!(
+        "{}",
+        unified::Address::try_from_items(Revision::R0, vec![Uitem::Data(Receiver::Orchard(r))])
+            .unwrap()
+            .encode(&NetworkType::Regtest)
+    );
+}
+
+use incrementalmerkletree::Hashable;
+use zcash_primitives::transaction::Transaction;
+
+fn funding(payer: &FullViewingKey) -> Vec<(Note, MerklePath)> {
+    // These are the first three Ironwood coinbases on the fresh regtest chain.
+    let mut leaves = Vec::new();
+    let mut notes = Vec::new();
+    for h in 9..=11 {
+        let raw = hex::decode(std::fs::read_to_string(format!("{h}.hex")).unwrap().trim()).unwrap();
+        let tx = Transaction::read(&raw[..], BranchId::Nu7).unwrap();
+        let bundle = tx.ironwood_bundle().unwrap();
+        for (idx, action) in bundle.actions().iter().enumerate() {
+            if let Some((note, _, _)) =
+                bundle.decrypt_output_with_key(idx, &payer.to_ivk(Scope::External))
+            {
+                if note.value().inner() > 0 {
+                    notes.push((leaves.len(), note));
+                }
+            }
+            leaves.push(MerkleHashOrchard::from_cmx(action.cmx()));
+        }
+    }
+    assert_eq!(notes.len(), 3);
+    notes
+        .into_iter()
+        .map(|(pos, note)| {
+            let mut layer = leaves.clone();
+            let mut i = pos;
+            let path = std::array::from_fn(|level| {
+                let l = (level as u8).into();
+                if layer.len() % 2 != 0 {
+                    layer.push(MerkleHashOrchard::empty_root(l));
+                }
+                let sibling = layer[i ^ 1];
+                layer = layer
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|pair| MerkleHashOrchard::combine(l, &pair[0], &pair[1]))
+                    .collect();
+                i >>= 1;
+                sibling
+            });
+            (note, MerklePath::from_parts(pos as u32, path))
+        })
+        .collect()
+}
+
+fn main() {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("address") => return address(),
+        Some("verify") if args.len() == 9 => return verify_mined(&args[1..]),
+        Some("build") if args.len() == 2 => (),
+        _ => panic!("run with address, build or verify via the regtest driver"),
+    }
+    let marginal: u64 = args[1].parse().unwrap();
+    assert!(matches!(marginal, 1000 | 5000));
+    let mut rng = UnwrapErr(SysRng);
+    let payer = SpendingKey::from_bytes([33; 32]).unwrap();
+    let payfvk = FullViewingKey::from(&payer);
+    let pk = ProvingKey::build(BundleVersion::ironwood_v3().circuit_version());
+    let v = BundleVersion::ironwood_v3();
+    let nv = NoteVersion::V3;
+    let reader = fc_ironwood_regtest::test_reader();
+    let recipient = reader.address_at(0u32, Scope::External);
+    for (i, (fee_note, path)) in funding(&payfvk).into_iter().enumerate() {
+        // The third transaction reuses ONLY the first seal, with independent funding.
+        let label = ["opret", "memo", "duplicate"][i];
+        let memo_only = i == 1;
+        let fee = marginal * if memo_only { 2 } else { 4 };
+        let change = fee_note.value().inner() - fee;
+        let sk = SpendingKey::from_bytes([if memo_only { 18 } else { 17 }; 32]).unwrap();
+        let fvk = FullViewingKey::from(&sk);
+        let addr = fvk.address_at(0u32, Scope::External);
+        let rho = Rho::from_bytes(&[1; 32]).unwrap();
+        let seed = RandomSeed::from_bytes([2; 32], &rho).unwrap();
+        let anchor = path.root(fee_note.commitment().into());
+        let mut b = Builder::new(BundleType::DEFAULT, v, v.default_flags(), anchor).unwrap();
+        let make = |amt| Note::from_parts(addr, NoteValue::from_raw(amt), rho, seed, nv).unwrap();
+        assert!(b.add_spend(fvk.clone(), make(1), path.clone()).is_err());
+        let note = make(0);
+        let nf = note.nullifier(&fvk);
+        b.add_spend(fvk.clone(), note, path.clone()).unwrap();
+        b.add_spend(payfvk.clone(), fee_note, path.clone()).unwrap();
+        b.add_output(
+            None,
+            payfvk.address_at(1u32, Scope::Internal),
+            NoteValue::from_raw(change),
+            [0u8; 512],
+        )
+        .unwrap();
+        let mut memo = [0u8; 512];
+        memo[..5].copy_from_slice(b"\xffFCM1");
+        memo[5..37].fill(42);
+        if memo_only {
+            b.add_output(None, recipient, NoteValue::from_raw(0), memo)
+                .unwrap();
+        }
+        let (u, _) = b.build::<ZatBalance>(&mut rng).unwrap().unwrap();
+        let transparent = |byte| {
+            let mut t = TransparentBuilder::empty();
+            t.add_null_data_output(&[byte; 32]).unwrap();
+            t.build().unwrap()
+        };
+
+        let hash = |byte| {
+            let tx = TransactionData::<Unauthorized>::from_parts_v6(
+                BranchId::Nu7,
+                0,
+                140u32.into(),
+                (byte != 0).then(|| transparent(byte)),
+                None,
+                None,
+                Some(u.clone()),
+            );
+            *signature_hash(&tx, &SignableInput::Shielded, &tx.digest(TxIdDigester)).as_ref()
+        };
+        let msg = hash(if memo_only { 0 } else { 42 });
+        let other = hash(43);
+        assert_ne!(msg, other);
+        let signed = u
+            .create_proof(&pk, &mut rng)
+            .unwrap()
+            .apply_signatures(
+                rng,
+                msg,
+                &[
+                    SpendAuthorizingKey::from(&sk),
+                    SpendAuthorizingKey::from(&payer),
+                ],
+            )
+            .unwrap();
+        signed.verify_proof(&pk.verifying_key()).unwrap();
+        assert_eq!(
+            signed
+                .actions()
+                .iter()
+                .filter(|a| a.nullifier() == &nf)
+                .count(),
+            1
+        );
+        for a in signed.actions() {
+            a.rk().verify(&msg, a.authorization()).unwrap();
+        }
+        signed
+            .binding_validating_key()
+            .verify(&msg, signed.authorization().binding_signature())
+            .unwrap();
+        let a = signed
+            .actions()
+            .iter()
+            .find(|a| a.nullifier() == &nf)
+            .unwrap();
+        assert!(a.rk().verify(&other, a.authorization()).is_err());
+        let t = zcash_transparent::bundle::Bundle {
+            vin: vec![],
+            vout: transparent(42).vout,
+            authorization: zcash_transparent::bundle::Authorized,
+        };
+        let tx = TransactionData::<Authorized>::from_parts_v6(
+            BranchId::Nu7,
+            0,
+            140u32.into(),
+            (!memo_only).then_some(t),
+            None,
+            None,
+            Some(signed.clone()),
+        )
+        .freeze()
+        .unwrap();
+        let mut bytes = vec![];
+        tx.write(&mut bytes).unwrap();
+        assert_eq!(tx.txid().as_ref(), &msg);
+        assert_eq!(signed.actions().len(), 2);
+        let change_notes = signed.decrypt_outputs_with_keys(&[payfvk.to_ivk(Scope::Internal)]);
+        assert_eq!(change_notes.len(), 1);
+        assert_eq!(change_notes[0].2.value().inner(), change);
+        let records = signed.decrypt_outputs_with_keys(&[reader.to_ivk(Scope::External)]);
+        assert_eq!(records.len(), usize::from(memo_only));
+        if memo_only {
+            assert_eq!(records[0].3, recipient);
+            assert_eq!(records[0].2.value(), NoteValue::from_raw(0));
+            assert_eq!(records[0].4, memo);
+            assert_ne!(&records[0].4[5..37], &[43; 32]);
+        }
+
+        std::fs::write(format!("{label}.hex"), hex::encode(&bytes)).unwrap();
+        println!(
+            "{label} {} {} {} {} {}",
+            tx.txid(),
+            hex::encode(nf.to_bytes()),
+            bytes.len(),
+            fee,
+            hex::encode(fee_note.nullifier(&payfvk).to_bytes())
+        );
+    }
+}
+
+/// Read the independent block locator, txid, raw transaction and preselected seal
+/// supplied by the regtest driver. Never use the receipt to select a chain.
+fn verify_mined(args: &[String]) {
+    use fc_boundary::{
+        pcd::{Context, Network},
+        settlement::{IronwoodEffect, IronwoodNullifier, SettlementDomain, SettlementMode},
+    };
+    use fc_ironwood_regtest::{verify, Canonical, Error, Position, Receipt, Source};
+    let word = |s: &str| -> [u8; 32] { hex::decode(s).unwrap().try_into().unwrap() };
+    let mode = match args[0].as_str() {
+        "opret" => SettlementMode::IronwoodOpret,
+        "memo" => SettlementMode::IronwoodMemo,
+        _ => panic!("expected opret or memo"),
+    };
+    let raw = hex::decode(std::io::read_to_string(std::io::stdin()).unwrap().trim()).unwrap();
+    let mut cursor = &raw[..];
+    let tx = Transaction::read(&mut cursor, BranchId::Nu7).unwrap();
+    assert!(cursor.is_empty());
+    assert_eq!(tx.txid().to_string(), args[4]);
+    let position = Position {
+        height: args[1].parse().unwrap(),
+        block: word(&args[2]),
+        index: args[3].parse().unwrap(),
+        txid: *tx.txid().as_ref(),
+    };
+    let token = IronwoodNullifier(word(&args[5]));
+    let fee_nf = word(&args[6]);
+    let bundle = tx.ironwood_bundle().unwrap();
+    let fee = i64::from(*bundle.value_balance());
+    assert_eq!(fee, args[7].parse::<i64>().unwrap());
+    assert_eq!(bundle.actions().len(), 2);
+    assert_ne!(token.0, fee_nf);
+    assert!(bundle
+        .actions()
+        .iter()
+        .any(|a| a.nullifier().to_bytes() == fee_nf));
+    let action = bundle
+        .actions()
+        .iter()
+        .position(|a| a.nullifier().to_bytes() == token.0)
+        .unwrap();
+    let domain = SettlementDomain {
+        context: Context {
+            network: Network::Fixture,
+            genesis: [1; 32],
+            asset: [2; 32],
+        },
+        mode,
+        ruleset: 2,
+        checkpoint_height: 0,
+        checkpoint_block: word("029f11d80ef9765602235e1bc9727e3eb6ba20839319f761fee920d63401e327"),
+    };
+    let chain = Canonical {
+        domain,
+        position,
+        transaction: &tx,
+        tip: position.height,
+    };
+    let claim = IronwoodEffect {
+        domain,
+        transition: [42; 32],
+        tokens: &[token],
+    };
+    let source = Source::Mint { authority: token };
+    let receipt = Receipt {
+        position,
+        action: action.try_into().unwrap(),
+        parent: None,
+    };
+    let start = std::time::Instant::now();
+    verify(&chain, claim, source, receipt).unwrap();
+    let nanos = start.elapsed().as_nanos();
+    assert_eq!(
+        verify(
+            &chain,
+            claim,
+            source,
+            Receipt {
+                action: 1 - receipt.action,
+                ..receipt
+            }
+        ),
+        Err(Error::Token)
+    );
+    assert_eq!(
+        verify(
+            &chain,
+            IronwoodEffect {
+                transition: [43; 32],
+                ..claim
+            },
+            source,
+            receipt
+        ),
+        Err(Error::Commitment)
+    );
+    let mut stale = receipt;
+    stale.position.block[0] ^= 1;
+    assert_eq!(verify(&chain, claim, source, stale), Err(Error::Position));
+    let mut wrong = claim;
+    wrong.domain.mode = SettlementMode::Fce1;
+    assert_eq!(verify(&chain, wrong, source, receipt), Err(Error::Domain));
+    let missing = IronwoodNullifier([0; 32]);
+    assert_eq!(
+        verify(
+            &chain,
+            IronwoodEffect {
+                tokens: &[missing],
+                ..claim
+            },
+            Source::Mint { authority: missing },
+            receipt
+        ),
+        Err(Error::Token)
+    );
+    let parent = Position {
+        height: position.height - 1,
+        ..position
+    };
+    let pay = Source::Pay { parent, token };
+    assert_eq!(
+        verify(
+            &chain,
+            claim,
+            pay,
+            Receipt {
+                parent: Some(position),
+                ..receipt
+            }
+        ),
+        Err(Error::Source)
+    );
+    println!("{mode:?}: height={} index={} seal_action={action} bytes={} fee={fee} projection_ns={nanos}",position.height,position.index,raw.len());
+}

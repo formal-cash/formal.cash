@@ -69,6 +69,10 @@ import FormalCash
 #print axioms FormalCash.PCD.AuthenticatedReplay.settled_shared_input_agrees
 #print axioms FormalCash.PCD.AuthenticatedReplay.fce1_agreement
 #print axioms FormalCash.PCD.AuthenticatedReplay.compatible_of_agreement
+#print axioms FormalCash.PCD.NativeSettlement.observed_member
+#print axioms FormalCash.PCD.NativeSettlement.same_effect
+#print axioms FormalCash.PCD.NativeSettlement.unique_mint
+#print axioms FormalCash.PCD.NativeSettlement.native_agreement
 #print axioms FormalCash.PCD.AuthenticatedReplay.authenticated_histories_compatible
 #print axioms FormalCash.PCD.AuthenticatedReplay.authenticated_histories_replay
 
