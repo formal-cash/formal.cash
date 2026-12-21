@@ -1,3 +1,4 @@
+import FormalCash.PCD.ClaimV2
 import FormalCash.PCD.Header
 import FormalCash.PCD.Settlement
 
@@ -165,9 +166,81 @@ def run (path : System.FilePath) : IO Unit := do
     throw (IO.userError "canonical envelope differs")
   IO.println s!"{path}: matched {projected.length} block prefixes, facts, claims and envelope bytes"
 
+def runV2 (path : System.FilePath) : IO Unit := do
+  let hash (n : UInt8) : Hash32 := ⟨List.replicate 32 n⟩
+  let note : NoteClaim := ⟨⟨3, hash 1, hash 2⟩, hash 3, 1, hash 4,
+    #[1,2,3,4,5,6,7,8], 0x11223344, 0x55667788, 0⟩
+  let policy := digestBytes (hashBytes 32 [0])
+  unless policy = ClaimV2.unconditional do
+    throw (IO.userError "FCQ2 unconditional policy digest mismatch")
+  let bytes := ClaimV2.encode ⟨note, ⟨policy⟩⟩
+  let expected ← IO.FS.readBinFile path
+  unless bytes = expected.data.toList do
+    throw (IO.userError "canonical FCQ2 bytes differ")
+  IO.println "FCQ2 matched all 210 bytes including the unconditional policy"
+
+/-- Independent native application replay for the public dev_fast fixture. -/
+def runNative (fixture run : System.FilePath) : IO Unit := do
+  let lines (p : System.FilePath) := do
+    return ((← IO.FS.readFile p).splitOn "\n").filter (!·.isEmpty)
+  let some [authority, a, b, c] := (← lines (fixture / "regtest-seals.txt")).mapM parseHash
+    | throw (IO.userError "expected four fixture seals")
+  let some chain := parseHash "029f11d80ef9765602235e1bc9727e3eb6ba20839319f761fee920d63401e327"
+    | throw (IO.userError "invalid genesis")
+  let asset := List.replicate 32 (2 : UInt8)
+  let cap := u32LeBytes 100 ++ u32LeBytes 0
+  let scope := "FCG2".toUTF8.data.toList ++ [2,0,3,1,2] ++ chain.toBytes ++ asset ++
+    u32LeBytes 0 ++ chain.toBytes ++ authority.toBytes ++ cap
+  let h := fun tag bytes => digestBytes (hashBytes tag bytes)
+  let policy := h 32 [0]
+  let note (i : UInt8) (token : Hash32) :=
+    let owner := h 34 (scope ++ token.toBytes ++ List.replicate 32 (i + 10))
+    "FCN2".toUTF8.data.toList ++ [2] ++ cap ++ List.replicate 32 i ++ owner ++ policy
+  let genesis := h 33 (scope ++ note 1 a)
+  let ctx := [3] ++ genesis ++ asset
+  let positions ← lines (fixture / "inclusions.txt")
+  unless positions.length == 3 do throw (IO.userError "expected three positions")
+  let mut parent : Option ClaimV2.Claim := none
+  let mut clock : UInt32 := 112
+  let mut commits := []
+  for line in positions, token in [authority,a,b], next in [a,b,c], i in [:3] do
+    let [ht, bid, pos, tid, idx] := line.splitOn " " | throw (IO.userError "invalid position")
+    let some (height, block, position, txid, action) := (do
+      return (← parseU32 ht, ← parseHash bid, ← parseU32 pos, ← parseHash tid, ← parseU32 idx) : Option _)
+      | throw (IO.userError "invalid native inclusion")
+    unless clock < height do throw (IO.userError "non-increasing fixture heights")
+    let n : UInt8 := if parent.isSome then 1 else 0
+    let prior := fun f => (parent.map f).getD []
+    let output := h 35 (ctx ++ note (UInt8.ofNat (i+1)) next)
+    let body := h 36 ("FCT2".toUTF8.data.toList ++ ctx ++ [n+1] ++ u32LeBytes clock ++ [n,1] ++
+      prior (fun q => h 39 (ClaimV2.encode q)) ++ token.toBytes ++ output ++
+      prior (fun q => q.policy.toBytes) ++ policy ++ List.replicate 8 0)
+    commits := commits ++ ["commit " ++ bytesToHex genesis ++ " " ++ bytesToHex token.toBytes ++
+      " " ++ bytesToHex body]
+    let event := h 37 ("FCE2".toUTF8.data.toList ++ ctx ++ block.toBytes ++ u32LeBytes height ++
+      u32LeBytes position ++ txid.toBytes ++ [1] ++ u32LeBytes action ++ token.toBytes ++ [n] ++
+      prior (fun q => q.fields.eventId.toBytes ++ [q.fields.outputIndex]) ++ body)
+    let lineage := hashBytes 38 (ctx ++ [n] ++ prior (fun q => digestBytes q.fields.prefixRoot) ++ event)
+    let q : ClaimV2.Claim := ⟨⟨⟨3,⟨genesis⟩,⟨asset⟩⟩,⟨event⟩,0,⟨output⟩,lineage,height,position,0⟩,⟨policy⟩⟩
+    let bytes := ClaimV2.encode q
+    let some words := Fri.packWords bytes | throw (IO.userError "odd statement")
+    let packet ← IO.FS.readBinFile (run / s!"packet-{i}.bin")
+    unless bytes == (← IO.FS.readBinFile (run / s!"claim-{i}.bin")).data.toList &&
+        words.length == 105 && (packet.extract 0 424).data.toList ==
+          "FCI2".toUTF8.data.toList ++ words.flatMap (fun w => u32LeBytes (UInt32.ofNat w)) do
+      throw (IO.userError s!"native statement differs at {i}")
+    parent := some q
+    clock := height
+  unless commits == (← lines (run / "commits.txt")) do throw (IO.userError "native transition mismatch")
+  IO.println "Lean matched three native transitions, lineages and packed FCQ2 statements"
+
 end FormalCash.PCD.Vectors
 
 def main (args : List String) : IO Unit := do
+  if let ["--native", fixture, run] := args then
+    return ← FormalCash.PCD.Vectors.runNative fixture run
+  if let ["--v2", path] := args then
+    return ← FormalCash.PCD.Vectors.runV2 path
   if args.isEmpty then throw (IO.userError "expected fixture path(s) without their suffix")
   for path in args do
     FormalCash.PCD.Vectors.run path

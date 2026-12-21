@@ -33,3 +33,7 @@ path = "src/bin/fc-wallet.rs"
 name = "fc-pcd-wallet"
 path = "src/bin/fc-pcd-wallet.rs"
 required-features = ["pcd-fri"]
+
+[[example]]
+name = "native_regtest"
+required-features = ["pcd-fri"]

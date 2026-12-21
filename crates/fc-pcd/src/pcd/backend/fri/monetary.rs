@@ -106,20 +106,7 @@ impl BudgetCircuit {
         let digest = self.hash_bytes(HASH_MONETARY, &seal)?;
         let owner = self.digest_bytes(digest)?;
 
-        let amount = self.bytes(&delivery.note.amount.to_le_bytes())?;
-        let sum = amount
-            .iter()
-            .copied()
-            .fold(ExprId::ZERO, |acc, byte| self.builder.add(acc, byte));
-        let native_sum = delivery
-            .note
-            .amount
-            .to_le_bytes()
-            .iter()
-            .copied()
-            .map(u32::from)
-            .sum::<u32>();
-        self.nonzero(sum, FriChallenge::from_u32(native_sum));
+        let amount = self.nonzero_amount(delivery.note.amount)?;
         let nonce = self.bytes(&delivery.note.nonce)?;
         let mut note = self.constants(&[DOMAIN_NOTE]);
         note.extend_from_slice(asset);
@@ -137,7 +124,23 @@ impl BudgetCircuit {
         })
     }
 
-    fn nonzero(&mut self, target: ExprId, value: FriChallenge) {
+    pub(super) fn nonzero_amount(&mut self, value: u64) -> Result<Vec<ExprId>, String> {
+        let amount = self.bytes(&value.to_le_bytes())?;
+        let sum = amount
+            .iter()
+            .copied()
+            .fold(ExprId::ZERO, |acc, byte| self.builder.add(acc, byte));
+        let native_sum = value
+            .to_le_bytes()
+            .iter()
+            .copied()
+            .map(u32::from)
+            .sum::<u32>();
+        self.nonzero(sum, FriChallenge::from_u32(native_sum));
+        Ok(amount)
+    }
+
+    pub(super) fn nonzero(&mut self, target: ExprId, value: FriChallenge) {
         let inverse = self.input(value.try_inverse().unwrap_or(FriChallenge::ZERO));
         let product = self.builder.mul(target, inverse);
         let one = self.constant(1);
@@ -165,11 +168,11 @@ impl BudgetCircuit {
         );
     }
 
-    fn sum_amounts(
+    pub(super) fn sum_amounts(
         &mut self,
-        left: &NoteTargets,
-        right: &NoteTargets,
-        result: &NoteTargets,
+        left: &[ExprId],
+        right: &[ExprId],
+        result: &[ExprId],
         left_value: u64,
         right_value: u64,
     ) -> Result<(), String> {
@@ -185,9 +188,9 @@ impl BudgetCircuit {
                 self.builder.assert_bool(bit);
                 bit
             };
-            let sum = self.builder.add(left.amount[i], right.amount[i]);
+            let sum = self.builder.add(left[i], right[i]);
             let sum = self.builder.add(sum, carry_in);
-            let expected = self.builder.mul_add(radix, carry_out, result.amount[i]);
+            let expected = self.builder.mul_add(radix, carry_out, result[i]);
             self.equal(&[sum], &[expected]);
             carry_in = carry_out;
         }
@@ -395,16 +398,16 @@ fn build_relation(
         Action::Mint => (),
         Action::Pay => circuit.equal(&input_notes[0].amount, &output_notes[0].amount),
         Action::Split => circuit.sum_amounts(
-            &output_notes[0],
-            &output_notes[1],
-            &input_notes[0],
+            &output_notes[0].amount,
+            &output_notes[1].amount,
+            &input_notes[0].amount,
             event.outputs[0].note.amount,
             event.outputs[1].note.amount,
         )?,
         Action::Merge => circuit.sum_amounts(
-            &input_notes[0],
-            &input_notes[1],
-            &output_notes[0],
+            &input_notes[0].amount,
+            &input_notes[1].amount,
+            &output_notes[0].amount,
             event.inputs[0].note.amount,
             event.inputs[1].note.amount,
         )?,
@@ -609,11 +612,19 @@ pub fn verify_fixture_proof(
 ) -> Result<(), String> {
     let (authority, verified) = open_fixture_proof(verifier, proof, claim)?;
     if let Some(directory) = std::env::var_os("FC_PCD_FRI_QUERY_EXPORT") {
-        let TrustedPreparedInput::BatchStark { proof: decoded, statement } = verified.as_input() else {
+        let TrustedPreparedInput::BatchStark {
+            proof: decoded,
+            statement,
+        } = verified.as_input()
+        else {
             return Err("expected verified FRI batch for query audit".into());
         };
         super::opening_export::capture_outer_queries(
-            std::path::Path::new(&directory), proof, authority.verifier(), decoded, statement,
+            std::path::Path::new(&directory),
+            proof,
+            authority.verifier(),
+            decoded,
+            statement,
         )?;
     }
     Ok(())
@@ -629,9 +640,14 @@ pub fn audit_fixture_trace_commitment(
 ) -> Result<String, String> {
     let (_, archived) = open_fixture_proof(verifier, archived, claim)?;
     let (_, recompiled) = open_fixture_proof(verifier, recompiled, claim)?;
-    let (TrustedPreparedInput::BatchStark { proof: archived, .. },
-        TrustedPreparedInput::BatchStark { proof: recompiled, .. }) =
-        (archived.as_input(), recompiled.as_input())
+    let (
+        TrustedPreparedInput::BatchStark {
+            proof: archived, ..
+        },
+        TrustedPreparedInput::BatchStark {
+            proof: recompiled, ..
+        },
+    ) = (archived.as_input(), recompiled.as_input())
     else {
         return Err("expected verified FRI batches for trace audit".into());
     };
@@ -852,7 +868,7 @@ pub fn run_pay_ab(layers: u32, digest: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn imported_input<'a>(
+pub(super) fn imported_input<'a>(
     authority: &'a p3_recursion::artifact::TypedArtifactVerifier<
         crate::in_circuit_recursion::FriStarkConfig,
     >,

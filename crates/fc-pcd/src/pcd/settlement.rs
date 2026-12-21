@@ -280,6 +280,16 @@ impl Tree {
 }
 
 pub fn project_fact(block: &ValidatedBlock, position: u32, tx: &ZcashV7Tx) -> Option<EventFactV1> {
+    project_transaction(block.network, block.block_id, block.height, position, tx)
+}
+
+pub(super) fn project_transaction(
+    network: Network,
+    block_id: Hash32,
+    height: u32,
+    position: u32,
+    tx: &ZcashV7Tx,
+) -> Option<EventFactV1> {
     let unique_opret = extract_unique_opret(&tx.outputs)?;
     let mut carriers = tx
         .inputs
@@ -292,9 +302,9 @@ pub fn project_fact(block: &ValidatedBlock, position: u32, tx: &ZcashV7Tx) -> Op
         return None;
     }
     Some(EventFactV1 {
-        network: block.network,
-        block_id: block.block_id,
-        height: block.height,
+        network,
+        block_id,
+        height,
         tx_position: position,
         txid: tx.txid,
         unique_opret,

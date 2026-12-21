@@ -430,6 +430,36 @@ def pcdSharedTargets : List Name :=
   , `FormalCash.PCD.CanonicalReplay.qualification_branch_coverage
   , `FormalCash.PCD.AuthenticatedReplay.settled_position_agrees
   , `FormalCash.PCD.AuthenticatedReplay.settled_shared_input_agrees
+  , `FormalCash.PCD.AuthenticatedReplay.fce1_agreement
+  , `FormalCash.PCD.AuthenticatedReplay.compatible_of_agreement
+  , `FormalCash.PCD.NativeSettlement.observed_member
+  , `FormalCash.PCD.NativeSettlement.same_effect
+  , `FormalCash.PCD.NativeSettlement.unique_mint
+  , `FormalCash.PCD.NativeSettlement.native_agreement
+  , `FormalCash.PCD.NativeSettlement.shared_token
+  , `FormalCash.PCD.NativeSettlement.fixed_opening
+  , `FormalCash.PCD.NativeSettlement.linked_parent
+  , `FormalCash.PCD.NativeSettlement.settled_extends
+  , `FormalCash.PCD.ReceiptReplay.ordered_lineage
+  , `FormalCash.PCD.ReceiptReplay.exact_coverage
+  , `FormalCash.PCD.ReceiptReplay.stable_reference
+  , `FormalCash.PCD.ReceiptReplay.sparse_order
+  , `FormalCash.PCD.FriNative.canonical_decode
+  , `FormalCash.PCD.FriNative.receipt_to_local
+  , `FormalCash.PCD.FriNative.lineage_settles
+  , `FormalCash.PCD.FriNative.accepted_settles
+  , `FormalCash.PCD.FriNative.replay_extension
+  , `FormalCash.PCD.FriNative.replay_closed_union
+  , `FormalCash.PCD.FriNative.ordered_pair_links
+  , `FormalCash.PCD.FriNative.merge_distinct
+  , `FormalCash.PCD.FriNative.derived_artifacts
+  , `FormalCash.PCD.FriNative.lineage_artifact
+  , `FormalCash.PCD.FriNative.indexed_replay
+  , `FormalCash.PCD.FriNative.cached_receipt
+  , `FormalCash.PCD.ClaimV2.claim_length
+  , `FormalCash.PCD.ClaimV2.claim_injective
+  , `FormalCash.PCD.ClaimV2.words_length
+  , `FormalCash.PCD.ClaimV2.words_injective
   , `FormalCash.PCD.AuthenticatedReplay.authenticated_histories_compatible
   , `FormalCash.PCD.AuthenticatedReplay.authenticated_histories_replay
   ]

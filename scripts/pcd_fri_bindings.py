@@ -130,7 +130,7 @@ def witness_rows(fields, tag):
     return wires
 
 
-def link_catalog(directory, bindings, edges, projections):
+def link_catalog(directory, bindings, edges, projections, *, width=89):
     require({path.stem for path in directory.glob("*.wiring")} == edges.keys(),
             "missing or unexpected composition wiring")
     for artifact, (left_child, right_child) in sorted(edges.items()):
@@ -155,11 +155,11 @@ def link_catalog(directory, bindings, edges, projections):
             yield f"pair {artifact} {program}"
             continue
         parents, slots, slot = projections[artifact]
-        require(len(left) == 89 * parents and len(right) == 89 * (parents + slots)
-                and len(output) == 89 and len(links) == len(left),
+        require(len(left) == width * parents and len(right) == width * (parents + slots)
+                and len(output) == width and len(links) == len(left),
                 f"wrong continuation statement layout for {artifact}")
-        start = len(left) + 89 * slot
-        require(output == right[start:start + 89],
+        start = len(left) + width * slot
+        require(output == right[start:start + width],
                 f"wrong continuation output slot {slot} for {artifact}")
         require(len(zero) == 2 and zero[0] == "zero" and f"const {zero[1]} 0 0 0 0" in text,
                 f"wrong zero constant in {artifact}")
@@ -187,7 +187,7 @@ def link_catalog(directory, bindings, edges, projections):
             yield "link " + " ".join(map(str, link))
 
 
-def catalog(bindings, edges, outputs):
+def catalog(bindings, edges, outputs, *, roots=None):
     ranks = {}
     visiting = set()
 
@@ -200,7 +200,8 @@ def catalog(bindings, edges, outputs):
             visiting.remove(artifact)
         return ranks[artifact]
 
-    visit(outputs[max(outputs)])
+    for root in roots if roots is not None else [outputs[max(outputs)]]:
+        visit(root)
     require(ranks.keys() == bindings.keys(), "export contains artifacts outside the final graph")
     for artifact in sorted(ranks):
         prep, program, profile, width = bindings[artifact]

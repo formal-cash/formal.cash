@@ -4,7 +4,7 @@ namespace FormalCash.PCD.CanonicalReplay
 
 open Qualification
 
-private def unique : List Event → List Event
+def unique : List Event → List Event
   | [] => []
   | e :: rest => e :: (unique rest).filter (· != e)
 

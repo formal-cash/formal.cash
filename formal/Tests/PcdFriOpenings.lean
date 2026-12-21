@@ -129,6 +129,9 @@ private def checkAdmission (queries : System.FilePath) (artifact proof : String)
       throw "attached Statement prefix consumed a different byte range"
 
 def main (args : List String) : IO Unit := do
+  let dag := args.head? == some "--dag"
+  let v2 := dag || args.head? == some "--v2"
+  let args := if v2 then args.drop 1 else args
   let catalog :: directory :: extra := args |
     throw (IO.userError "expected pinned catalog, opening directory, and optional query directory")
   let (queryPath, verifyAdmission) ← match extra with
@@ -171,14 +174,14 @@ def main (args : List String) : IO Unit := do
       checked := checked + 1
       matrices := matrices + report.matrices.length
       maxBudget := max maxBudget (lookupBudget layout)
-  unless checked == 160 do
-    throw (IO.userError s!"qualification expected 160 checked child calls, found {checked}")
+  unless checked == (if dag then 166 else if v2 then 4 else 160) do
+    throw (IO.userError s!"qualification has wrong number of checked child calls, found {checked}")
   IO.println s!"[pcd-fri] Checked {checked} ordered opening requests with {matrices} matrices and a maximum lookup budget of {maxBudget}."
   if let some queries := queryPath then
     let mut outerQueries := 0
     let mut outerRoundRows := 0
-    unless outputs.length == 80 && outputs.eraseDups.length == 80 do
-      throw (IO.userError "query audit expected 80 distinct archived outputs")
+    unless outputs.length == (if dag then 82 else if v2 then 3 else 80) && outputs.eraseDups.length == (if dag then 82 else if v2 then 3 else 80) do
+      throw (IO.userError "query audit has the wrong number of distinct outputs")
     for output in outputs do
       let head :: shape ← readLines (queries / s!"outer-{output}.queries") |
         throw (IO.userError "missing accepted outer query report")

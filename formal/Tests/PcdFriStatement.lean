@@ -232,6 +232,9 @@ private def checkLogUp (text : String) : Except String Unit := do
     throw "LogUp accumulator or terminal constraint differs"
 
 def main (args : List String) : IO Unit := do
+  let dag := args.head? == some "--dag"
+  let v2 := dag || args.head? == some "--v2"
+  let args := if v2 then args.drop 1 else args
   let [directory, index] := args |
     throw (IO.userError "expected AIR export directory and checked-table index")
   let catalog ← IO.FS.readFile index
@@ -278,7 +281,7 @@ def main (args : List String) : IO Unit := do
       | .ok () => checkedLogUp := checkedLogUp + 1
       | .error message => throw (IO.userError message)
     | _ => throw (IO.userError "invalid checked-table index")
-  unless statements.mergeSort == [89, 178, 267] && checkedAlus == 1 &&
-      checkedPoseidon == 1 && checkedRecompose == 1 && checkedLogUp == 9 do
+  unless statements.mergeSort == (if dag then [105, 210, 315] else if v2 then [105, 210] else [89, 178, 267]) && checkedAlus == 1 &&
+      checkedPoseidon == 1 && checkedRecompose == 1 && checkedLogUp == (if v2 && !dag then 8 else 9) do
     throw (IO.userError "qualification AIR index differs from the audited table families")
-  IO.println "[pcd-fri] All nine symbolic AIR programs match the LogUp fraction, accumulator and terminal equations."
+  IO.println "[pcd-fri] All symbolic AIR programs match the LogUp fraction, accumulator and terminal equations."

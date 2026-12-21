@@ -1,0 +1,17 @@
+[network]
+network = "Regtest"
+[network.testnet_parameters.activation_heights]
+Canopy = 1
+NU5 = 2
+NU6 = 3
+"NU6.1" = 4
+"NU6.2" = 5
+"NU6.3" = 6
+NU7 = 7
+[state]
+ephemeral = true
+[mining]
+miner_address = 't27eWDgjFYJGVXmzrXeVjnb5J3uXDM9xH9v'
+[rpc]
+listen_addr = "127.0.0.1:18232"
+enable_cookie_auth = false

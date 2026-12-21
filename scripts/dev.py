@@ -190,6 +190,9 @@ def main() -> None:
             cwd=ROOT / "formal",
         )
 
+        run(lake, "--quiet", "exe", "pcd_vectors", "--v2",
+            str(ROOT / "fixtures" / "pcd" / "v2" / "claim.bin"), cwd=ROOT / "formal")
+
         import hashlib
         import json
 
@@ -200,6 +203,10 @@ def main() -> None:
             sys.exit("[formal] FRI catalog differs from the qualification manifest")
         run(lake, "--quiet", "exe", "pcd_fri_bindings", str(fri_catalog), str(fri_catalog),
             cwd=ROOT / "formal")
+
+        native_catalog = ROOT / "fixtures" / "pcd" / "v2" / "qualification-fri-bindings.txt"
+        run(lake, "--quiet", "exe", "pcd_fri_bindings", "--v2",
+            str(native_catalog), str(native_catalog), cwd=ROOT / "formal")
 
         cert_path = ROOT / "target" / "formal_cash_cert.export"
         cert_path.parent.mkdir(parents=True, exist_ok=True)
@@ -346,9 +353,9 @@ def main() -> None:
             "--test",
             "whir_integration",
         )
-        run("cargo", "run", "--profile", profile, "-q", "-p", "fc-wallet", "--", "demo")
+        run("cargo", "run", "--profile", profile, "-q", "-p", "fc-wallet", "--bin", "fc-wallet", "--", "demo")
     elif args.tier == "demo":
-        run("cargo", "run", "--profile", profile, "-q", "-p", "fc-wallet", "--", "demo")
+        run("cargo", "run", "--profile", profile, "-q", "-p", "fc-wallet", "--bin", "fc-wallet", "--", "demo")
         build_and_verify_wasm_v8()
     elif args.tier == "audit-lean":
         import re

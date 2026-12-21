@@ -36,11 +36,10 @@ struct Allocated<'a> {
 }
 
 impl<'a> Allocated<'a> {
-    fn new(builder: &mut CircuitBuilder<FriChallenge>, input: Input<'a>) -> Result<Self, String> {
-        input
-            .verifier
-            .verify(input.proof, input.claim)
-            .map_err(|e| e.to_string())?;
+    fn allocate(
+        builder: &mut CircuitBuilder<FriChallenge>,
+        input: Input<'a>,
+    ) -> Result<Self, String> {
         let tables =
             trusted_batch_tables::<_, 4>(input.verifier, input.claim).map_err(|e| e.to_string())?;
         let statement_table = input
@@ -100,6 +99,7 @@ enum Composition<'a> {
     Link(usize),
     Split { width: usize, slot: usize },
     CounterPair,
+    NativePair,
     MonetaryPair,
     DigestPair(&'a PairClaim),
 }
@@ -113,6 +113,102 @@ pub(super) fn advance(
         step.input(),
         WIDTH,
         Composition::Link(WIDTH),
+        prepared::POLICY,
+    )
+}
+
+// FCQ2 places the event ID at an odd byte offset and the slot directly
+// after it. Compare the bytes lexicographically, independent of witness
+// values. Each strictly more significant differing bit overrides the result.
+fn ordered_native_ids(
+    builder: &mut CircuitBuilder<FriChallenge>,
+    left: &[ExprId],
+    right: &[ExprId],
+) -> Result<(), String> {
+    use fc_boundary::pcd::v2::NoteClaim as Q;
+    let mut bits = |words: &[ExprId]| -> Result<Vec<ExprId>, String> {
+        let mut out = Vec::new();
+        for &w in &words[Q::EVENT.start / 2..=Q::SLOT / 2] {
+            out.extend(
+                builder
+                    .decompose_to_bits::<FriVal>(w, 16)
+                    .map_err(|e| e.to_string())?,
+            );
+        }
+        Ok(out)
+    };
+    let a = bits(left)?;
+    let b = bits(right)?;
+    let one = builder.define_const(FriChallenge::ONE);
+    let mut less = ExprId::ZERO;
+    for byte in (Q::EVENT.start..=Q::SLOT).rev() {
+        let base = (byte - 2 * (Q::EVENT.start / 2)) * 8;
+        for i in base..base + 8 {
+            let delta = builder.sub(a[i], b[i]);
+            let different = builder.mul(delta, delta);
+            let change = builder.sub(b[i], less);
+            less = builder.mul_add(different, change, less);
+        }
+    }
+    constrain_equal(builder, less, one);
+    Ok(())
+}
+
+pub(super) fn native_pair(
+    left: Input<'_>,
+    right: Input<'_>,
+) -> Result<Certified<super::native::OrderedPair>, String> {
+    compose(
+        left,
+        right,
+        fc_boundary::pcd::v2::NoteClaim::WORDS,
+        Composition::NativePair,
+        prepared::POLICY,
+    )
+}
+
+pub(super) fn native_projection(
+    parent: Input<'_>,
+    step: Input<'_>,
+    slot: usize,
+) -> Result<Certified<super::native::Continuation>, String> {
+    if slot > 1 {
+        return Err("invalid native Split slot".into());
+    }
+    let width = fc_boundary::pcd::v2::NoteClaim::WORDS;
+    compose(
+        parent,
+        step,
+        width,
+        Composition::Split { width, slot },
+        prepared::POLICY,
+    )
+}
+
+pub(super) fn native_merge(
+    pair: &Certified<super::native::OrderedPair>,
+    step: Input<'_>,
+) -> Result<Certified<super::native::Continuation>, String> {
+    let width = fc_boundary::pcd::v2::NoteClaim::WORDS;
+    compose(
+        pair.input(),
+        step,
+        2 * width,
+        Composition::Link(width),
+        prepared::POLICY,
+    )
+}
+
+pub(super) fn native_advance(
+    parent: Input<'_>,
+    step: Input<'_>,
+) -> Result<Certified<super::native::Continuation>, String> {
+    let width = fc_boundary::pcd::v2::NoteClaim::WORDS;
+    compose(
+        parent,
+        step,
+        width,
+        Composition::Link(width),
         prepared::POLICY,
     )
 }
@@ -276,17 +372,26 @@ fn link_equal(
     [difference, negative, zero]
 }
 
-fn compose<K>(
-    left: Input<'_>,
-    right: Input<'_>,
+/// The allocation pass also derives local verifier identities. Only
+/// compose runs witnesses, after verifying both children.
+fn compile<'a>(
+    left: Input<'a>,
+    right: Input<'a>,
     left_width: usize,
     composition: Composition<'_>,
     policy: RecursionFriPolicy,
-) -> Result<Certified<K>, String> {
-    let start = Instant::now();
+) -> Result<
+    (
+        prepared::Prepared,
+        Allocated<'a>,
+        Allocated<'a>,
+        Vec<FriVal>,
+    ),
+    String,
+> {
     let mut builder = prepared::builder();
-    let left_child = Allocated::new(&mut builder, left)?;
-    let right_child = Allocated::new(&mut builder, right)?;
+    let left_child = Allocated::allocate(&mut builder, left)?;
+    let right_child = Allocated::allocate(&mut builder, right)?;
     let left_targets = left_child.statement();
     let right_targets = right_child.statement();
     let successor = match composition {
@@ -295,7 +400,10 @@ fn compose<K>(
             let start = left_width + slot * width;
             Some((2 * width, start..start + width))
         }
-        Composition::CounterPair | Composition::MonetaryPair | Composition::DigestPair(_) => None,
+        Composition::NativePair
+        | Composition::CounterPair
+        | Composition::MonetaryPair
+        | Composition::DigestPair(_) => None,
     };
     let successor_width = successor.as_ref().map_or(0, |(width, _)| *width);
     if left_targets.len() != left_width || right_targets.len() != left_width + successor_width {
@@ -322,6 +430,9 @@ fn compose<K>(
                 let right_tag = builder.define_const(FriChallenge::from_u8(2));
                 constrain_equal(&mut builder, left_targets[0], left_tag);
                 constrain_equal(&mut builder, right_targets[0], right_tag);
+            }
+            Composition::NativePair => {
+                ordered_native_ids(&mut builder, left_targets, right_targets)?;
             }
             Composition::MonetaryPair => {
                 pin_ordered_pair(&mut builder, left, right, left_targets, right_targets)?;
@@ -362,6 +473,50 @@ fn compose<K>(
             &links,
         )?;
     }
+    Ok((prepared, left_child, right_child, claim))
+}
+
+pub(super) enum Topology {
+    Pay,
+    Split(usize),
+    Pair,
+    Merge,
+}
+
+pub(super) fn derive(left: Input<'_>, right: Input<'_>, op: Topology) -> Result<Vec<u8>, String> {
+    use p3_recursion::artifact::{ArtifactLimits, PortableArtifactExport};
+    let width = fc_boundary::pcd::v2::NoteClaim::WORDS;
+    let (n, composition) = match op {
+        Topology::Pay => (width, Composition::Link(width)),
+        Topology::Split(slot @ 0..=1) => (width, Composition::Split { width, slot }),
+        Topology::Split(_) => return Err("bad projection".into()),
+        Topology::Pair => (width, Composition::NativePair),
+        Topology::Merge => (2 * width, Composition::Link(width)),
+    };
+    let (compiled, ..) = compile(left, right, n, composition, prepared::POLICY)?;
+    compiled
+        .prover
+        .verifier()
+        .encode_verifier_artifact(ArtifactLimits::default())
+        .map_err(|e| format!("derive verifier: {e:?}"))
+}
+
+fn compose<K>(
+    left: Input<'_>,
+    right: Input<'_>,
+    left_width: usize,
+    composition: Composition<'_>,
+    policy: RecursionFriPolicy,
+) -> Result<Certified<K>, String> {
+    for child in [left, right] {
+        child
+            .verifier
+            .verify(child.proof, child.claim)
+            .map_err(|e| e.to_string())?;
+    }
+    let start = Instant::now();
+    let (prepared, left_child, right_child, claim) =
+        compile(left, right, left_width, composition, policy)?;
     let preparation = start.elapsed();
     let start = Instant::now();
     let (mut public, mut private) = left_child.pack()?;
@@ -419,4 +574,38 @@ fn compose<K>(
     let verifier = prepared.prover.verifier();
     drop(prepared.prover);
     Certified::checked(proof, verifier, claim, preparation, start.elapsed())
+}
+
+#[test]
+fn native_pair_constrains_event_then_slot() {
+    use fc_boundary::pcd::v2::NoteClaim as Q;
+    let mut builder = prepared::builder();
+    let inputs: Vec<_> = (0..2 * Q::WORDS)
+        .map(|_| builder.alloc_private_input("packed FCQ2"))
+        .collect();
+    let (left, right) = inputs.split_at(Q::WORDS);
+    ordered_native_ids(&mut builder, left, right).unwrap();
+    let circuit = builder.build().unwrap();
+    let accepts = |a: [u8; 2 * Q::WORDS], b: [u8; 2 * Q::WORDS]| {
+        let values: Vec<_> = [a, b]
+            .iter()
+            .flat_map(|bytes| bytes.as_chunks::<2>().0)
+            .map(|&word| FriChallenge::from_u16(u16::from_le_bytes(word)))
+            .collect();
+        let mut runner = circuit.runner();
+        runner.set_private_inputs(&values).unwrap();
+        runner.run().is_ok()
+    };
+    let mut left = [0; 2 * Q::WORDS];
+    let mut right = left;
+    left[Q::EVENT.start - 1] = 255;
+    assert!(!accepts(left, right));
+    right[Q::SLOT] = 1;
+    assert!(accepts(left, right));
+    assert!(!accepts(right, left));
+    left[Q::EVENT.end - 1] = 255;
+    assert!(!accepts(left, right));
+    right[Q::EVENT.start] = 1;
+    assert!(accepts(left, right));
+    assert!(!accepts(right, left));
 }
