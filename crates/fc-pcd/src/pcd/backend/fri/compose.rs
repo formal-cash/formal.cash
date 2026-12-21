@@ -535,10 +535,10 @@ fn native_pair_constrains_event_then_slot() {
     ordered_native_ids(&mut builder, left, right).unwrap();
     let circuit = builder.build().unwrap();
     let accepts = |a: [u8; 2 * Q::WORDS], b: [u8; 2 * Q::WORDS]| {
-        let values: Vec<_> = a
-            .chunks_exact(2)
-            .chain(b.chunks_exact(2))
-            .map(|p| FriChallenge::from_u16(u16::from_le_bytes([p[0], p[1]])))
+        let values: Vec<_> = [a, b]
+            .iter()
+            .flat_map(|bytes| bytes.as_chunks::<2>().0)
+            .map(|&word| FriChallenge::from_u16(u16::from_le_bytes(word)))
             .collect();
         let mut runner = circuit.runner();
         runner.set_private_inputs(&values).unwrap();
